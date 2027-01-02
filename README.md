@@ -247,6 +247,8 @@ gaps and how to build and verify the current edition.
 >   register. A profile with no determination (REF-808), mixed bases (REF-122) or a local-KPI objective (REF-174,
 >   REF-185) is refused. The λ-certified card and `--site` are BD-084's, at M1.
 >   With `--plan`, the command reads the same profile and returns the same decision and uncertainties.
+>   With `--annual-cy`, [compare the years of lost contribution](#compare-the-years-of-lost-contribution)
+>   at a stated incumbent volume.
 >   Direct and prepared quotes carry [the same quantity claims](#check-the-amounts-on-a-quote).
 >   Check `result.plan.profile_sha256` against the file you reviewed. Preparing this quote creates
 >   no admission or commit token. REF-808 directs you to the authorized waste acceptance reviewer.
@@ -2822,6 +2824,36 @@ checks the exact bytes against the plan and rejects effects, admissions and comm
 Even a trailing newline changes the digest. An ordinary file quote without a plan carries
 the economic inputs but no digest of the original file. These checks do not authenticate
 the author, certify λ or validate approvals.
+
+### Compare the years of lost contribution
+
+An offer can crowd out existing business before the last year of a landfill’s life.
+Use `--annual-cy` to specify how much placed space existing customers would use per
+reporting year. Check the result against the original profile at the same valuation date.
+
+```bash
+profile=tests/e2e/gate-decide-01-m0-arm/e124.json
+cut=2026-12-02T00:00:00Z
+fwaste --as-of "$cut" quote special --profile "$profile" --annual-cy 1000000 |
+  python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" \
+    --annual-cy 1000000 --as-of "$cut" --quote - | jq '.result.timing'
+```
+
+At eight years of remaining life, the baseline has eight million cubic yards left.
+Taking the offer displaces existing volume in years seven and eight. Charging each
+loss at year end gives a net present loss of about $7.21 million. Moving the same
+losses to the last year understates it by about $326,000. At 20 years the losses
+move to years 19 and 20 and the annual calculation shows a gain of about $5.92 million.
+
+The annual calculation gives the offer priority, assumes constant incumbent flow,
+and allows no extra capacity. It checks the endpoints of the profile’s life and
+density ranges. For this profile, 312,500 cy/year just accommodates the scheduled
+deliveries at the short life. At 312,499 the fifth delivery needs four more cubic
+yards than are available. The comparison stops with FWASTE-REF-302.
+
+The original quote keeps its one-date decision. Review the schedule separately
+before relying on the sign. Neither calculation certifies the displacement price
+or authorizes a load.
 
 ### Check an offer from the calculator
 

@@ -2581,6 +2581,11 @@ button.tag[aria-pressed="true"] {
   line-height: 1.4;
   color: var(--muted);
 }
+.bench-in .cost-note {
+  margin-top: 0.6rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
 .bench-in > .toggle {
   margin-top: 1.4rem;
 }
@@ -3909,6 +3914,116 @@ button.load[aria-pressed="true"] {
   padding-top: 0;
   border-top: 0;
   background: none;
+}
+/* Annual timing is a separate comparison below the full decision card. */
+.timing {
+  grid-column: 1 / -1;
+  min-width: 0;
+  order: 6;
+  padding-top: 2rem;
+  border-top: 1px solid var(--line-2);
+  overflow-wrap: anywhere;
+}
+.timing h3 {
+  margin: 0.45rem 0 1rem;
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  line-height: 1.14;
+  letter-spacing: -0.03em;
+}
+.timing p:not(.eyebrow) {
+  max-width: 80ch;
+  margin: 0.7rem 0;
+  font-size: 0.94rem;
+  color: var(--soft);
+}
+.timing form:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}
+.timing .field {
+  flex: 1 1 17rem;
+  max-width: 23rem;
+}
+.timing button {
+  min-height: 2.9rem;
+  max-width: 100%;
+  white-space: normal;
+}
+.timing [data-timing-files] button.copy {
+  min-height: 2rem;
+}
+.timing #timing-note,
+.timing .timing-change {
+  color: var(--amber);
+}
+.timing-case {
+  margin: 1rem 0;
+  padding: clamp(0.9rem, 2vw, 1.4rem);
+  border: 1px solid var(--line-2);
+  border-radius: 1rem;
+  background: var(--raise);
+}
+.timing-case h4 {
+  font-size: 1rem;
+  font-weight: 550;
+}
+.timing-case dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.timing-case dt {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.timing-case dd {
+  margin: 0.2rem 0 0;
+  font: 550 clamp(1rem, 2.2vw, 1.45rem)/1.25 var(--mono);
+  color: var(--amber);
+}
+.timing-case [data-sign="gain"] {
+  color: var(--yes-ink);
+}
+.timing-case [data-sign="loss"] {
+  color: var(--no-ink);
+}
+.timing-case small {
+  font: 500 0.85rem/1.4 var(--sans);
+}
+.timing-case .raw {
+  margin-top: 1rem;
+}
+.timing-scroll {
+  max-height: 24rem;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+}
+.timing-scroll .numbers {
+  white-space: nowrap;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.timing-scroll th {
+  position: sticky;
+  background: var(--raise);
+}
+.timing-scroll thead th {
+  top: 0;
+  z-index: 1;
+}
+.timing-scroll th:first-child {
+  left: 0;
+  padding-left: 0.35rem;
+}
+.timing-scroll thead th:first-child {
+  z-index: 2;
+}
+.timing [data-timing-files] .code {
+  margin-bottom: 1rem;
 }
 .steps,
 .limits {

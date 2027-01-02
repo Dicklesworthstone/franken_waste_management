@@ -34,7 +34,7 @@ class ConflictingLife(ValueError):
         super().__init__("the reported lifetime interval does not intersect the profile")
 
 
-def document(raw):
+def document(raw, *, limit=LIMIT):
     def distinct(pairs):
         result = dict(pairs)
         if len(result) != len(pairs):
@@ -47,8 +47,8 @@ def document(raw):
             raise ValueError("use decimal strings for E124 quantities")
         return 0
 
-    if len(raw) > LIMIT:
-        raise ValueError("expected at most 64 KiB of JSON")
+    if len(raw) > limit:
+        raise ValueError(f"expected at most {limit // 1024} KiB of JSON")
     try:
         obj = json.loads(raw.decode("utf-8"), object_pairs_hook=distinct, parse_int=number,
                          parse_float=number, parse_constant=number)
@@ -208,10 +208,10 @@ def check_components(card, q, densities, pv_tons):
         raise QuoteMismatch("quote annuity, offer PV, airspace or displaced contribution differs from the profile")
 
 
-def compare_quote(raw, p, worst, best, prices, best_nonnegative):
-    """Check the prices against caller-supplied corners, including the independent sweep oracle."""
+def read_quote(raw, *, limit=LIMIT):
+    """Shared read-only boundary for the decision card and annual comparison."""
     try:
-        env = document(raw)
+        env = document(raw, limit=limit)
     except ValueError as exc:
         raise QuoteMismatch(str(exc)) from exc
     fields = {"fmt", "ok", "exit", "verb", "world", "mandate", "principal", "plan_digest", "as_of",
@@ -235,6 +235,13 @@ def compare_quote(raw, p, worst, best, prices, best_nonnegative):
     card = env.get("result")
     if not isinstance(card, dict):
         raise QuoteMismatch("missing special-waste card")
+    return env
+
+
+def compare_quote(raw, p, worst, best, prices, best_nonnegative):
+    """Check the prices against caller-supplied corners, including the independent sweep oracle."""
+    env = read_quote(raw)
+    card = env["result"]
     inputs = {k: decimal(p[k]) for k in AMOUNTS if k != "displaced_contribution_per_cy"}
     inputs.update(years=p["years"], life_years=p["life_years"],
                   auf_st_per_cy={k: decimal(v) for k, v in p["auf_st_per_cy"].items()})

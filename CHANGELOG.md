@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-084a · [Check when an offer displaces existing business](README.md#compare-the-years-of-lost-contribution) | Price the same volume on two schedules in the CLI and browser. Show each year’s remaining space, refuse a delivery that cannot fit and let a separate reader verify the saved quote. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Compare average and marginal disposal costs](README.md#inspect-the-active-known-answers) | Run nine valuation cases with dated payments and one-year path constraints. Retain the one-dollar difference in case 41 and the infeasible loss of capacity at the limit in case 86. |
 | Unreleased | 2026-12-30 UTC | BD-014 · [Pin the density used by a conversion](README.md#restore-the-w0-material-tables) | Check units, material state and installed evidence during a preview. Preserve the reviewed bundle and caller in the next command. Refuse an ambiguous tonnage or a changed pack before returning a volume. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Check which limit forces another dump](README.md#inspect-the-active-known-answers) | Execute cases 22–24. Separate paid minutes, body volume, legal payload and the chance of crossing the load threshold. |

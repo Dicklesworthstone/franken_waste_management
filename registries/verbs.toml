@@ -1159,7 +1159,7 @@ id = "quote.special"
 words = ["quote", "special"]
 milestone = "M0"
 section = "4.3"
-flags = ["--profile <profile>", "--site <site>"]
+flags = ["--annual-cy <cy>", "--profile <profile>", "--site <site>"]
 required = ["--profile"]
 
 [[verb]]

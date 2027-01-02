@@ -9,6 +9,7 @@ from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import annual
 import bootstrap
 import california
 import contradictions
@@ -164,6 +165,7 @@ def main():
                         help="which Texas selection to explain (default optimal)")
     parser.add_argument("--profile", type=Path, help="measurement on a quote special profile, or - for stdin")
     parser.add_argument("--quote", type=Path, help="compare a saved quote special envelope, or - for stdin")
+    parser.add_argument("--annual-cy", help="check annual timing at this usual placed volume in cy/year")
     parser.add_argument("--lifetime-task", help="price or check one acceptance task against the profile and quote")
     parser.add_argument("--reading-years", type=int, help="reported remaining life in whole years")
     parser.add_argument("--error-years", type=int, choices=range(7), help="maximum absolute error of the reading")
@@ -226,9 +228,12 @@ def main():
     if args.swis_warc is not None and ((name not in (*california_cases, "site") and not args.compare_states)
                                        or args.state not in (None, "CA")):
         parser.error("--swis-warc requires a California source comparison")
+    if args.annual_cy is not None and (name != "measurement" or not args.profile or not args.quote or not args.as_of
+                                       or args.measurements is not None or args.reading_years is not None):
+        parser.error("use measurement --annual-cy CY with --profile, --quote and --as-of, without readings")
     if args.as_of is not None:
-        if not args.hh_store and name not in ("california-owners", "california-basis", "site", "national"):
-            parser.error("--as-of requires california-owners, california-basis, site, national or --hh-store")
+        if not args.hh_store and name not in ("california-owners", "california-basis", "site", "national") and args.annual_cy is None:
+            parser.error("--as-of requires california-owners, california-basis, site, national, --annual-cy or --hh-store")
         try:
             if datetime.strptime(args.as_of, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != args.as_of:
                 raise ValueError
@@ -384,8 +389,11 @@ def main():
                                             seconds=review_ms / 1000, proposed=proposed)
         elif args.profile is not None:
             profile = read_input(args.profile, e124.LIMIT)
-            quote = read_input(args.quote, e124.LIMIT) if args.quote else None
-            if args.measurements is not None:
+            limit = annual.ANSWER_LIMIT if args.annual_cy is not None else e124.LIMIT
+            quote = read_input(args.quote, limit) if args.quote else None
+            if args.annual_cy is not None:
+                result = annual.verify(profile, quote, args.annual_cy, args.as_of)
+            elif args.measurements is not None:
                 limit = 100 if args.measurement_ms is None else args.measurement_ms
                 instruments = read_input(args.measurements, e124.LIMIT)
                 if args.report is not None:
@@ -455,10 +463,14 @@ def main():
                           "next_actions": [{"kind": "human", "argv": [], "why": str(exc)}]}))
         return 3
     except e124.QuoteMismatch as exc:
-        action = ("Keep the originals. Run fwaste quote special --plan with the original --profile and "
-                  "--as-of time. Repeat the comparison with the new --quote."
-                  if args.quote is not None else
-                  "Recompute the comparison with the original profile and measurement scenario before reviewing it.")
+        if args.annual_cy is not None:
+            action = ("Keep both originals. Rerun fwaste quote special with the same --profile, --annual-cy "
+                      "and --as-of. Check the new successful --quote against those inputs.")
+        elif args.quote is not None:
+            action = ("Keep the originals. Run fwaste quote special --plan with the original --profile and "
+                      "--as-of time. Repeat the comparison with the new --quote.")
+        else:
+            action = "Recompute the comparison with the original profile and measurement scenario before reviewing it."
         print(json.dumps({"case": name, "unavailable": str(exc),
                           "refusals": [{"code": "FWASTE-REF-531"}],
                           "next_actions": [{"kind": "human", "argv": [], "why": action}]}))

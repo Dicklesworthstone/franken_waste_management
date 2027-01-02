@@ -42,6 +42,28 @@ use fwaste_wire::exact::Decimal;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 
+// The WASI engine includes this file by path as well.
+#[path = "special/annual.rs"]
+mod annual;
+
+/// Native and browser callers use the same strict parser, checked profile
+/// bytes and contribution assumptions. Timing needs an explicit flow.
+pub(crate) fn price(
+    profile: &[u8],
+    annual_cy: Option<&str>,
+    as_of: &str,
+) -> Result<(Value, Vec<NextAction>), CardError> {
+    use sha2::{Digest, Sha256};
+    let p = parse_profile(profile)?;
+    match annual_cy {
+        Some(volume) => {
+            let pin = format!("sha256:{:x}", Sha256::digest(profile));
+            annual::compare_timing(&p, volume, as_of, &pin)
+        }
+        None => card(&p),
+    }
+}
+
 pub const FORMAT: &str = "fwaste.special_waste_profile.v1";
 /// The objective the card optimizes: the offer's contribution to the company score (§42).
 pub const OBJECTIVE: &str = "company_score";
@@ -52,6 +74,13 @@ const MAX_YEARS: u32 = 200;
 /// need the profile review before they can use a price.
 pub fn refusal(r: &Refusal, as_of: &str) -> Envelope {
     let mut env = r.envelope("quote.special", as_of);
+    if r.code == RefCode::Ref302 {
+        let check = NextAction::human(
+            "Check the placed volume, remaining life and delivery dates. The full offer must fit every requested schedule. Do not price a partial delivery as the whole contract.",
+        );
+        env.refusals[0].next = check.clone();
+        env.next_actions = vec![check];
+    }
     if r.code == RefCode::Ref808 {
         let review = NextAction::human(
             "Ask the authorized waste acceptance reviewer for a determination on this profile. Only if approved, enter the approval reference in determination and request a new quote. A quote cannot approve waste.",

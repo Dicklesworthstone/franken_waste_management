@@ -6,6 +6,7 @@
 //!
 //! - `quote` reads one profile on stdin, as `fwaste quote special --profile` does. `quotes` reads a JSON array of
 //!   profiles and prints an array of envelopes, so a page can draw a curve from one call.
+//!   `quote --annual-cy <cy>` compares annual and one-date displacement for the same profile.
 //! - `units <from> <to>` is `fwaste units convert --from <from> --to <to>`.
 //! - `paid-stop [--require-lift]` reads the synthetic BD-239 day. No dispatch or billing.
 //! - `month` prints KA-WST-91's 200 synthetic ticket rows. `tickets <as-of>` reads `{"scope", "csv"}` on stdin and
@@ -47,7 +48,7 @@ use std::process::ExitCode as Status;
 const QUOTE: &str = "quote.special";
 const UNITS: &str = "units.convert";
 const TICKETS: &str = "sim.ticket-month";
-const USAGE: &str = "usage: site_engine quote | quotes | units <from> <to> | month | tickets <as-of> | \
+const USAGE: &str = "usage: site_engine quote [--annual-cy <cy>] | quotes | units <from> <to> | month | tickets <as-of> | \
                      paid-stop [--require-lift] | refusal <code> | verify <fwaste-verify args> | twin <name> | build-inputs";
 
 fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
@@ -76,8 +77,8 @@ fn usage(verb: &str, as_of: &str, why: &str) -> Envelope {
     env
 }
 
-fn quote(profile: &[u8], as_of: &str) -> Envelope {
-    match special::parse_profile(profile).and_then(|p| special::card(&p)) {
+fn quote(profile: &[u8], annual_cy: Option<&str>, as_of: &str) -> Envelope {
+    match special::price(profile, annual_cy, as_of) {
         Ok((result, next)) => {
             let mut env = envelope(QUOTE, as_of, ExitCode::Ok, Some(result));
             env.next_actions = next;
@@ -190,7 +191,8 @@ fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["build-inputs"] => build_inputs(option_env!("FWASTE_ENGINE_INPUTS_SHA256")),
-        ["quote"] => one(quote(&stdin(), as_of)),
+        ["quote"] => one(quote(&stdin(), None, as_of)),
+        ["quote", "--annual-cy", cy] => one(quote(&stdin(), Some(cy), as_of)),
         ["quotes"] => {
             let profiles: Vec<Value> = serde_json::from_slice(&stdin()).ok()?;
             let mut out = b"[".to_vec();
@@ -198,7 +200,7 @@ fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
                 if i > 0 {
                     out.push(b',');
                 }
-                out.extend(one(quote(p.to_string().as_bytes(), as_of))?.0);
+                out.extend(one(quote(p.to_string().as_bytes(), None, as_of))?.0);
             }
             out.push(b']');
             Some((out, 0))

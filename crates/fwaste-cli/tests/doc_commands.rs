@@ -232,7 +232,7 @@ fn every_command_in_the_quote_and_authorization_suites_resolves() {
         String::from_utf8_lossy(&output.stderr)
     );
     let calls: Vec<(String, Vec<String>)> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(calls.len(), 33 + 22);
+    assert_eq!(calls.len(), 33 + 35);
     for (step, argv) in calls {
         let actual = doc_shell::bind(&argv);
         if step == "no_profile" {

@@ -8,6 +8,7 @@
  *   LANES=2 bun run smoke                      # two jobs at a time instead of four
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chromium, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page } from "playwright-core";
 import { serve } from "./serve";
@@ -560,6 +561,92 @@ const JOBS: Record<string, () => Promise<void>> = {
     for (const [key, value] of Object.entries({ price: "47.00", aufLo: "0.65", aufHi: "0.65", lifeLo: "20", lifeHi: "40" }))
       assert.equal(await page.locator(`#fig-quote input[name="${key}"]`).inputValue(), value, key);
   },
+  async "the calculator compares actual years and clears stale timing answers"() {
+    const page = await open("/quote/", { viewport: { width: 360, height: 820 } });
+    await page.locator("#fig-quote[data-ready]").waitFor();
+    const input = (name: string) => page.locator(`#fig-quote .bench-in input[name="${name}"]`);
+    const timing = page.locator("[data-timing]");
+    const flow = timing.locator("[data-flow]");
+    const verdict = page.locator("#fig-quote [data-word]");
+    const cases = timing.locator(".timing-case");
+    const command = timing.locator("[data-timing-command]");
+    const verify = timing.locator("[data-timing-check]");
+    const output = timing.locator("[data-timing-output]");
+    const save = timing.locator("[data-save-timing]");
+    const empty = async () => {
+      assert.equal(await cases.count(), 0);
+      assert.equal(await output.isVisible(), false);
+      assert.equal(await command.textContent(), "");
+      assert.equal(await verify.textContent(), "");
+      assert.equal(await save.isVisible(), false);
+    };
+    const download = async (selector: string, name: string) => {
+      const [file] = await Promise.all([page.waitForEvent("download"), page.locator(selector).click()]);
+      assert.equal(file.suggestedFilename(), name);
+      let data = "";
+      for await (const bytes of await file.createReadStream()) data += bytes;
+      return data;
+    };
+    await empty();
+    await input("lifeLo").fill("10");
+    await input("lifeHi").fill("10");
+    await input("rate").fill("10.58");
+    await until(page, "#fig-quote [data-word]", /^Accept$/);
+    await flow.fill("1,000,000");
+    await flow.press("Enter");
+    await until(page, "[data-timing-output]", /−\$163\.95/);
+    assert.match((await cases.textContent())!, /\$309,442\.36/);
+    assert.equal(await verdict.textContent(), "Accept");
+    assert.equal(await cases.locator("[data-sign=gain]").count(), 1, "one-date gain at 10.58%");
+    assert.equal(await cases.locator("[data-sign=loss]").count(), 1, "annual loss at 10.58%");
+    await cases.locator("summary").press("Enter");
+    assert.equal(await cases.locator("tbody tr").count(), 10);
+    assert.equal(await cases.locator("tbody tr").nth(8).locator("td").nth(3).textContent(), "250,000");
+    await cases.locator(".timing-scroll").focus();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const offer = await download("#fig-quote [data-do=profile]", "my-offer.json");
+    const timingJSON = JSON.parse(await download("[data-save-timing]", "my-timing.json"));
+    const quote = JSON.parse((await page.locator("#fig-quote [data-json]").textContent())!);
+    assert.equal(timingJSON.result.profile_sha256, `sha256:${createHash("sha256").update(offer).digest("hex")}`);
+    assert.equal(timingJSON.as_of, quote.as_of);
+    assert.equal(await command.textContent(), `fwaste quote special --profile my-offer.json --annual-cy 1000000 --as-of ${quote.as_of} --json`);
+    assert.ok((await verify.textContent())!.endsWith(`--annual-cy 1000000 --as-of ${quote.as_of}`));
+    assert.match((await verify.textContent())!, /my-timing\.json/);
+    assert.equal(timingJSON.result.action, null);
+    assert.ok(!page.url().includes("1000000"));
+    await flow.fill("10,0");
+    await empty();
+    await flow.press("Enter");
+    await until(page, "#timing-note", /positive volume/);
+    await flow.fill("100000");
+    await flow.press("Enter");
+    await until(page, "#timing-note", /FWASTE-REF-302/);
+    assert.equal(await output.isVisible(), false);
+    assert.equal(await verify.textContent(), "");
+    assert.equal(JSON.parse(await download("[data-save-timing]", "my-timing.json")).exit, 6);
+    await timing.locator("[data-try-flow]").click();
+    await until(page, "#timing-note", /changes the sign/);
+    await input("price").fill("46");
+    await empty();
+    await timing.locator("button[type=submit]").click();
+    assert.equal(await cases.locator("[data-sign=gain]").count(), 2);
+    await page.locator("#fig-quote [data-approved]").click();
+    await until(page, "#fig-quote [data-refused]", /FWASTE-REF-808/);
+    await empty();
+    assert.ok(!await flow.isVisible());
+    await page.locator("#fig-quote [data-approved]").click();
+    // The quote is recalculated on the next animation frame. A hidden
+    // input cannot receive Enter, even if it is already in the DOM.
+    await flow.waitFor({ state: "visible" });
+    await flow.press("Enter");
+    assert.equal(await cases.count(), 1, "one complete schedule after restoring approval");
+    await input("lifeHi").fill("old");
+    await empty();
+    await page.locator('#fig-quote [data-preset="1"]').click();
+    await timing.locator("[data-try-flow]").click();
+    assert.equal(await cases.count(), 4);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  },
   async "the calculator answers, refuses and names a bad field"() {
     const page = await open("/quote/");
     await page.locator("#fig-quote[data-ready]").waitFor();
@@ -864,6 +951,11 @@ const JOBS: Record<string, () => Promise<void>> = {
     assert.match(await text(page, "#space [data-word]"), /^\+/);
     const hidden = await page.locator("main h2, main h3, main .kicker, main .fig").evaluateAll((all) => all.filter((e) => getComputedStyle(e).opacity !== "1").length);
     assert.equal(hidden, 0, "Something waits for a script to show it");
+    const quote = await open("/quote/", { javaScriptEnabled: false });
+    assert.equal(await text(quote, "#fig-quote [data-word]"), "It depends");
+    assert.match(await text(quote, "#timing-note"), /--annual-cy/);
+    assert.equal(await quote.locator("[data-timing-form]").isVisible(), false);
+    assert.equal(await quote.locator("[data-timing-files]").isVisible(), false);
   },
   async "the server answers as it should"() {
     const get = (path: string) => fetch(base + path, { redirect: "manual" });

@@ -82,7 +82,7 @@ export const FIELDS: Record<Key, Field> = {
   tons: { label: "Tons a year", unit: "tons", min: 1, max: 20_000_000 },
   years: { label: "For how many years", unit: "yr", min: 1, max: 200, whole: true },
   price: { label: "Gate price", unit: "$/ton", min: 0.01, max: 2000 },
-  cost: { label: "Your cost to handle it", unit: "$/ton", min: 0, max: 2000 },
+  cost: { label: "All variable costs", unit: "$/ton", min: 0, max: 2000 },
   aufLo: { label: "Loosest it might pack", unit: "tons/yd³", min: 0.01, max: 5 },
   aufHi: { label: "Tightest it might pack", unit: "tons/yd³", min: 0.01, max: 5 },
   lifeLo: { label: "Shortest site life", unit: "yr", min: 0, max: 200, whole: true },

@@ -9,7 +9,7 @@ from quote_steps import checked
 
 def challenge(lines, bead, run):
     original = checked(lines, bead, run)
-    n = {"BD-033": 33, "BD-084a": 22}[bead]
+    n = {"BD-033": 33, "BD-084a": 35}[bead]
     if len(original) != n:
         raise AssertionError(f"expected {n} steps")
     trials = 0
@@ -36,7 +36,8 @@ def challenge(lines, bead, run):
         changes = dict(command="fwaste robot-docs", bead="BD-027", log="incorrect",
                        run_id=run + "-other", gate="GATE-CORE-01", exit_code=True,
                        refusal_codes=["FWASTE-REF-530"], envelope_digest="sha256:12", duration_ms=-1)
-        if row["refusal_codes"] or step in ("quote-direct", "quote-plan-preview"):
+        if (row["refusal_codes"] or step in ("quote-direct", "quote-plan-preview")
+                or (step.startswith("annual-") and row["exit_code"] == 0)):
             changes["next_actions"] = [dict(kind="cmd", argv=["fwaste", "robot-docs"], why="wrong recovery")]
         for field, value in changes.items():
             altered = json.dumps({**row, field: value})

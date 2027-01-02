@@ -1,5 +1,6 @@
 /** FrankenWaste's Rust, called from the build, the tests and the page. See crates/fwaste-verify/examples/site_engine.rs. */
 import type { Comparison, Day } from "./paid-stop";
+import type { Annual } from "./timing";
 import { run, type Files } from "./wasi";
 
 export interface Next {
@@ -61,6 +62,9 @@ export interface Finding {
   [key: string]: any;
 }
 
+/** The annual reader pins the bytes of my-offer.json, including its final newline. */
+export const fileJSON = (data: unknown) => `${JSON.stringify(data, null, 2)}\n`;
+
 export class Engine {
   constructor(private readonly module: WebAssembly.Module) {}
   private json<T>(args: string[], stdin?: string, files?: Files, asOf?: Date): T {
@@ -72,6 +76,10 @@ export class Engine {
     return value;
   }
   quote = (p: Profile, asOf?: Date) => this.json<Envelope<Card>>(["quote"], JSON.stringify(p), undefined, asOf);
+  annual = (p: Profile, cy: string, asOf: Date) => {
+    if (cy.includes("\0")) throw Error("Invalid volume argument.");
+    return this.json<Envelope<Annual>>(["quote", "--annual-cy", cy], fileJSON(p), undefined, asOf);
+  };
   quotes = (ps: Profile[]) => this.json<Envelope<Card>[]>(["quotes"], JSON.stringify(ps));
   units = (from: string, to: string) => this.json<Envelope>(["units", from, to]);
   month = () => this.json<Record<string, any>[]>(["month"]);

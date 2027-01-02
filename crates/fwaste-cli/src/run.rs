@@ -1407,7 +1407,7 @@ fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
             return env;
         }
     };
-    match special::parse_profile(&bytes).and_then(|p| special::card(&p)) {
+    match special::price(&bytes, call.flag("--annual-cy"), as_of) {
         Ok((mut result, next)) => {
             if example {
                 result["example"] =

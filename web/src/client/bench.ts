@@ -2,9 +2,10 @@
 import { $, $$, onWidth } from "../figures/lib";
 import { big, count, curve, E124, FIELDS, offerPrice, pack, plain, points, PRESETS, problems, profile, sweep, unpack, usd, type Frame, type Key, type Offer, type Point } from "../model";
 import { answer, quoteCommand } from "../workbench";
-import type { Card, Envelope } from "../engine";
+import { fileJSON, type Card, type Envelope } from "../engine";
 import { dial } from "./dial";
 import { load } from "./engine";
+import { timingPanel } from "./timing";
 
 const APPROVE = "Have the waste profiled and approved first, then switch this back on. A price for waste you can’t legally take isn’t worth much.";
 
@@ -99,8 +100,10 @@ export default async function bench(host: HTMLElement) {
       say(why);
       return;
     }
-    const e = engine.quote(profile(offer));
+    const p = profile(offer);
+    const e = engine.quote(p);
     last = e;
+    timing?.(e.result ? { profile: p, cut: e.as_of } : undefined);
     response.inert = tools.inert = false;
     const hash = pack(offer);
     if (open) open.href = `/quote/${hash}`;
@@ -153,6 +156,7 @@ export default async function bench(host: HTMLElement) {
   function soon() {
     // A click in the same frame as an edit must never save the previous quote.
     last = undefined;
+    timing?.();
     response.inert = tools.inert = true;
     clearTimeout(saved);
     queued ||= requestAnimationFrame(update);
@@ -232,12 +236,13 @@ export default async function bench(host: HTMLElement) {
   };
   const download = (button: HTMLElement, name: string, body: unknown) => {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([`${JSON.stringify(body, null, 2)}\n`], { type: "application/json" }));
+    a.href = URL.createObjectURL(new Blob([fileJSON(body)], { type: "application/json" }));
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     flash(button, `Saved ${name}`);
   };
+  const timing = page ? timingPanel(root, engine, download) : undefined;
   const actions: Record<string, (b: HTMLElement) => unknown> = {
     link: (b) =>
       navigator.clipboard.writeText(`${location.origin}/quote/${pack(offer)}`).then(
