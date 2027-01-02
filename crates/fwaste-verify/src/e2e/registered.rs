@@ -175,7 +175,7 @@ impl ExpectedStep {
     }
 }
 
-fn task_number(s: &str) -> bool {
+pub(super) fn task_number(s: &str) -> bool {
     s.len() >= 3
         && s.as_bytes()[..3].iter().all(u8::is_ascii_digit)
         && s.as_bytes()[3..].iter().all(u8::is_ascii_lowercase)

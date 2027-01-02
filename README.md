@@ -3875,6 +3875,22 @@ against the wire format and refusal catalog. Print only the step lines on a succ
 Missing or extra steps, reordered output and unannounced refusals fail. The private captures
 expire with the scratch checkout. Registration checks cannot establish who controls the runner.
 
+### Inspect saved steps offline
+
+If you retained the original log and private captures under the applicable policy,
+use the installed verifier. Supply the original run ID and reviewed scenario name.
+
+```bash
+fwaste-verify steps steps.jsonl --run-id "$run_id" --captures "$capture" --scenario e2e:bd-240
+```
+
+Add `--log-pin "$pin"` for a separate `sha256:` digest of the exact log, including
+newlines. For an unregistered sequence made entirely of response envelopes, use
+`--log-pin` alone with the run ID and captures. This checks the frames, statuses
+and recovery actions. It cannot certify the command list or the business results.
+Check `result.scenario_checked` and `result.log_pin_checked` to tell which checks
+ran. Neither mode verifies a runner signature. Use `fwaste-verify record` for that.
+
 ### Inspect the active known answers
 
 From the root, use a build worker matching your host for the [selector](crates/xtask/examples/ka_select.rs).

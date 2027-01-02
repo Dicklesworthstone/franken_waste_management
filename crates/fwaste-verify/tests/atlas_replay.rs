@@ -155,7 +155,7 @@ fn samples(steps: &[Value]) -> Vec<Value> {
 
 // Recompute even the outer line and stdout digest. These tests exercise the
 // meaning of the responses, independently of the generic capture checks.
-fn replay(steps: &[Value], rows: &[Value]) -> Result<usize, String> {
+fn recorded<'a>(steps: &'a [Value], rows: &[Value]) -> (String, BTreeMap<&'a str, Vec<u8>>) {
     let mut log = String::new();
     let mut captures = BTreeMap::new();
     for (spec, body) in steps.iter().zip(rows) {
@@ -177,9 +177,79 @@ fn replay(steps: &[Value], rows: &[Value]) -> Result<usize, String> {
             format!("{line}{stdout}").into_bytes(),
         );
     }
+    (log, captures)
+}
+
+fn replay(steps: &[Value], rows: &[Value]) -> Result<usize, String> {
+    let (log, mut captures) = recorded(steps, rows);
     scenarios::replay(ID, RUN, &log, |name| {
         captures.remove(name).ok_or_else(|| name.to_string())
     })
+}
+
+#[path = "support/scratch.rs"]
+mod scratch;
+
+#[test]
+fn installed_steps_requires_the_reviewed_sequence_and_original_answers() {
+    let plan = proposal();
+    let steps = plan["steps"].as_array().unwrap();
+    let clean = samples(steps);
+    let dir = scratch::fresh("atlas-reader");
+    let captures = dir.join("original stdout");
+    std::fs::create_dir(&captures).unwrap();
+    let run = |stream: &str, exit: i32| {
+        std::fs::write(dir.join("steps"), stream).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_fwaste-verify"))
+            .args([
+                "steps",
+                "steps",
+                "--captures",
+                "original stdout",
+                "--run-id",
+                RUN,
+                "--scenario",
+                ID,
+            ])
+            .current_dir(&*dir)
+            .output()
+            .unwrap();
+        assert!(out.stderr.is_empty());
+        let env = fwaste_wire::envelope::Envelope::<Value>::decode(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{env:?}");
+        if exit == 0 {
+            let body = env.result.unwrap();
+            assert_eq!(body["checked_steps"], steps.len());
+            assert_eq!(body["scenario"], ID);
+            assert_eq!(body["scenario_checked"], true);
+            assert_eq!(body["log_pin_checked"], false);
+            assert_eq!(body["attestation_checked"], false);
+        } else {
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-531");
+        }
+    };
+    let save = |rows: &[Value]| {
+        let (stream, files) = recorded(steps, rows);
+        for (name, bytes) in files {
+            let path = captures.join(format!("{:x}", Sha256::digest(name.as_bytes())));
+            std::fs::write(path, bytes).unwrap();
+        }
+        stream
+    };
+    let original = save(&clean);
+    run(&original, 0);
+    let refusal = steps.iter().position(|s| s["exit_code"] != 0).unwrap();
+    let mut lines: Vec<_> = original.split_inclusive('\n').collect();
+    lines[refusal] = lines[0];
+    assert_ne!(lines.concat(), original);
+    run(&lines.concat(), 8);
+    let mut changed = clean.clone();
+    changed[0]["result"]["OLD_READER"] = json!("e".repeat(40));
+    run(&save(&changed), 8);
+    assert_eq!(save(&clean), original);
+    run(&original, 0);
+    std::fs::write(captures.join("extra"), b"unexpected").unwrap();
+    run(&original, 8);
 }
 
 #[test]

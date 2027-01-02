@@ -942,7 +942,9 @@ pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--receipt-pin <dige
                          [--records <dir> --trust <file> [--plans <file>]] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
                          [--records <dir> --trust <file> [--selected <jsonl>]] [--as-of <t>] | fwaste-verify plan check \
                          [--plan <file>] [--as-of <t>] | fwaste-verify envelope <file> [--as-of <t>] \
-                         | fwaste-verify wording <file> [--as-of <t>]";
+                         | fwaste-verify wording <file> [--as-of <t>] \
+                         | fwaste-verify steps <log> --run-id <id> --captures <dir> \
+                         (--scenario <e2e:name> [--log-pin <digest>] | --log-pin <digest>) [--as-of <t>]";
 
 /// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
 fn parse_args<'a>(
@@ -989,6 +991,7 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         Some((v, rest)) if v == "record" => (gates::VERB, rest),
         Some((v, rest)) if v == "census" => (census::VERB, rest),
         Some((v, rest)) if v == "envelope" => (presentation::ENVELOPE, rest),
+        Some((v, rest)) if v == "steps" => (e2e::inspect::VERB, rest),
         Some((v, rest)) if v == "wording" => (presentation::WORDING, rest),
         Some((v, rest)) if v == "beads" => match rest.split_first() {
             Some((a, rest)) if a == "audit" => (beads::VERB, rest),
@@ -1002,6 +1005,14 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         &["--as-of", "--root", "--records", "--trust", "--plans"]
     } else if verb == VERB {
         &["--as-of", "--receipt-pin"]
+    } else if verb == e2e::inspect::VERB {
+        &[
+            "--as-of",
+            "--run-id",
+            "--captures",
+            "--scenario",
+            "--log-pin",
+        ]
     } else {
         &["--as-of"]
     };
@@ -1022,6 +1033,9 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         }
         let outcome = verify_bundle(Path::new(path));
         return envelope_with(verb, outcome.as_ref().map(Report::to_json), &as_of);
+    }
+    if verb == e2e::inspect::VERB {
+        return e2e::inspect::inspect(path, &flags, &as_of);
     }
     if matches!(verb, presentation::ENVELOPE | presentation::WORDING) {
         let outcome = presentation::check(verb, Path::new(path));
@@ -1333,6 +1347,7 @@ mod tests {
         for (name, src) in [
             ("lib.rs", include_str!("lib.rs")),
             ("main.rs", include_str!("main.rs")),
+            ("e2e/inspect.rs", include_str!("e2e/inspect.rs")),
         ] {
             for n in needles {
                 assert!(!src.contains(n), "{name} names {n}");

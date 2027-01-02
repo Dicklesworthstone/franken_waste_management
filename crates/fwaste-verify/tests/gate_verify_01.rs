@@ -18,7 +18,13 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
+
+#[path = "support/scratch.rs"]
+mod scratch;
+use scratch::{Scratch, fresh};
+#[path = "gate_verify_01/steps.rs"]
+mod steps;
 
 #[path = "gate_verify_01/links.rs"]
 mod links;
@@ -30,41 +36,6 @@ const AS_OF: &str = "2027-01-15T08:00:00Z";
 
 fn at(s: i64) -> TxTime {
     TxTime::from_unix_seconds(T0 + s)
-}
-
-/// A scratch directory under `CARGO_TARGET_TMPDIR`, removed when dropped (AGENTS.md: on a worker the temp directory
-/// sits inside the synced project, so tests clean up what they create).
-struct Scratch(PathBuf);
-
-impl std::ops::Deref for Scratch {
-    type Target = Path;
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl AsRef<Path> for Scratch {
-    fn as_ref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn fresh(name: &str) -> Scratch {
-    let n = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("gate-verify-01")
-        .join(format!("{name}-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    Scratch(d)
 }
 
 fn step(test: &str, started: Instant, artifact: &[u8], codes: &[RefCode]) {

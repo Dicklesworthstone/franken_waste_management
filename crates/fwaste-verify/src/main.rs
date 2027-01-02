@@ -2,6 +2,8 @@
 //! envelope's (0 verified, 2 usage, 3 refused wording, 8 verification failure).
 //!
 //! - `fwaste-verify envelope <file>`: check one saved FMT-ENV-1 response, including its claim fields and refusals.
+//! - `fwaste-verify steps <log> --run-id <id> --captures <dir> --scenario <e2e:name>`: replay original outputs.
+//!   For a transcript outside the reviewed scenarios, use a separately supplied `--log-pin <digest>` instead.
 //! - `fwaste-verify wording <file>`: check draft text for the eight guarded claims and suggest a rewrite.
 //! - `fwaste-verify bundle <path> [--receipt-pin <digest>] [--as-of <YYYY-MM-DDTHH:MM:SSZ>]`: a bundle's manifest, journal, CAS and receipts.
 //! - `fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> [--candidate <digest>] [--as-of <t>]`: a gate runner's
