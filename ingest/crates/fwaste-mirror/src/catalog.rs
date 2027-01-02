@@ -133,13 +133,14 @@ fn export(f: &Flags, cut: KnownAtCut) -> IngestResult<Value> {
         // Validate every binding even when another row used the same reference.
         rights.insert(snap.rights_ref.clone(), release(&registry, &snap)?);
         let expired = store.expiry_for(&snap.cas_digest)?.is_some();
-        let payload_sha256 = if snap.status.is_readable() && !expired {
+        let effective = snap.effective_status();
+        let payload_sha256 = if effective.is_readable() && !expired {
             store.read_payload(&snap)?;
             Some(snap.payload_sha256)
         } else {
             None
         };
-        let status = match snap.status {
+        let status = match effective {
             FetchStatus::Admitted => Status::Admitted,
             FetchStatus::ValidButContradictory => Status::ValidButContradictory,
             FetchStatus::FetchFailed => Status::FetchFailed,

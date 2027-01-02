@@ -279,6 +279,208 @@ fn exact_reads_and_replays_preserve_status_rights_and_expiry() {
 }
 
 #[test]
+fn a_good_sibling_cannot_hide_a_failure_at_the_same_cut() {
+    use FetchStatus::*;
+    let source = "epa.ghgrp_hh_tt";
+    let at = "2026-12-01T10:00:00Z";
+    let cut = KnownAtCut::parse(at).unwrap();
+    let after = KnownAtCut::parse("2026-12-01T10:00:01Z").unwrap();
+    for (state, code) in [
+        (FetchFailed, 256),
+        (IncompleteExport, 256),
+        (ParserIncompatible, 254),
+        (SemanticChange, 257),
+        (Admitted, 0),
+        (ValidButContradictory, 0),
+    ] {
+        for first in [true, false] {
+            let tmp = TempDir::new("mixed");
+            let store = MirrorStore::open(tmp.path()).unwrap();
+            let before = "2026-12-01T09:59:59Z";
+            let old = sample_input(source, "2026-12-01", before, Admitted, false);
+            store.put_snapshot(&old, b"before").unwrap();
+            let mut changed = sample_input(source, "2026-12-01", at, state, false);
+            changed.url.push_str("?page=2");
+            let other = sample_input(source, "2026-12-01", at, Admitted, false);
+            let packet = || store.put_snapshot(&changed, b"changed").unwrap();
+            let good = || store.put_snapshot(&other, b"usable").unwrap();
+            let (observed, healthy) = if first {
+                (packet(), good())
+            } else {
+                let ok = good();
+                (packet(), ok)
+            };
+            let later = sample_input(
+                source,
+                "2026-12-01",
+                "2026-12-01T10:00:01Z",
+                Admitted,
+                false,
+            );
+            store.put_snapshot(&later, b"after").unwrap();
+            let prefix = store.prefix_digest().unwrap();
+            assert_eq!(packet(), observed);
+            assert_eq!(store.prefix_digest().unwrap(), prefix);
+            let tasks = store.quarantine_tasks_at(cut).unwrap();
+            assert_eq!(tasks.len(), usize::from(state != Admitted));
+            if let Some(task) = tasks.first() {
+                assert_eq!(task.snapshot_id, observed.id);
+                assert_eq!(task.status, state);
+            }
+            assert_eq!(
+                store
+                    .read_latest_at(source, KnownAtCut::parse(before).unwrap())
+                    .unwrap()
+                    .1,
+                b"before"
+            );
+            assert_eq!(store.read_latest_at(source, after).unwrap().1, b"after");
+            assert_eq!(
+                store.read_snapshot_at(source, &healthy.id, cut).unwrap().1,
+                b"usable"
+            );
+            let latest = store.read_latest_at(source, cut);
+            let exact = store.read_snapshot_at(source, &observed.id, cut);
+            if code == 0 {
+                assert_eq!(exact.unwrap().1, b"changed");
+                assert_eq!(latest.unwrap().0, if first { healthy } else { observed });
+            } else {
+                assert_eq!(store.latest_snapshot_at(source, cut).unwrap(), observed);
+                for read in [latest, exact] {
+                    let error = read.unwrap_err();
+                    let refusal = error.refusal().unwrap();
+                    assert_eq!(refusal.code, code, "{state:?} first={first}");
+                    assert_eq!(refusal.evidence, [format!("snapshot={}", observed.id)]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn http_errors_cannot_be_admitted_by_direct_put_or_legacy_metadata() {
+    let tmp = TempDir::new("http");
+    let store = MirrorStore::open(tmp.path()).unwrap();
+    let cut = KnownAtCut::parse("2026-12-01T10:00:00Z").unwrap();
+    for (i, http) in [
+        Some(100),
+        Some(301),
+        Some(404),
+        Some(502),
+        Some(599),
+        Some(200),
+        Some(299),
+        None,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = format!("http.test-{i}");
+        let mut input = sample_input(
+            &source,
+            "2026-12-01",
+            "2026-12-01T10:00:00Z",
+            FetchStatus::Admitted,
+            false,
+        );
+        input.http_status = http;
+        let snap = store.put_snapshot(&input, b"retained").unwrap();
+        if matches!(http, Some(200..=299) | None) {
+            assert_eq!(snap.status, FetchStatus::Admitted);
+            assert_eq!(store.read_payload(&snap).unwrap(), b"retained");
+            // An old record can say admitted despite containing a 502.
+            let mut legacy = snap.clone();
+            legacy.http_status = Some(502);
+            assert_eq!(legacy.effective_status(), FetchStatus::FetchFailed);
+            assert_eq!(
+                store
+                    .read_payload(&legacy)
+                    .unwrap_err()
+                    .refusal()
+                    .unwrap()
+                    .code,
+                256
+            );
+            continue;
+        }
+        assert_eq!(snap.status, FetchStatus::FetchFailed);
+        assert_eq!(snap.http_status, http);
+        for status in [
+            FetchStatus::ValidButContradictory,
+            FetchStatus::ParserIncompatible,
+            FetchStatus::FetchFailed,
+        ] {
+            input.status = status;
+            assert_eq!(store.put_snapshot(&input, b"retained").unwrap(), snap);
+        }
+        assert_eq!(
+            store
+                .read_latest_at(&source, cut)
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            256
+        );
+    }
+    assert_eq!(store.all_snapshots_at(cut).unwrap().len(), 8);
+    assert_eq!(store.quarantine_tasks_at(cut).unwrap().len(), 5);
+    assert_eq!(store.cas().list().unwrap().len(), 1);
+}
+
+#[test]
+fn freshness_and_expiry_apply_to_the_whole_latest_batch() {
+    let s = "epa.echo";
+    let t = "2026-12-10T10:00:00Z";
+    let cut = KnownAtCut::parse(t).unwrap();
+    let today = Date::parse("2026-12-10").unwrap();
+    for first in [true, false] {
+        let tmp = TempDir::new("aged");
+        let store = MirrorStore::open(tmp.path()).unwrap();
+        let put = |date, bytes: &[u8]| {
+            store
+                .put_snapshot(
+                    &sample_input(s, date, t, FetchStatus::Admitted, false),
+                    bytes,
+                )
+                .unwrap()
+        };
+        let old = || put("2026-12-01", b"old");
+        let new = || put("2026-12-10", b"new");
+        let (aged, fresh) = if first {
+            (old(), new())
+        } else {
+            let fresh = new();
+            (old(), fresh)
+        };
+        let read = |age| store.read_at(s, None, cut, Some((age, today)));
+        assert!(read(9).is_ok());
+        assert_eq!(read(8).unwrap_err().refusal().unwrap().code, 231);
+        store
+            .expire_payload(&aged.cas_digest, "fixture", "expiry", cut.tx)
+            .unwrap();
+        assert_eq!(store.latest_snapshot_at(s, cut).unwrap().id, aged.id);
+        assert_eq!(read(9).unwrap_err().refusal().unwrap().code, 511);
+        assert_eq!(
+            store
+                .read_latest_at(s, cut)
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            511
+        );
+        assert_eq!(
+            store
+                .read_at(s, Some(&fresh.id), cut, Some((0, today)))
+                .unwrap()
+                .1,
+            b"new"
+        );
+    }
+}
+
+#[test]
 fn warc_gz_multi_member_import_and_byte_identical_reread() {
     let tmp = TempDir::new("warc-gz");
     let store = MirrorStore::open(&tmp.path().join("store")).expect("open store");

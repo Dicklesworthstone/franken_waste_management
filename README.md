@@ -1770,6 +1770,38 @@ Omitting `--snapshot-id` requests the latest snapshot at that cut. A supplied ID
 back to the latest. Both paths enforce fetch status, retention, integrity and any requested
 staleness limit. Choose a new path for each `--out`.
 
+### Read a multi-page release
+
+A source can publish several pages at one instant. If the latest batch contains
+a failed, quarantined or expired page, `status` identifies the first such page in
+publication order. A source-wide `read` refuses to write a payload. With
+`--max-age-days`, the age limit applies to every page at that cut. When the whole
+batch passes, the default read returns its last page. Use `--snapshot-id` to inspect
+a particular good page without implying the batch was complete.
+
+HTTP responses outside 200–299 enter the store as `fetch_failed` even if a direct
+`put` requests `admitted`. A retry at the same cut leaves one diagnostic task.
+For an older record with a conflicting label, `status` preserves the original
+snapshot and reports `effective_status`. Inspect the task and earlier successful cut
+before retrying the fetch.
+
+```bash
+fwaste-mirror quarantine --store "$store" --as-known-at "$KNOWN_FROM"
+bash tests/e2e/bd-004/run.sh
+```
+
+To check the handoff to the agent, run the same two-page example offline with
+installed binaries and a new directory. The catalog should retain the outage and
+the schema change, then show the clean recovery. The check derives each
+snapshot and the cumulative store digest from the example pages, verifies
+the original failure bodies in storage and compares both published files
+with the expected release and allowed uses.
+
+```bash
+python3 -I -B tests/e2e/bd-004/batch.py --binary "$(command -v fwaste-mirror)" \
+  --agent "$(command -v fwaste)" --work data/batch-check
+```
+
 ### Check a release before use
 
 A public tier or a capture manifest alone grants no permission. The mirror can retain

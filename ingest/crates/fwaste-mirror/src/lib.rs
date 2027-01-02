@@ -243,28 +243,31 @@ fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelop
     let (msg, next) = match err {
         IngestError::Refused(r) => {
             let mut env = r.envelope(verb, &instant(as_of));
-            // These checks have no published catalog or pin for an agent command.
-            if matches!(
-                verb,
-                "mirror.lint-rights" | "mirror.check-rights" | "mirror.export-catalog"
-            ) && matches!(r.code, codes::REF_RIGHTS_DENIED | codes::REF_T3_ISOLATED)
-            {
-                let next = if verb == "mirror.export-catalog" {
-                    NextAction::human(
-                        "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog.",
-                    )
-                } else if r.code == codes::REF_T3_ISOLATED {
-                    NextAction::human(
-                        "Keep this release isolated. Check internal_t3_isolated_lane with fwaste-mirror check-rights.",
-                    )
-                } else {
-                    NextAction::human(
-                        "Match the source, release and intended use to the registered grant. Run fwaste-mirror check-rights before using the data.",
-                    )
-                };
-                env.refusals[0].next = next.clone();
-                env.next_actions = vec![next];
-            }
+            // These operators are inspecting a store without an agent catalog or pin.
+            let repair = match (verb, r.code) {
+                ("mirror.export-catalog", codes::REF_RIGHTS_DENIED | codes::REF_T3_ISOLATED) => {
+                    "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog."
+                }
+                ("mirror.lint-rights" | "mirror.check-rights", codes::REF_T3_ISOLATED) => {
+                    "Keep this release isolated. Check internal_t3_isolated_lane with fwaste-mirror check-rights."
+                }
+                ("mirror.lint-rights" | "mirror.check-rights", codes::REF_RIGHTS_DENIED) => {
+                    "Match the source, release and intended use to the registered grant. Run fwaste-mirror check-rights before using the data."
+                }
+                ("mirror.read", codes::REF_FETCH_NOT_ABSENCE) => {
+                    "Run fwaste-mirror quarantine on the same store and cut. Retry the failed or incomplete fetch before treating this release as complete."
+                }
+                ("mirror.read", codes::REF_QUARANTINED) => {
+                    "Run fwaste-mirror quarantine on the same store and cut. Inspect the schema and revalidate the parser before reading this release."
+                }
+                ("mirror.read", codes::REF_SEMANTIC_DRIFT) => {
+                    "Run fwaste-mirror quarantine on the same store and cut. Review the semantic change and rerun the sentinel."
+                }
+                _ => return (exit, env),
+            };
+            let next = NextAction::human(repair);
+            env.refusals[0].next = next.clone();
+            env.next_actions = vec![next];
             return (exit, env);
         }
         IngestError::Usage(msg) => (
@@ -528,19 +531,17 @@ fn cmd_read(args: &[String]) -> IngestResult<(String, Value)> {
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
-    let (snap, bytes) = match f.opt("snapshot-id") {
-        Some(id) => store.read_snapshot_at(source, id, cut)?,
-        None => store.read_latest_at(source, cut)?,
-    };
-
-    if let Some(max_age_s) = f.opt("max-age-days") {
+    let freshness = if let Some(max_age_s) = f.opt("max-age-days") {
         let max_age: u32 = max_age_s.parse().map_err(|e| {
             IngestError::Usage(format!("invalid --max-age-days {max_age_s:?}: {e}"))
         })?;
         let as_of = Date::parse(f.req("as-of")?)
             .map_err(|e| IngestError::Usage(format!("invalid --as-of: {e}")))?;
-        snap.check_staleness(max_age, as_of)?;
-    }
+        Some((max_age, as_of))
+    } else {
+        None
+    };
+    let (snap, bytes) = store.read_at(source, f.opt("snapshot-id"), cut, freshness)?;
 
     if let Some(out_path) = f.opt("out") {
         let p = Path::new(out_path);
@@ -604,15 +605,16 @@ fn cmd_status(args: &[String]) -> IngestResult<(String, Value)> {
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
     let snap = store.latest_snapshot_at(source, cut)?;
     let expired = store.expiry_for(&snap.cas_digest)?;
-    Ok((
-        snap.valid_from.clone(),
-        json!({
-            "source": source,
-            "as_known_at": cut.to_rfc3339(),
-            "latest_snapshot": snap,
-            "expired": expired,
-        }),
-    ))
+    let mut report = json!({
+        "source": source,
+        "as_known_at": cut.to_rfc3339(),
+        "latest_snapshot": snap,
+        "expired": expired,
+    });
+    if snap.status != snap.effective_status() {
+        report["effective_status"] = json!(snap.effective_status());
+    }
+    Ok((snap.valid_from, report))
 }
 
 fn cmd_quarantine(args: &[String]) -> IngestResult<(String, Value)> {

@@ -349,6 +349,7 @@ impl MirrorStore {
             .to_rfc3339()
             .ok_or_else(|| IngestError::Usage("known_from timestamp out of range".into()))?;
         let known_from_secs = input.known_from.unix_seconds();
+        let status = input.status.for_response(input.http_status);
 
         let id = compute_snapshot_id(
             &input.source,
@@ -357,7 +358,7 @@ impl MirrorStore {
             &valid_from,
             &known_from,
             &input.parser_version,
-            input.status,
+            status,
         );
 
         let cas_ref = Cas::address(CAS_KIND, payload);
@@ -377,7 +378,7 @@ impl MirrorStore {
             valid_from,
             known_from,
             known_from_secs,
-            status: input.status,
+            status,
             provenance: input.provenance.clone(),
             baseline_immutable: input.baseline_immutable,
         };
@@ -814,15 +815,25 @@ impl MirrorStore {
             .transpose()
     }
 
-    /// Return the latest snapshot for `source` as known at `cut`, refusing with `FWASTE-REF-253` if no snapshot
-    /// exists yet at that cut.
+    /// Select the first unreadable or expired page at the newest visible
+    /// transaction time. When all pages are usable, preserve the original
+    /// last-page convention. A request by id still checks that page alone.
     pub fn latest_snapshot_at(
         &self,
         source: &str,
         cut: KnownAtCut,
     ) -> IngestResult<SourceSnapshot> {
-        let snaps = self.snapshots_at(source, cut)?;
-        snaps.into_iter().last().ok_or_else(|| {
+        self.latest_page(source, cut, None)
+    }
+
+    fn latest_page(
+        &self,
+        source: &str,
+        cut: KnownAtCut,
+        freshness: Option<(u32, Date)>,
+    ) -> IngestResult<SourceSnapshot> {
+        let mut pages = self.snapshots_at(source, cut)?;
+        let last = pages.pop().ok_or_else(|| {
             IngestRefusal::new(
                 codes::REF_NO_SNAPSHOT,
                 format!(
@@ -831,8 +842,26 @@ impl MirrorStore {
                 ),
             )
             .with_arg("<src>", source)
-            .into()
-        })
+        })?;
+        // snapshots_at is ordered by knowledge time and then by insertion
+        // sequence, as is the agent's view of the published catalog.
+        let start = pages.partition_point(|p| p.known_from_secs < last.known_from_secs);
+        if start != pages.len() {
+            let expired: BTreeSet<_> = self
+                .all_expiries()?
+                .into_iter()
+                .map(|e| e.cas_digest)
+                .collect();
+            for page in pages.into_iter().skip(start) {
+                if !page.effective_status().is_readable() || expired.contains(&page.cas_digest) {
+                    return Ok(page);
+                }
+                if let Some((days, as_of)) = freshness {
+                    page.check_staleness(days, as_of)?;
+                }
+            }
+        }
+        Ok(last)
     }
 
     /// Read the verified raw bytes for a specific snapshot, enforcing:
@@ -840,8 +869,10 @@ impl MirrorStore {
     /// - retention expiry (`Expired` → `FWASTE-REF-511`, never a cache hit);
     /// - CAS integrity re-hashing (`FWASTE-REF-530` on tamper or missing object) and raw SHA-256 equality.
     pub fn read_payload(&self, snap: &SourceSnapshot) -> IngestResult<Vec<u8>> {
-        if let Some(refusal) = snap.status.refusal_on_read(&snap.source) {
-            return Err(refusal.into());
+        if let Some(refusal) = snap.effective_status().refusal_on_read(&snap.source) {
+            return Err(refusal
+                .with_evidence(format!("snapshot={}", snap.id))
+                .into());
         }
         self.check_retention(snap)?;
         Self::verified_payload(&self.root, snap)
@@ -941,21 +972,7 @@ impl MirrorStore {
         id: &str,
         cut: KnownAtCut,
     ) -> IngestResult<(SourceSnapshot, Vec<u8>)> {
-        let snap = self
-            .snapshot_by_id(id, cut)?
-            .filter(|snap| snap.source == source)
-            .ok_or_else(|| {
-                IngestRefusal::new(
-                    codes::REF_NO_SNAPSHOT,
-                    format!(
-                        "snapshot {id:?} unavailable for {source:?} at {}",
-                        cut.to_rfc3339()
-                    ),
-                )
-                .with_arg("<src>", source)
-            })?;
-        let bytes = self.read_payload(&snap)?;
-        Ok((snap, bytes))
+        self.read_at(source, Some(id), cut, None)
     }
 
     /// Read the latest snapshot + verified raw bytes for `source` at `cut` (`INV-TWIN-6` + `INV-TWIN-8`).
@@ -964,8 +981,38 @@ impl MirrorStore {
         source: &str,
         cut: KnownAtCut,
     ) -> IngestResult<(SourceSnapshot, Vec<u8>)> {
-        let snap = self.latest_snapshot_at(source, cut)?;
+        self.read_at(source, None, cut, None)
+    }
+
+    /// A source read applies the requested age limit to all the pages sharing
+    /// the latest cut. An explicit page read applies it to the selected id.
+    pub fn read_at(
+        &self,
+        source: &str,
+        id: Option<&str>,
+        cut: KnownAtCut,
+        freshness: Option<(u32, Date)>,
+    ) -> IngestResult<(SourceSnapshot, Vec<u8>)> {
+        let snap = match id {
+            Some(id) => self
+                .snapshot_by_id(id, cut)?
+                .filter(|snap| snap.source == source)
+                .ok_or_else(|| {
+                    IngestRefusal::new(
+                        codes::REF_NO_SNAPSHOT,
+                        format!(
+                            "snapshot {id:?} unavailable for {source:?} at {}",
+                            cut.to_rfc3339()
+                        ),
+                    )
+                    .with_arg("<src>", source)
+                })?,
+            None => self.latest_page(source, cut, freshness)?,
+        };
         let bytes = self.read_payload(&snap)?;
+        if let Some((days, as_of)) = freshness {
+            snap.check_staleness(days, as_of)?;
+        }
         Ok((snap, bytes))
     }
 

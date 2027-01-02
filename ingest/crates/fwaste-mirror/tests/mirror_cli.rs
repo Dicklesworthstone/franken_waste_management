@@ -696,6 +696,27 @@ fn cli_end_to_end_bd_001_exact_page_and_replay() {
 }
 
 #[test]
+fn cli_end_to_end_bd_004_pages_at_one_cut() {
+    let tmp = TempDir::new("bd004");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/e2e/bd-004/batch.py");
+    let output = Command::new("timeout")
+        .args(["-k", "10", "300", "python3", "-I", "-B"])
+        .arg(script)
+        .args(["--binary", env!("CARGO_BIN_EXE_fwaste-mirror"), "--work"])
+        .arg(tmp.path().join("exercise"))
+        .arg("--relay")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "bd-004: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    print!("{}", String::from_utf8(output.stdout).unwrap());
+}
+
+#[test]
 fn cli_end_to_end_bd_001_warc_import_read_and_fetch_failed() {
     let tmp = TempDir::new("bd001");
     let store = tmp.path().join("store");

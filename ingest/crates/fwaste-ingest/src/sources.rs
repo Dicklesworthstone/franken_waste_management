@@ -62,6 +62,15 @@ impl FetchStatus {
         }
     }
 
+    /// Transport failures take precedence over any caller-supplied parser result.
+    /// A non-HTTP input has no response code, so keep its explicit classification.
+    pub(crate) fn for_response(self, http_status: Option<u16>) -> Self {
+        match http_status {
+            None | Some(200..=299) => self,
+            Some(_) => Self::FetchFailed,
+        }
+    }
+
     /// Whether downstream twin consumers may read payload data from this snapshot without refusal.
     ///
     /// Both `Admitted` and `ValidButContradictory` hold valid source evidence (contradictions are preserved for
@@ -210,6 +219,12 @@ pub struct SourceSnapshot {
 }
 
 impl SourceSnapshot {
+    /// Apply the transport rule even to records written before direct puts
+    /// checked the response code. Do not rewrite a historical id or its log.
+    pub fn effective_status(&self) -> FetchStatus {
+        self.status.for_response(self.http_status)
+    }
+
     /// Validate all structural fields (URL, dates, digests, identifiers).
     pub fn validate(&self) -> IngestResult<()> {
         if self.source.trim().is_empty() {

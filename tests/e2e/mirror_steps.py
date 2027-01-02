@@ -10,11 +10,14 @@ import harness
 
 
 def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None, cause=None,
-             mirror=True, inventory=None, timeout=900, evidence=None):
+             mirror=True, inventory=None, timeout=900, evidence=None, originals=None):
     argv = list(map(str, command))
     start = time.monotonic()
     code, out, _, expired = harness.run(argv, timeout)
     elapsed = int((time.monotonic() - start) * 1000)
+    if originals is not None:
+        require(step not in originals, f"duplicate step {step}")
+        originals[step] = out
     env, _ = harness.envelope_of(out)
     require(env and not expired and len(out.splitlines()) == 1, f"{step} incomplete output (exit {code})")
     codes, actions = harness.evidence(env)
@@ -37,6 +40,11 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
             f"{step} unexpected exit {code} or refusals {codes}")
     if not mirror:
         return env
+    return check_reply(step, argv, env, out, code, actions, refusal, source, cause)
+
+
+def check_reply(step, argv, env, out, code, actions, refusal, source, cause):
+    """Apply the same operator checks live and to a captured worker response."""
     report = admission.check_context(env)
     verb = "mirror." + argv[1]
     require(env["fmt"] == "FMT-ENV-1" and env["verb"] == verb and env["ok"] is (code == 0)
@@ -46,11 +54,16 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
         item = env["refusals"][0]
         rights_check = refusal in (250, 252) and verb in (
             "mirror.check-rights", "mirror.lint-rights", "mirror.export-catalog")
-        human = refusal in (208, 260, 511) or rights_check
+        unavailable = verb == "mirror.read" and refusal in (254, 256, 257)
+        human = refusal in (208, 260, 511) or rights_check or unavailable
         require(env["result"] is None and item["exit"] == code and actions == [item["next"]]
                 and actions[0]["why"].strip() and actions[0]["kind"] == ("human" if human else "cmd")
                 and bool(actions[0]["argv"]) is not human,
                 f"{step} refusal lacks recovery details")
+        if unavailable:
+            require("fwaste-mirror quarantine" in actions[0]["why"] and actions[0]["argv"] == []
+                    and len(item["evidence"]) == 1 and item["evidence"][0].startswith("snapshot=snap:"),
+                    f"{step} missing recovery for this snapshot")
         if rights_check:
             repair = "lint-rights" if verb == "mirror.export-catalog" else "check-rights"
             require("fwaste-mirror " + repair in actions[0]["why"] and actions[0]["argv"] == [],
