@@ -333,7 +333,12 @@ fn show(index: &Index, id: &str, call: &Call, band: Option<u16>) -> Option<Value
     let mut card = json!({"id":id,"program_match":relation,"lmop":listings,
         "reporter":hh.map(|(k,r)|json!({"id":format!("hh:{k}"),"place":r.place,"open_2023":r.open_2023,
             "frs_id":r.frs_id,"reported_parent":r.reported_parent,"dimension":r.dimension,"balance":r.balance}))});
-    if call.has("--members") || call.has("--set") || call.has("--point") || band.is_some() {
+    if call.has("--members")
+        || call.has("--set")
+        || call.has("--point")
+        || call.has("--max-age-days")
+        || band.is_some()
+    {
         let Some((k, r)) = hh else {
             card["remaining"] = json!({"status":"no_hh_reporter","members":[]});
             return Some(card);
@@ -394,6 +399,30 @@ pub(crate) fn opened<'a>(
             ),
         })
     })
+}
+
+/// Without a comparable pair, neither a site nor its remaining set can give
+/// a point. Keep the selected listing and the caller's limits on inspection.
+pub(crate) fn no_point(
+    verb: &str,
+    as_of: &str,
+    id: &str,
+    rerun: &[String],
+    max_age: Option<i64>,
+) -> Envelope {
+    let mut env = Refusal::new(
+        RefCode::Ref230,
+        "Remaining capacity is not identified as a point.",
+    )
+    .with_arg("<id>", id)
+    .envelope(verb, as_of);
+    let next = &mut env.refusals[0].next;
+    next.argv.extend_from_slice(rerun);
+    if let Some(age) = max_age {
+        next.argv.extend(["--max-age-days".into(), age.to_string()]);
+    }
+    env.next_actions[0] = next.clone();
+    env
 }
 
 pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
@@ -562,15 +591,7 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         if let Some(r) = refused {
             env = r;
         } else if call.has("--point") {
-            env = Refusal::new(
-                RefCode::Ref230,
-                "Remaining capacity is not identified as a point.",
-            )
-            .with_arg("<id>", id)
-            .envelope(verb, as_of);
-            let next = &mut env.refusals[0].next;
-            next.argv.extend(rerun);
-            env.next_actions[0] = next.clone();
+            env = no_point(verb, as_of, &id, &rerun, max_age);
         } else if cards.is_some() {
             // Look up the exact listing the caller selected. The owner
             // reader takes the source pins, but no capacity assumptions.

@@ -635,6 +635,61 @@ fn sites_without_a_comparable_figure_say_why() {
 }
 
 #[test]
+fn an_absent_comparison_cannot_answer_a_point_or_strip_the_reread_limits() {
+    for (key, cut, status) in [
+        ("2000002", FIRST, "not_comparable"),
+        ("2000004", LISTED, "not_yet_known"),
+        ("2000006", LATER, "unmatched"),
+        ("2000007", FIRST, "state_not_covered"),
+    ] {
+        let site = format!("hh:{key}");
+        let set = format!("remaining:{site}");
+        for (verb, id) in [("site", &site), ("set", &set)] {
+            let args = [
+                verb,
+                "show",
+                id,
+                "--point",
+                "--max-age-days",
+                "1",
+                "--capacity-band-bps",
+                "100",
+            ];
+            let answer = read("unavailable-point", &args, cut, 3);
+            let refusal = &answer.refusals[0];
+            assert_eq!(refusal.code, "FWASTE-REF-230");
+            assert_eq!(answer.next_actions[0], refusal.next);
+            let next = &refusal.next.argv;
+            assert_eq!(
+                &next[..5],
+                ["fwaste", "site", "show", site.as_str(), "--set"]
+            );
+            for pair in [
+                ["--as-of", cut],
+                ["--max-age-days", "1"],
+                ["--capacity-band-bps", "100"],
+            ] {
+                assert!(next.windows(2).any(|w| w == pair));
+            }
+            let (exit, reopened) = fwaste("unavailable-inspect", &argv_of(next));
+            assert_eq!(exit, 0, "{}", why(&reopened));
+            let result = answer.result.unwrap();
+            let original = if verb == "site" {
+                &result["site"]["remaining"]
+            } else {
+                &result
+            };
+            let shown = reopened.result.unwrap();
+            let after = &shown["site"]["remaining"]["state_evidence"];
+            assert_eq!(original["state_evidence"], *after);
+            assert_eq!(after["status"], status);
+            assert_eq!(shown["index_digest"], result["index_digest"]);
+            assert_eq!(shown["state_file"], result["state_file"]);
+        }
+    }
+}
+
+#[test]
 fn a_changed_incomplete_or_disallowed_state_file_is_never_read() {
     let raw = std::fs::read(CARDS).unwrap();
     let dir = fresh("cards");

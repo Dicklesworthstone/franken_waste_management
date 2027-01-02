@@ -1058,9 +1058,19 @@ impl Study<'_> {
                 if call.has("--members") {
                     words.push("--members");
                 }
-                let mut env = c
-                    .and_then(|c| self.refusal(verb, &words, &c, call.has("--point")))
-                    .unwrap_or_else(|| done(Value::Null));
+                let point = call.has("--point");
+                let refusal = match c {
+                    Some(c) => self.refusal(verb, &words, &c, point),
+                    None if point => Some(crate::site_cmd::no_point(
+                        verb,
+                        self.as_of,
+                        &format!("hh:{key}"),
+                        self.rerun,
+                        self.max_age,
+                    )),
+                    None => None,
+                };
+                let mut env = refusal.unwrap_or_else(|| done(Value::Null));
                 env.result = Some(report);
                 env
             }

@@ -98,6 +98,8 @@ The commands keep the two pins, the caller, the date and any selected capacity b
 Opening a refused point as a set also keeps the age limit. If the measurement is too old,
 `FWASTE-REF-231` offers an explicit read of the dated filings without the limit. The report
 and its investigation task stay the same when you reopen it.
+If the state has no comparable figure at the cut, either point request returns
+`FWASTE-REF-230`. Follow the suggested site lookup for the reason and the available records.
 
 For a comparable site, `state_evidence.inputs` holds only the amounts used.
 Check `excluded_records` for other rows at the same site. Each keeps the
