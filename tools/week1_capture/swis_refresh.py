@@ -191,7 +191,8 @@ def exports(rows, headers):
     return shapes, counts, activities
 
 
-def inspect(paths, previous, received, pin, headers, pairs):
+def responses(paths, *, baseline):
+    """Decode one complete SWIS inventory. A short transfer needs a new capture."""
     warc, digest, cdx, cdx_pin = paths
     raw = payload.verified(warc, digest, 16 << 20)
     index = payload.entries(payload.verified(cdx, cdx_pin, 128 << 10), NAME)
@@ -200,11 +201,16 @@ def inspect(paths, previous, received, pin, headers, pairs):
     try:
         rows = list(payload.record_members(io.BytesIO(raw), index, index, digest, NAME))
     except warcread.TruncatedResponse as exc:
-        if pin is None:
+        if baseline:
             raise
         refresh.incomplete(f"{NAME} response: {exc}")
     if any(r["status"] != 200 or not r["body"] for r in rows):
         refresh.incomplete("empty or failed SWIS response")
+    return rows
+
+
+def inspect(paths, previous, received, pin, headers, pairs):
+    rows = responses(paths, baseline=pin is None)
     times = [r["date"] for r in rows]
     if (times != sorted(times) or times[0] <= previous or (received and times[-1] > received)
             or (pin is None and times[0][:10] != times[-1][:10])):

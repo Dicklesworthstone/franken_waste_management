@@ -544,6 +544,11 @@ place of `--set` to see the source rows and earlier comparison. Neither reading 
 a single physical capacity. The [state records guide](docs/state-records.md) follows the
 filings through to the named parties and the evidence needed to resolve a disagreement.
 
+To find the reporters that need a fresh look after a SWIS update, use
+[`state_cards.py --changes`](docs/state-records.md#find-what-changed-at-each-release).
+It compares each release to its predecessor and separates new disagreements,
+ranges that now overlap and sites that can no longer be compared.
+
 To understand a term, look it up in the domain list. Each entry explains the units, what the
 observation covers and which commands this build implements. The separate `nouns` list groups
 all registered commands by their first word.

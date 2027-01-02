@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-043 · BD-204 · [Find what changed at each release](docs/state-records.md#find-what-changed-at-each-release) | Separate corrected filings from reordered rows and show when a California comparison changes. Reopen each dated card with the installed CLI and reject a missing observation or altered citation before replay. |
 | Unreleased | 2026-12-31 UTC | BD-204 · BD-040 · [Check a site against later registry releases](README.md#check-a-site-against-later-registry-releases) | Follow a reporter across pinned ECHO downloads from the archive or mirror baseline. Show which exact local links changed and which lookups opened or cleared while preserving the original site card. |
 | Unreleased | 2026-12-31 UTC | BD-002 · BD-040 · [Find the first registry change across releases](README.md#find-the-first-registry-change-across-releases) | Show E-GGRT reassignments between successive ECHO observations, including returns to the original ID. Check each changed California pair against each requested SWIS release and preserve both dates. |
 | Unreleased | 2026-12-31 UTC | BD-014 · BD-016 · BD-018 · [Review a calibration](README.md#replay-a-calibration-at-a-historical-cut) | Check the observations, monitor and selected journal prefix during each evidence preview. Pin the inputs in the suggested read and refuse changes between review and use. |

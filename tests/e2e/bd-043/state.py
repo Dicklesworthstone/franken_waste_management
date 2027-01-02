@@ -1,11 +1,13 @@
 """Replay the real Texas and California records through a fwaste binary and recompute every comparison from the releases.
 
-Needs the private archives, a second SWIS capture and the file state_cards.py made from them. It reads local files only.
+Needs the private archives, one or more later SWIS captures and the file state_cards.py made from them. It reads local files only.
 The source parsers and site joins are shared with the exporter. The amounts, the order and the refusals are checked
 against exact fractions here, not against anything the exporter wrote. State figures stay in the private archives, so
 this file names none.
 """
 import argparse
+from collections import Counter
+from datetime import datetime, timedelta
 from fractions import Fraction
 import hashlib
 import json
@@ -30,7 +32,7 @@ import swis_refresh
 import texas_source as tx
 
 INDEX_PIN = "sha256:76e0bb809901a6643c5e09c970ec6e1e7d66aaf4a0ff4fcf034438acd052a9f7"
-FIRST, LATER = "2026-12-01T05:46:55Z", "2026-12-20T20:36:25Z"
+FIRST = "2026-12-01T05:46:55Z"
 DENSITY = Fraction(2, 5), Fraction(9, 10)
 ST = tx.TONNES_PER_ST
 
@@ -102,59 +104,140 @@ def quartiles(sites, texas, california, band):
     return out
 
 
+def checked_pin(cards, compiled):
+    """A pin over the supplied file alone would also bless an omitted release."""
+    raw = state_cards.site_index.encode(compiled)
+    with cards.open("rb") as stream:
+        require(stream.read(len(raw) + 1) == raw, "rebuild the state cards from exactly these captures, in order")
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def check_context(env, argv, cards_pin):
+    result = env["result"]
+    verb = ".".join(argv[1:4] if argv[1:3] == ["twin", "conflict"] else argv[1:3])
+    require(env["fmt"] == "FMT-ENV-1" and env["verb"] == verb and env["world"] == "sim"
+            and env["as_of"] == argv[argv.index("--as-of") + 1], "wrong verb, world or cut")
+    require(result["index_digest"] == INDEX_PIN and result["scope"] == "bd-000"
+            and all(result[k] is False for k in ("export_authorized", "current_control_claim",
+                                                 "capacity_disclosure_claim", "decision_grade")),
+            "wrong federal pin, scope or authority")
+    if verb == "site.search":
+        require("state_file" not in result, "state data on a federal search")
+    else:
+        state = dict(digest=cards_pin, tier="T3", states=["CA", "TX"], permitted_use="internal_state_facts")
+        require(result["state_file"] == state, "wrong state file or rights")
+
+
+def disputes(report):
+    found = []
+    for row in report["contradictions"]:
+        key = row["set_id"].removeprefix("remaining:hh:")
+        require(row["set_id"] == "remaining:hh:" + key and row["site"]["id"] == "hh:" + key,
+                "the contradiction names another site or set")
+        pair = row["comparison"]
+        found.append((key, pair["contradiction"], pair["federal_st"], pair["state_st"], pair["gap_st"]))
+    return found
+
+
+def check_receipt(step, before, after, eligible_before, eligible_after):
+    """A site can stop appearing in conflicts because a measurement became unusable."""
+    prior, current = ({r[0] for r in rows} for rows in (before, after))
+    require(step["newly_flagged"] == sorted(current - prior)
+            and step["no_longer_comparable"] == sorted(eligible_before - eligible_after)
+            and step["now_overlapping"] == sorted((prior - current) & eligible_after),
+            "the SWIS change report differs from the installed comparison")
+
+
+def exclusions(compiled, cut):
+    counts = Counter()
+    for versions in compiled["sites"].values():
+        item = next((v for v in reversed(versions) if v["known_from"] <= cut), None)
+        counts.update(item["excluded_for"] if item else ["not_yet_known"])
+    return dict(counts)
+
+
 def replay(options):
     run_id = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
-    cards_pin = "sha256:" + hashlib.sha256(options.cards.read_bytes()).hexdigest()
+    sites, hh_at = ghgrp.read_release(ghgrp.WARC, include_parents=True)
+    observations = [(options.swis, options.swis_pin), *options.later_swis]
+    pending = state_cards.observations(observations, None)
+    compiled, editions = state_cards.assemble(sites, hh_at, pending, None)
+    with options.index.open("rb") as index:
+        require("sha256:" + hashlib.file_digest(index, "sha256").hexdigest() == INDEX_PIN,
+                "use the federal index from the original capture")
+    cards_pin = checked_pin(options.cards, compiled)
+    updates = state_cards.changes(sites, editions)["steps"]
     files = ["--index", str(options.index), "--pin", INDEX_PIN, "--cards", str(options.cards), "--cards-pin", cards_pin]
 
     def run(step, argv, exit_code=0, refusal=None):
         start = time.monotonic()
         code, stdout, stderr, late = harness.run([options.binary, *argv[1:]], 45)
-        env, _ = harness.envelope_of(stdout)
-        require(env and not late, f"{step} gave no envelope, exit {code}, stderr {stderr[-300:]!r}")
+        env, line = harness.envelope_of(stdout)
+        require(env and not late and not stderr and stdout == (line + "\n").encode(),
+                f"{step} expected one complete reply, exit {code}")
         codes, actions = harness.evidence(env)
         print(json.dumps(dict(log="ADR-VER-04", gate="GATE-TWIN-02", bead="BD-043", run_id=run_id, step=step,
                               command=shlex.join(argv), exit_code=code,
                               duration_ms=int((time.monotonic() - start) * 1000),
                               envelope_digest="sha256:" + hashlib.sha256(stdout).hexdigest(), refusal_codes=codes,
                               next_actions=actions), separators=(",", ":")), flush=True)
-        require(code == env["exit"] == exit_code and codes == (["FWASTE-REF-" + refusal] if refusal else []),
+        require(not harness.status_error(env, code, codes) and code == exit_code
+                and codes == (["FWASTE-REF-" + refusal] if refusal else []),
                 f"{step} exit {code} {codes}")
+        check_context(env, argv, cards_pin)
         return env["result"], actions
 
     def read(step, words, cut, *extra, **expect):
         return run(step, ["fwaste", *words.split(), *files, "--as-of", cut, *extra], **expect)
 
-    sites, _ = ghgrp.read_release(ghgrp.WARC, include_parents=True)
     links, _ = tx.join(sites, tx.read_csv(tx.FRS), tx.read_csv(tx.STATE))
     texas = {k: (g, (s, s)) for k, (s, g) in tx.reconstruct(sites, links)[1].items()}
     headers, first = activities(swis_refresh.baseline(), None)
-    _, paths = refresh.pinned_files(options.swis, swis_refresh.SCOPE, options.swis_pin, [swis_refresh.NAME])
-    _, later = activities(paths[swis_refresh.NAME], headers)
-    counts = {}
-    for cut, records in ((FIRST, first), (LATER, later)):
+    counts, previous, eligible = {}, None, set()
+    for i, (cut, pin, _) in enumerate(editions):
+        if i:
+            root, manifest = observations[i - 1]
+            received, paths = refresh.pinned_files(Path(root), swis_refresh.SCOPE, manifest, [swis_refresh.NAME])
+            require((received, manifest) == (cut, pin), "wrong SWIS release or receipt time")
+            _, records = activities(paths[swis_refresh.NAME], headers)
+        else:
+            require(cut == FIRST, "wrong baseline cut")
+            records = first
         california = comparable(sites, records)
         pairs = texas | california
+        day = cut[:10]
+        if any(t[:10] == day for t, _, _ in editions[:i]):
+            day = cut.replace(":", "")
+        if i:
+            just_before = (datetime.fromisoformat(cut) - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            old, _ = read("before-" + day, "twin contradictions", just_before)
+            require(disputes(old) == previous and old["population"]["left_out"] == exclusions(compiled, just_before),
+                    "a later admission changed the earlier cut")
         for band in (0, 1000):
             extra = ["--capacity-band-bps", str(band)] if band else []
-            step = f"contradictions-{cut[:10]}-{band}"
+            step = f"contradictions-{day}-{band}"
             report, _ = read(step, "twin contradictions", cut, *extra)
-            rows = [(r["set_id"].removeprefix("remaining:hh:"), r["comparison"]["contradiction"],
-                     r["comparison"]["federal_st"], r["comparison"]["state_st"], r["comparison"]["gap_st"])
-                    for r in report["contradictions"]]
+            rows = disputes(report)
             want = expected(sites, pairs, band)
-            require(report["population"]["compared"] == len(pairs), f"{step} compared a different population")
+            population = report["population"]
+            require(population["compared"] == len(pairs) and population["conflicts"] == len(want)
+                    and population["design_band_bps"] == str(band)
+                    and population["left_out"] == exclusions(compiled, cut), f"{step} compared a different population")
             require(report["population"]["apart_if_design_is_off_by_bps"] == ladder(sites, pairs), step + " ladder")
             require(rows == want, f"{step} differs at {next((p for p in zip(rows, want) if p[0] != p[1]), 'length')}")
+            if not band:
+                if i:
+                    check_receipt(updates[i - 1], previous, rows, eligible, set(pairs))
+                previous, eligible = rows, set(pairs)
             counts[cut, band] = len(pairs), len(rows)
             tasks, _ = read("tasks" + step[14:], "twin tasks", cut, *extra)
-            require([t["set_id"][13:] for t in tasks["tasks"]] == [r[0] for r in want]
+            require([t["set_id"] for t in tasks["tasks"]] == ["remaining:hh:" + r[0] for r in want]
                     and all(t["priced"] is False for t in tasks["tasks"]), step + " tasks")
             bench, _ = read("bench" + step[14:], "twin bench", cut, *extra)
             told = {r["state"]: (r["observed"]["compared"], r["negative"]["certain"], r["negative"]["possible"],
                                  [tuple(Fraction(r[q][end]) for end in ("lo", "hi")) for q in ("p25", "p50", "p75")])
                     for r in bench["bench"]}
-            require(told == quartiles(sites, texas, california, band), step + " bench")
+            require(len(bench["bench"]) == 2 and told == quartiles(sites, texas, california, band), step + " bench")
             if not band:
                 # KA-WST-92: 54 Texas sites, median ratio 1.015, quartiles 0.71 and 1.29, two negative.
                 count, certain, _, spread = told["TX"]
@@ -162,8 +245,32 @@ def replay(options):
                         and abs(spread[1][0] - Fraction("1.015")) < Fraction(1, 1000)
                         and [round(float(spread[i][0]), 2) for i in (0, 2)] == [0.71, 1.29], "KA-WST-92 differs")
 
+    # Reconcile the two investigation paths before looking up a recorded name.
+    latest = editions[-1][0]
+    for key in ("1000090", "1000046"):
+        ident = "hh:" + key
+        hit, _ = run("search-" + key, ["fwaste", "site", "search", "--id", ident, *files[:4], "--as-of", latest])
+        require([h["id"] for h in hit["search"]["hits"]] == [ident], "wrong federal reporter")
+        shown, links = read("site-" + key, "site show " + ident + " --members", latest)
+        action = ["fwaste", "set", "show", "remaining:" + ident, "--members", *files, "--as-of", latest]
+        require([a["argv"] for a in links if a["argv"][:3] == action[:3]] == [action],
+                "expected a set lookup with the selected site, pins and cut")
+        detail, _ = run("members-" + key, action)
+        v = detail["state_evidence"]
+        require(shown["site"]["remaining"]["state_evidence"] == v, "site and set disagree")
+        versions = compiled["sites"][key]
+        require(v["known_from"] == versions[-1]["known_from"] and
+                [r["known_from"] for r in v["earlier"]] ==
+                [x["known_from"] for x in versions[:-1] if not x["excluded_for"]], "wrong history")
+        expected_inputs = [r for r in versions[-1]["records"] if r["excluded_for"] is None]
+        require([(r["source"]["id"], r["source"]["row"], r["valid_on"], Fraction(r["value"]["amount"]))
+                 for r in v["inputs"][2:]] ==
+                [(r["source"], r["row"], r["measured_on"], Fraction(r["amount"])) for r in expected_inputs],
+                "state measurement or citation differs")
+
+    later = records
     # P02 saved its own federal remainder and permit for 1000090, rounded to whole short tons.
-    report, _ = read("texas", "set show remaining:hh:1000090 --members", LATER)
+    report, _ = read("texas", "set show remaining:hh:1000090 --members", latest)
     found = report["state_evidence"]
     saved = next(r for r in tx.read_csv(tx.texas.SOURCE) if r["facility_id"] == "1000090")
     require(Fraction(saved["g_rem_st_asof"]) in map(int, found["comparison"]["federal_st"])
@@ -173,7 +280,7 @@ def replay(options):
     # Badlands filed a new measurement between the captures.
     badlands = "remaining:hh:1000046"
     then, _ = read("badlands-then", f"twin conflict show {badlands}", FIRST)
-    now, _ = read("badlands-now", f"twin conflict show {badlands}", LATER)
+    now, _ = read("badlands-now", f"twin conflict show {badlands}", latest)
     filed = [r["state_evidence"]["inputs"][2] for r in (then, now)]
     rows = [ca.join(sites, r)[0]["1000046"]["cy"][0] for r in (first, later)]
     require([(Fraction(f["value"]["amount"]), f["valid_on"], f["source"]["row"]) for f in filed]
@@ -181,7 +288,7 @@ def replay(options):
             and filed[0]["valid_on"] < filed[1]["valid_on"], "Badlands differs from its captures")
     require(now["state_evidence"]["earlier"][0]["comparison"] == then["state_evidence"]["comparison"],
             "the correction rewrote the earlier reading")
-    refused, actions = read("badlands-point", f"set show {badlands} --point", LATER, "--capacity-band-bps", "1000",
+    refused, actions = read("badlands-point", f"set show {badlands} --point", latest, "--capacity-band-bps", "1000",
                             exit_code=3, refusal="230")
     require(refused["state_evidence"]["status"] == "overlap", "a 10% design band no longer spans the gap")
     again, _ = run("badlands-rerun", actions[0]["argv"])
@@ -189,11 +296,16 @@ def replay(options):
     _, actions = read("badlands-conflict-point", f"set show {badlands} --point", FIRST, exit_code=4, refusal="904")
     run("badlands-conflict-rerun", actions[0]["argv"])
 
-    report, _ = read("owner", "owner show 1000046", LATER)
+    report, _ = read("owner", "owner show 1000046", latest)
     said = report["owner"]["statements"]
     require({s["source"] for s in said} == {"epa.ghgrp_hh_tt", "epa.lmop", "ca.swis"}, "a source lost its names")
+    version = compiled["sites"]["1000046"][-1]
+    require(sorted((s["release"], s["row"], s["role"], s["name"], s["known_from"]) for s in said
+                   if s["source"] == "ca.swis") ==
+            sorted((r["source"], r["row"], r["role"], r["name"], version["known_from"])
+                   for r in version["roles"]), "the SWIS roles came from a different release")
     name = next(s["name"] for s in said if s["source"] == "ca.swis" and s["role"] == "owner")
-    report, _ = run("owner-name", ["fwaste", "owner", "show", name, *files, "--as-of", LATER])
+    report, _ = run("owner-name", ["fwaste", "owner", "show", name, *files, "--as-of", latest])
     require("hh:1000046" in [s["site"]["id"] for s in report["owner"]["sites"]], "the name does not lead back")
     for (cut, band), (total, clash) in counts.items():
         print(f"{cut[:10]}, design band {band} bps: {clash} of {total} comparable sites disagree", file=sys.stderr)
@@ -206,8 +318,10 @@ if __name__ == "__main__":
     parser.add_argument("--cards", type=Path, required=True, help="the file state_cards.py wrote")
     parser.add_argument("--swis", type=Path, required=True, help="the later SWIS capture in that file")
     parser.add_argument("--swis-pin", required=True, help="its manifest digest")
+    parser.add_argument("--later-swis", nargs=2, action="append", default=[], metavar=("DIR", "SHA256"),
+                        help="additional captures in admission order, once per observation")
     try:
         replay(parser.parse_args())
-    except (ValueError, KeyError, TypeError, OSError, IndexError, StopIteration, ghgrp.Refusal) as error:
+    except (ValueError, KeyError, AttributeError, TypeError, OSError, IndexError, StopIteration, ghgrp.Refusal) as error:
         print(f"State replay failed at {error!r}", file=sys.stderr)
         sys.exit(8)

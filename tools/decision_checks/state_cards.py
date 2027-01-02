@@ -6,7 +6,6 @@ binary combines the figures. This program only joins the sources, dates them and
 import argparse
 from fractions import Fraction
 import hashlib
-import io
 from math import ceil, floor
 from pathlib import Path
 import sys
@@ -16,7 +15,6 @@ import california as ca
 import california_owners
 import federal_mirror
 import ghgrp
-import payload
 import refresh
 import site_index
 import swis_refresh
@@ -136,7 +134,8 @@ def revise(history, known_from, batch):
 
 def check_swis_times(times, received, previous):
     """No observation may predate its responses or overlap the preceding admission."""
-    if (not times or times != sorted(times) or times[0][:10] != times[-1][:10]
+    if (not times or times != sorted(times)
+            or ((received is None or previous is None) and times[0][:10] != times[-1][:10])
             or (previous is not None and times[0] <= previous)
             or (received is not None and times[-1] > received)):
         raise ghgrp.Refusal(208, 3, "inconsistent SWIS observation times",
@@ -145,12 +144,7 @@ def check_swis_times(times, received, previous):
 
 def swis(paths, headers, sites, *, received=None, previous=None):
     """Verify one SWIS capture and read the activity table and both role tables from those bytes."""
-    warc, digest, cdx, cdx_pin = paths
-    index = payload.entries(payload.verified(cdx, cdx_pin, 128 << 10), swis_refresh.NAME)
-    rows = list(payload.record_members(io.BytesIO(payload.verified(warc, digest, 16 << 20)), index, index, digest,
-                                       swis_refresh.NAME))
-    if [r["url"] for r in rows] != swis_refresh.urls() or any(r["status"] != 200 or not r["body"] for r in rows):
-        refresh.incomplete("unexpected SWIS response inventory")
+    rows = swis_refresh.responses(paths, baseline=received is None)
     check_swis_times([r["date"] for r in rows], received, previous)
     shapes, _, records = swis_refresh.exports(rows, headers)
     by_url = {r["url"]: r for r in rows}
@@ -174,7 +168,22 @@ def check_cut(at, cut):
                             f"Omit the later observation or use --as-known-at {at} or later.")
 
 
+def observations(inputs, cut):
+    """Check all manifests before asking the mirror to materialize federal pages."""
+    pending = []
+    for root, pin in inputs:
+        received, paths = refresh.pinned_files(Path(root), swis_refresh.SCOPE, pin, [swis_refresh.NAME])
+        if pending and pending[-1][0] >= received:
+            raise ghgrp.Refusal(208, 3, "inconsistent SWIS observation times",
+                                "Supply disjoint captures in order with receipts at or after the final response.")
+        pending.append((received, pin, paths[swis_refresh.NAME]))
+    if pending:
+        check_cut(pending[-1][0], cut)
+    return pending
+
+
 def build(args):
+    pending = observations(args.swis or [], args.as_known_at)
     mirror = None
     if args.from_mirror is not None:
         federal_mirror.check_destination(args.from_mirror, args.pages, args.out, reuse=True)
@@ -183,6 +192,19 @@ def build(args):
         sites, _, hh_at, _ = records
     else:
         sites, hh_at = ghgrp.read_release(args.warc or ghgrp.WARC, include_parents=True)
+    cards, editions = assemble(sites, hh_at, pending, args.as_known_at)
+    report = changes(sites, editions) if args.changes else None
+    receipt = publish(cards, args.out)
+    if report is not None:
+        receipt["changes"] = report
+    if mirror is not None:
+        # The same state observations must yield identical cards on either federal route.
+        receipt.update(federal_mirror=mirror, state_known_from=editions[-1][0])
+    return receipt
+
+
+def assemble(sites, hh_at, pending, cut):
+    """Keep the original batches for comparison, even if every filing was repeated."""
     history, sources = {}, {}
     as187 = "tx.as187@fy2024"
     sources[as187] = dict(source="tx.tceq", url=AS187, sha256=tx.DIGESTS[tx.STATE], captured_at=AS187_AT,
@@ -191,25 +213,21 @@ def build(args):
     headers, found, batch, at = swis(swis_refresh.baseline(), None, sites)
     sources.update(found)
     latest = max(hh_at, at, AS187_AT)
-    check_cut(latest, args.as_known_at)
+    check_cut(latest, cut)
     revise(history, max(hh_at, at), batch)
-    for root, pin in args.swis or []:
-        received, paths = refresh.pinned_files(Path(root), swis_refresh.SCOPE, pin, [swis_refresh.NAME])
+    editions = [(latest, None, batch)]
+    for received, pin, paths in pending:
         # Even a repeat filing has a receipt. Do not backdate a refresh
         # to the last changed card or the date printed on its measurement.
-        check_cut(received, args.as_known_at)
-        _, found, batch, _ = swis(paths[swis_refresh.NAME], headers, sites, received=received, previous=latest)
+        check_cut(received, cut)
+        _, found, batch, _ = swis(paths, headers, sites, received=received, previous=latest)
         if found.keys() & sources.keys():
             raise ghgrp.Refusal(208, 3, "two SWIS captures on one date", "Supply captures from different days.")
         sources.update(found)
         revise(history, received, batch)
         latest = received
-    receipt = publish(compile_cards(history, sources, scope="bd-000", hh_sha256=ghgrp.DIGEST), args.out)
-    if mirror is not None:
-        # Keep the transport receipt separate. The same source observations
-        # must have the same card bytes and pin, whichever way we read them.
-        receipt.update(federal_mirror=mirror, state_known_from=latest)
-    return receipt
+        editions.append((latest, pin, batch))
+    return compile_cards(history, sources, scope="bd-000", hh_sha256=ghgrp.DIGEST), editions
 
 
 def compile_cards(history, sources, *, scope, hh_sha256):
@@ -218,9 +236,59 @@ def compile_cards(history, sources, *, scope, hh_sha256):
 
 
 def filed(version):
-    """What the state said, without the release and row it was read from."""
-    return ([{k: v for k, v in r.items() if k not in ("source", "row")} for r in version["records"]],
-            [(r["role"], r["name"], r["started_on"]) for r in version["roles"]])
+    """Compare multisets of actual filings. Sorting the source rows is not a correction."""
+    return tuple(sorted(site_index.encode({k: v for k, v in row.items() if k not in ("source", "row")})
+                        for row in version[group]) for group in ("records", "roles"))
+
+
+def comparison(site, version):
+    """Match the whole-short-ton intervals in set show with no design allowance."""
+    if version["excluded_for"]:
+        return "unavailable"
+    waste = version["disposed"]
+    rows = [r for r in version["records"] if r["excluded_for"] is None]
+    if len(rows) != 1 or rows[0]["unit"] != "cy" or rows[0]["measured_on"] != waste["on"]:
+        raise ValueError("expected one dated SWIS activity for a comparable California site")
+    low, high = ca.airspace_band(Fraction(rows[0]["amount"]))
+    design = Fraction(site["capacity_t"])
+    least = floor((design - Fraction(waste["hi_t"])) / tx.TONNES_PER_ST)
+    most = ceil((design - Fraction(waste["lo_t"])) / tx.TONNES_PER_ST)
+    return "conflict" if most < floor(low) or least > ceil(high) else "overlap"
+
+
+def contents(version):
+    records, roles = filed(version)
+    return dict(activities=records, roles=roles, grade=version["grade"],
+                exclusions=version["excluded_for"], disposal=version["disposed"])
+
+
+def changes(sites, editions):
+    """Report changes at admission, without putting names or state rows in the receipt."""
+    previous, _, first = editions[0]
+    before = baseline = {key: contents(v) for key, v in first.items()}
+    states = {k: comparison(sites[k], v) for k, v in first.items()}
+    seen, again, steps = set(), set(), []
+    for stamp, pin, batch in editions[1:]:
+        if previous >= stamp or batch.keys() != before.keys():
+            raise ValueError("expected the same reporters at successive California admissions")
+        after = {key: contents(v) for key, v in batch.items()}
+        current = {k: comparison(sites[k], v) for k, v in batch.items()}
+        changed = {}
+        for key in sorted(batch):
+            fields = [k for k in before[key] if before[key][k] != after[key][k]]
+            if fields:
+                changed[key] = dict(fields=fields, before=states[key], after=current[key])
+        again.update(seen.intersection(changed))
+        seen.update(changed)
+        steps.append(dict(previous_known_from=previous, known_from=stamp, capture_sha256=pin,
+                          changed_ids=changed,
+                          newly_flagged=[k for k in changed if states[k] != "conflict" and current[k] == "conflict"],
+                          now_overlapping=[k for k in changed if states[k] == "conflict" and current[k] == "overlap"],
+                          no_longer_comparable=[k for k in changed
+                                                if states[k] != "unavailable" and current[k] == "unavailable"],
+                          returned_to_baseline=[k for k in changed if after[k] == baseline[k]]))
+        previous, before, states = stamp, after, current
+    return dict(state="CA", capacity_band_bps=0, steps=steps, changed_again=sorted(again))
 
 
 def publish(cards, path):
@@ -243,8 +311,12 @@ if __name__ == "__main__":
     parser.add_argument("--mirror-binary", help="path to fwaste-mirror")
     parser.add_argument("--swis", nargs=2, action="append", metavar=("DIR", "SHA256"),
                         help="a later capture from swis_refresh.py and its manifest digest, oldest first")
+    parser.add_argument("--changes", action="store_true",
+                        help="show which California filings and comparisons changed at each SWIS admission")
     parser.add_argument("--out", type=Path, required=True, help="new file under a private data directory")
     options = parser.parse_args()
+    if options.changes and not options.swis:
+        parser.error("--changes requires at least one later --swis DIR SHA256")
     if options.from_mirror is None:
         if any(v is not None for v in (options.pages, options.as_known_at, options.mirror_binary)):
             parser.error("--pages, --as-known-at and --mirror-binary require --from-mirror")

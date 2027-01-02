@@ -1,6 +1,7 @@
 """Run synthetic landfills through the real joins. The Rust CLI tests read the two files this produces."""
 from copy import deepcopy
 from fractions import Fraction
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -175,7 +176,133 @@ class Handoff(unittest.TestCase):
         self.assertEqual(hashlib.sha256(CARDS.read_bytes()).digest(), before)
 
 
+class Revisions(unittest.TestCase):
+    def setUp(self):
+        self.sites = federal()
+        self.first, _ = california(self.sites, 100, "6/1/2022", "Example County", None, FIRST)
+        self.later, _ = california(self.sites, 900, "11/1/2025", "Example Waste Inc", "2026-12-10", LATER)
+
+    def compare(self, *batches):
+        times = [FIRST, LATER, "2026-12-26T00:00:00Z", "2026-12-28T00:00:00Z"]
+        return sc.changes(self.sites, [(times[i], str(i) * 64 if i else None, b) for i, b in enumerate(batches)])
+
+    def test_reordering_release_and_row_numbers_are_not_revisions(self):
+        same = deepcopy(self.first)
+        for group in ("records", "roles"):
+            entries = same["2000004"][group]
+            entries.reverse()
+            for i, row in enumerate(entries):
+                row.update(row=i + 11, source="another-release")
+        other = deepcopy(same)
+        other["2000004"]["records"].append(deepcopy(other["2000004"]["records"][0]))
+        self.assertEqual(sc.filed(same["2000004"]), sc.filed(self.first["2000004"]))
+        self.assertNotEqual(sc.filed(same["2000004"]), sc.filed(other["2000004"]))
+        clean, changed = self.compare(self.first, same, other)["steps"]
+        self.assertEqual(clean["changed_ids"], {})
+        self.assertEqual(changed["changed_ids"]["2000004"]["fields"], ["activities"])
+        self.assertEqual(changed["previous_known_from"], LATER)
+
+    def test_conflict_can_reopen_after_an_unchanged_observation(self):
+        report = self.compare(self.first, self.later, self.later, self.first)
+        self.assertEqual((report["state"], report["capacity_band_bps"], report["changed_again"]),
+                         ("CA", 0, ["2000004"]))
+        second, third, fourth = report["steps"]
+        self.assertEqual((second["previous_known_from"], second["known_from"], second["capture_sha256"]),
+                         (FIRST, LATER, "1" * 64))
+        self.assertEqual(second["changed_ids"], {"2000004": dict(fields=["activities", "roles", "disposal"],
+                                                                 before="conflict", after="overlap")})
+        self.assertEqual(second["now_overlapping"], ["2000004"])
+        self.assertEqual(third["changed_ids"], {})
+        self.assertEqual(fourth["newly_flagged"], ["2000004"])
+        self.assertEqual(fourth["returned_to_baseline"], ["2000004"])
+        for secret in ("Example", "99-AA", "owner", "11/1/2025"):
+            self.assertNotIn(secret, json.dumps(report))
+
+    def test_loss_of_a_comparison_is_not_a_resolution(self):
+        lost = deepcopy(self.first)
+        lost["2000004"] = sc.card(None, ["unmatched"])
+        entry, back = self.compare(self.first, lost, self.first)["steps"]
+        self.assertEqual(entry["no_longer_comparable"], ["2000004"])
+        self.assertEqual(entry["now_overlapping"], [])
+        self.assertIn("exclusions", entry["changed_ids"]["2000004"]["fields"])
+        self.assertEqual(entry["changed_ids"]["2000004"]["after"], "unavailable")
+        self.assertEqual(back["newly_flagged"], ["2000004"])
+
+    def test_role_changes_are_local_to_their_admission(self):
+        owner = deepcopy(self.first)
+        owner["2000004"]["roles"][0]["started_on"] = "2026-12-02"
+        step = self.compare(self.first, owner)["steps"][0]
+        self.assertEqual(step["changed_ids"], {"2000004": dict(fields=["roles"], before="conflict",
+                                                               after="conflict")})
+        self.assertEqual(step["newly_flagged"], [])
+
+    def test_contact_at_one_outward_rounded_ton_is_an_overlap(self):
+        card = self.first["2000004"]
+        waste = Fraction(card["disposed"]["lo_t"])
+        # 100 cy gives [40, 90] st. Federal [90, 91] still intersects at 90.
+        for tons, expected in (("90.999", "overlap"), ("91", "conflict"),
+                               ("39.001", "overlap"), ("39", "conflict"), ("-1", "conflict")):
+            site = dict(capacity_t=waste + Fraction(tons) * sc.tx.TONNES_PER_ST)
+            self.assertEqual(sc.comparison(site, card), expected)
+        card["records"][0]["unit"] = "st"
+        with self.assertRaisesRegex(ValueError, "dated SWIS"):
+            sc.comparison(site, card)
+
+    def test_no_skipped_reporters_or_repeated_admissions(self):
+        partial = dict(self.first)
+        del partial["2000006"]
+        with self.assertRaisesRegex(ValueError, "same reporters"):
+            self.compare(self.first, partial)
+        for stamp in (EARLY, FIRST):
+            with self.assertRaisesRegex(ValueError, "successive"):
+                sc.changes(self.sites, [(FIRST, None, self.first), (stamp, "a" * 64, self.later)])
+
+
 class Recovery(unittest.TestCase):
+    def test_later_capture_can_cross_midnight_without_backdating(self):
+        first, last = "2026-12-20T23:59:59Z", "2026-12-21T00:00:01Z"
+        sc.check_swis_times([first, last], last, LATER)
+        for received, previous in ((None, None), (last, None), (first, LATER), (last, first)):
+            with self.assertRaises(sc.ghgrp.Refusal) as caught:
+                sc.check_swis_times([first, last], received, previous)
+            self.assertEqual((caught.exception.code, caught.exception.status), (208, 3))
+
+    def test_short_swis_transfer_requires_another_capture_at_both_entry_points(self):
+        name = sc.swis_refresh.NAME
+        warc, cdx = bytearray(), bytearray(b" CDX a b a m s k r M V g u\n")
+        for i, url in enumerate(sc.swis_refresh.urls()):
+            cdx.extend(f"{url} 20261202102000 {url} text/plain 200 key{i} - - {len(warc)} "
+                       f"{name}.warc.gz <urn:uuid:{i}>\n".encode())
+            body = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100\r\nx" if i == 3
+                    else b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx")
+            header = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: <{url}>\r\n"
+                      f"WARC-Date: 2026-12-02T10:20:00Z\r\nWARC-Record-ID: <urn:uuid:{i}>\r\n"
+                      f"WARC-Payload-Digest: sha1:key{i}\r\nContent-Length: {len(body)}\r\n\r\n")
+            warc.extend(gzip.compress(header.encode() + body + b"\r\n\r\n"))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for suffix, raw in ((".warc.gz", warc), (".cdx", cdx)):
+                (root / (name + suffix)).write_bytes(raw)
+            pin = sc.refresh.finish(root, sc.swis_refresh.SCOPE, [name])["capture_sha256"]
+            (received, _, paths), = sc.observations([(root, pin)], None)
+            for read in (lambda: sc.swis_refresh.checked(root, pin),
+                         lambda: sc.swis(paths, None, federal(), received=received, previous=FIRST)):
+                with self.assertRaises(sc.ghgrp.Refusal) as caught:
+                    read()
+                self.assertEqual((caught.exception.code, caught.exception.status), (256, 5))
+                self.assertIn("chunk", str(caught.exception))
+                self.assertIn("new directory", caught.exception.remedy)
+            with self.assertRaisesRegex(ValueError, "chunk"):
+                sc.swis(paths, None, federal())
+            out = root / "unused"
+            job = self.generate(out, "--from-mirror", root / "missing-store", "--pages", root / "pages",
+                                "--as-known-at", FIRST, "--swis", root, pin, "--changes")
+            self.assertEqual(job.returncode, 5, job.stderr)
+            failure = json.loads(job.stdout)
+            self.assertEqual(failure["refusals"][0]["code"], "FWASTE-REF-253")
+            self.assertIn(received, failure["next_actions"][0]["why"])
+            self.assertFalse((root / "pages").exists() or out.exists())
+
     def test_receipt_cannot_precede_responses_or_overlap_an_earlier_admission(self):
         activity, last = "2026-12-20T20:36:08Z", "2026-12-20T20:36:18Z"
         sc.check_swis_times([activity, last], LATER, FIRST)
@@ -204,7 +331,7 @@ class Recovery(unittest.TestCase):
             store = ["--from-mirror", folder]
             pages = ["--pages", str(Path(folder) / "pages")]
             cut = ["--as-known-at", FIRST]
-            for flags in (store, pages, cut, [*store, *cut], [*store, *pages], [*pages, *cut],
+            for flags in (store, pages, cut, ["--changes"], [*store, *cut], [*store, *pages], [*pages, *cut],
                           ["--mirror-binary", "unused"], [*store, *pages, *cut, "--warc", "ignored"]):
                 with self.subTest(flags=flags):
                     p = self.generate(out, *flags)

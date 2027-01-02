@@ -39,6 +39,39 @@ became available refuses the build and leaves the output path unused. The receip
 the federal inventory separately, so the same filings and state inputs yield identical
 card bytes from either source. Both routes keep export disabled.
 
+## Find what changed at each release
+
+Use `--changes` with one or more later SWIS observations. For each, supply the
+directory and capture digest from its receipt. Pass the directories oldest first.
+Choose an unused file in a private directory. This example uses two observations.
+
+```bash
+CARDS=data/cards/state-later.json
+receipt=$(python3 -I -B tools/decision_checks/state_cards.py --out "$CARDS" --changes \
+  --swis "$SWIS" "$SWIS_PIN" --swis "$NEXT_SWIS" "$NEXT_SWIS_PIN") &&
+CARDS_PIN=$(printf '%s' "$receipt" | jq -er .pin) &&
+printf '%s' "$receipt" | jq '.changes.steps[] |
+  {known_from, newly_flagged, now_overlapping, no_longer_comparable, changed_ids}'
+```
+
+`revised` counts different filings between the first and last editions. It
+ignores the order and row numbers of the same records and keeps duplicate
+records distinct. The card still cites the exact source rows from each release.
+
+Each step compares consecutive California observations. `changed_ids` names
+the federal reporters and the fields that changed. A change in a recorded
+role need not affect a capacity comparison. Check `changes.changed_again` for
+reporters with multiple changes, including ones that returned to the original
+filing. The times show when the evidence became available.
+
+The comparison uses the filed design capacity, the density range of 0.40 to
+0.90 short tons per cubic yard and bounds rounded outward to whole short tons.
+`newly_flagged` lists new disagreements. `now_overlapping` counts only prior
+disagreements whose ranges now intersect. When evidence drops out, check
+`no_longer_comparable`. Use the reporter ID with `site show --members` and
+`--as-of` set to the step's `known_from`, then repeat at `previous_known_from`
+to see what changed. Keep this receipt and the underlying records private.
+
 ## Ask about a site
 
 Set `INDEX`, `PIN`, `CARDS` and `CARDS_PIN` to the two files and their pins. The federal index comes from
@@ -162,11 +195,23 @@ landfill has room to sell, or who controls it today. A name is what a source pri
 
 ## Check it against the archives
 
-The replay recomputes every comparison from the releases with exact fractions, at two dates and two design bands. It
-checks the order, both kinds of point refusal, and that every suggested command runs.
+Use Python 3.11 or later and a matching `fwaste` binary. Supply the same
+captures that built the file, in the same order. For the two-observation
+example above, the first later capture uses `--swis` and `--swis-pin`.
+Repeat `--later-swis DIR SHA256` for each subsequent one. Omit that flag
+for a file with just one later capture.
 
 ```bash
 python3 -I -B tools/decision_checks/test_state_cards.py
-python3 -I -B tests/e2e/bd-043/state.py --cards "$CARDS" --swis "$SWIS" --swis-pin "$SWIS_PIN"
+python3 -I -B -m unittest discover -s tests/e2e/bd-043
+python3 -I -B tests/e2e/bd-043/state.py --index "$INDEX" --cards "$CARDS" \
+  --swis "$SWIS" --swis-pin "$SWIS_PIN" --later-swis "$NEXT_SWIS" "$NEXT_SWIS_PIN"
 python3 -I -B tests/e2e/bd-038/links.py --index "$INDEX"
 ```
+
+The replay first checks the complete card file against the captures, including
+excluded rows. It recomputes each comparison using exact fractions at each
+admission, with zero and ten percent design allowances. It checks the preceding
+second, the order of the investigation tasks, the site and set lookups, and
+both kinds of point refusal and recovery. The transcript includes a lookup by
+the name printed in a state record. Keep it private.
