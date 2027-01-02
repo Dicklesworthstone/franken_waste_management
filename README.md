@@ -1698,14 +1698,36 @@ The receipt reports aggregate differences, including changes in remaining
 capacity, measurement date, maximum permit capacity, units and activity status.
 A change is a reason to inspect the source. It does not establish permit approval.
 
-Each later observation becomes available together at `known_from`, the UTC
-second the completed downloads were hashed. The individual WARC times remain
-visible. Keep each archive within a single UTC day. The replay imports it twice,
-checks the prior view one second before each new cutoff, and reads both versions
-after the last import. Compare the `prefix_digest` values in `receipt.json` across
+Each later observation becomes available at `known_from`, the UTC second the
+completed downloads were hashed. A download can cross midnight. Each response
+keeps its own `retrieval_time` and its UTC retrieval day in `valid_from`. The
+BD-002 replay adds `--retrieval-days` to `fwaste-mirror import-warc` when the
+days differ. In that mode `--valid-from` must match the first day. A response
+that predates its predecessor or arrives after the cut stops admission. Ordinary
+imports still use one declared effective date.
+
+The replay imports each archive twice, checks the prior view one second before
+each new cutoff, and reads both versions after the last import.
+Compare the `prefix_digest` values in `receipt.json` across
 runs. `body_changes` measures HTTP payload differences by URL. A changed ZIP may
 contain unchanged records. No replay authorizes export or changes the pinned
 federal site index.
+
+To check a later observation without importing it or making a network request,
+use the SHA-256 saved at capture. Use separate directories for federal and state
+records. A successful download must also pass the WARC and source checks. A
+short HTTP chunk returns `FWASTE-REF-256` even when Wget exited successfully.
+
+```bash
+python3 -I -B tools/week1_capture/refresh.py echo "$echo_dir" --check-pin "$echo_pin"
+python3 -I -B tools/week1_capture/swis_refresh.py swis-isolated "$swis_dir" --check-pin "$swis_pin"
+```
+
+For a clean checkout, `FWASTE_WEEK1_SOURCE` may point to the absolute root of
+the retained federal inputs. Set `FWASTE_SWIS_SOURCE` separately for the isolated
+SWIS replay. Each root must preserve the relative WARC and CDX paths listed in
+`evidence/bootstrap/BD-000/WARC.sha256`. The isolated replay compares the
+five export headers and activity changes with the original observation.
 
 On failure, keep the download directory and private Wget logs for inspection.
 Use a new directory for the next attempt. An incomplete download cannot stand

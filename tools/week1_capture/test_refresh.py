@@ -88,21 +88,27 @@ class Refresh(RefreshCase):
         self.refused(254, 4, refresh.compare, rows, later * 2)
 
 
-def capture(*, stamp="20261202110500", status=200, omit=False, first_body=None):
+def capture(*, stamp="20261202110500", status=200, omit=False, first_body=None,
+            later=None, short_chunk=False, short_length=False):
     """Construct the real count URL layout with synthetic, small response bodies."""
     root = Path(tempfile.mkdtemp(prefix="fwaste-refresh-"))
     name = "epa.ghgrp_hh_tt-counts"
     cdx = bytearray(b" CDX a b a m s k r M V g u\n")
     warc = bytearray()
     urls = refresh.count_urls(refresh.family("counts"))
-    date = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[8:10]}:{stamp[10:12]}:{stamp[12:]}Z"
     for i, url in enumerate(urls[:-1] if omit else urls):
-        cdx.extend(f"{url} {stamp} {url} application/json {status} key{i} - - {len(warc)} "
+        instant = later if later and i >= 10 else stamp
+        date = f"{instant[:4]}-{instant[4:6]}-{instant[6:8]}T{instant[8:10]}:{instant[10:12]}:{instant[12:]}Z"
+        cdx.extend(f"{url} {instant} {url} application/json {status} key{i} - - {len(warc)} "
                    f"{name}.warc.gz <urn:uuid:{i}>\n".encode())
         body = canonical([dict(TOTALQUERYRESULTS=1 + i % 18 if i < 18 else 1)])
         if i == 0 and first_body is not None:
             body = first_body
         block = f"HTTP/1.1 {status} Test\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body
+        if i == 20 and short_chunk:
+            block = b"HTTP/1.1 200 Test\r\nTransfer-Encoding: chunked\r\n\r\n100\r\n" + body
+        if i == 20 and short_length:
+            block = block[:-1]
         header = (f"WARC/1.0\r\nWARC-Type: response\r\nWARC-Target-URI: <{url}>\r\n"
                   f"WARC-Date: {date}\r\nWARC-Record-ID: <urn:uuid:{i}>\r\n"
                   f"WARC-Payload-Digest: sha1:key{i}\r\nContent-Length: {len(block)}\r\n\r\n")
@@ -114,6 +120,26 @@ def capture(*, stamp="20261202110500", status=200, omit=False, first_body=None):
 
 
 class Observations(RefreshCase):
+    def test_crossing_midnight_keeps_both_days_but_only_one_publication_cut(self):
+        first, second = "20261202235959", "20261203000000"
+        root, pin = capture(stamp=first, later=second)
+        _, batches, summary = refresh.checked(root, "counts", pin)
+        rows, = batches.values()
+        self.assertEqual([r["valid_from"] for r in rows], ["2026-12-02"] * 10 + ["2026-12-03"] * 11)
+        self.assertEqual({r["known_from"] for r in rows}, {summary["known_from"]})
+        self.assertEqual({r["retrieval_time"] for r in rows}, {"2026-12-02T23:59:59Z", "2026-12-03T00:00:00Z"})
+        self.assertEqual(len(set(r["id"] for r in rows)), 21)
+        self.assertEqual(refresh.checked(root, "counts", pin)[1], batches)
+        for stamps in ((second, first), (first, "99991231235959")):
+            bad, digest = capture(stamp=stamps[0], later=stamps[1])
+            self.refused(254, 4, refresh.checked, bad, "counts", digest)
+
+    def test_complete_index_and_pin_do_not_excuse_a_short_last_response(self):
+        for how in ({"short_chunk": True}, {"short_length": True}):
+            root, pin = capture(**how)
+            self.refused(256, 5, refresh.checked, root, "counts", pin)
+            self.refused(530, 8, refresh.checked, root, "counts", "0" * 64)
+
     # Keep the same typed-refusal checks without touching the local mirror.
     def test_late_verification_preserves_the_retrieval_day(self):
         root, pin = capture()

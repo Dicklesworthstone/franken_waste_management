@@ -56,13 +56,17 @@ def archive(name):
     if row["tier"] != "T1" or row["isolated"]:
         raise Refusal(252, 7, f"{row['id']} is outside the T1 reader",
                       "Check source rights and use the isolated evidence lane.")
+    return retained_pair(path, os.environ.get("FWASTE_WEEK1_SOURCE"))
+
+
+def retained_pair(path, source):
+    """Resolve an already classified archive and index against the frozen manifest."""
     files = verified(BUNDLE / "WARC.sha256", MANIFEST, 8192).decode().splitlines()
     pins = {path: digest for digest, path in (line.split("  ") for line in files)}
     index = path.removesuffix(".warc.gz") + ".cdx"
     # A clean runner checkout contains the anchored inventory, never the
     # retained bytes. Only the location changes. Classify first and verify
     # both files against the checkout's pins just as for a local capture.
-    source = os.environ.get("FWASTE_WEEK1_SOURCE")
     base = ROOT if source is None else Path(source)
     if source is not None:
         if not base.is_absolute():

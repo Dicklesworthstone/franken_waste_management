@@ -48,7 +48,7 @@ use fwaste_ingest::field::join_report::{
 };
 use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_store};
 use fwaste_ingest::mirror::{
-    DB_FILE, ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcImport,
+    DB_FILE, ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcDates, WarcImport,
 };
 use fwaste_ingest::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_ingest::sentinel::{
@@ -86,6 +86,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                 "backup": "backup --store DIR --dest EMPTY_DIR [--lease-id ID --at UTC]",
                 "restore": "restore-drill --backup DIR --target EMPTY_DIR [--expected-prefix DIGEST] [--expected-manifest DIGEST]",
                 "staged_import": "import-warc accepts --staged-sha256 HEX --expected-responses N together to verify existing T1 objects before admission",
+                "retrieval_days": "import-warc --retrieval-days dates each response on its UTC day. Supply the first day with --valid-from and one publication cut with --known-from.",
                 "disposal": "twin-cumulative --site ID --hist FILE (--annual FILE [--require-through YEAR] [--rows-sha256 HEX] | --closed-before YEAR)",
                 "subcommands": [
                     "put",
@@ -464,7 +465,7 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
             "valid-from",
             "known-from",
         ],
-        &["baseline-immutable"],
+        &["baseline-immutable", "retrieval-days"],
     )?;
     let source = f.req("source")?;
     let warc_path = Path::new(f.req("warc")?);
@@ -490,7 +491,12 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
         }
     };
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
-    let report = store.import_warc_checked(
+    let dates = if f.has("retrieval-days") {
+        WarcDates::Retrieval
+    } else {
+        WarcDates::Fixed
+    };
+    let report = store.import_warc_dated(
         warc_path,
         WarcImport {
             source,
@@ -502,6 +508,7 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
             baseline_immutable: f.has("baseline-immutable"),
             staged,
         },
+        dates,
     )?;
     let prefix = store.prefix_digest()?;
     Ok((

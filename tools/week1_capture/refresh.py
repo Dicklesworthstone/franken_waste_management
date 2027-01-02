@@ -145,12 +145,19 @@ def capture(root, scope):
 
     if scope in ("counts", "ghgrp"):
         path = collect("counts", count_urls(item))
-        values = counts(item, warcread.responses(path, keep_limit=4096))
+        try:
+            values = counts(item, warcread.responses(path, keep_limit=4096))
+        except warcread.TruncatedResponse as exc:
+            incomplete(f"{scope} counts: {exc}")
         if scope == "ghgrp":
             collect("rows", pages(item, values))
     else:
         collect("fetch", item["urls"])
-    return finish(root, scope, names)
+    # A successful Wget can still contain a short response. Keep the
+    # original files, but only issue a usable receipt after offline checks.
+    receipt = finish(root, scope, names)
+    checked(root, scope, receipt["capture_sha256"])
+    return receipt
 
 
 def finish(root, scope, names):
@@ -288,7 +295,9 @@ def inspect(root, scope, pin):
             incomplete(f"{name} unexpected URL, order or response count")
         stamps = [entry.stamp for entry in index.values()]
         cut = datetime.strptime(stamps[-1], "%Y%m%d%H%M%S").strftime("%Y-%m-%dT%H:%M:%SZ")
-        if stamps != sorted(stamps) or stamps[0][:8] != stamps[-1][:8] or not previous <= cut <= received:
+        # The response carries its own day. Midnight does not publish a
+        # partial download. Every member must still precede the receipt.
+        if stamps != sorted(stamps) or not previous <= cut <= received:
             drift(f"{name} invalid observation chronology")
         batch = []
 
@@ -321,6 +330,8 @@ def inspect(root, scope, pin):
 def checked(root, scope, pin):
     try:
         return inspect(root, scope, pin)
+    except warcread.TruncatedResponse as exc:
+        incomplete(f"{scope} response: {exc}")
     except (EOFError, RecursionError, zlib.error) as exc:
         raise payload.Refusal(531, 8, "invalid archive or manifest", "Restore the verified capture.") from exc
 

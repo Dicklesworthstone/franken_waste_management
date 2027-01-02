@@ -14,6 +14,10 @@ from contextlib import nullcontext
 CHUNK = 1 << 20
 
 
+class TruncatedResponse(ValueError):
+    """The response ended before the declared length or final chunk."""
+
+
 class _Block:
     """Reads exactly `n` bytes of a record block from the underlying stream."""
 
@@ -26,7 +30,7 @@ class _Block:
         k = self.left if k < 0 or k > self.left else k
         b = self.f.read(k)
         if k and not b:
-            raise ValueError('truncated WARC block')
+            raise TruncatedResponse('truncated WARC block')
         self.left -= len(b)
         return b
 
@@ -71,6 +75,8 @@ def _length(headers):
 def _dechunk(block):
     while True:
         size_line = block.readline()
+        if not size_line:
+            raise TruncatedResponse('missing final HTTP chunk')
         if not re.fullmatch(rb'[0-9a-fA-F]+(?:;[^\r\n]*)?\r\n', size_line):
             raise ValueError('missing or malformed HTTP chunk size')
         size = int(size_line.partition(b';')[0], 16)
@@ -80,7 +86,7 @@ def _dechunk(block):
                 raise ValueError('extra bytes after HTTP chunk trailers')
             return
         if size > block.left:
-            raise ValueError('HTTP chunk exceeds WARC block')
+            raise TruncatedResponse('HTTP chunk exceeds WARC block')
         left = size
         while left:
             b = block.read(min(left, CHUNK))
@@ -112,7 +118,7 @@ def records(path):
                 raise ValueError('expected WARC 1.0 or 1.1')
             h = _headers(f)
             if 'warc-truncated' in h:
-                raise ValueError('WARC record marked truncated')
+                raise TruncatedResponse('WARC record marked truncated')
             block = _Block(f, _length(h))
             yield h, block
             block.drain()
@@ -138,8 +144,12 @@ def responses(path, keep_limit=64 << 20):
                 raise ValueError('unsupported or ambiguous transfer encoding')
             body = _dechunk(block)
         else:
-            if 'content-length' in http and _length(http) != block.left:
-                raise ValueError('HTTP payload length differs from WARC block')
+            if 'content-length' in http:
+                length = _length(http)
+                if length > block.left:
+                    raise TruncatedResponse('HTTP payload length exceeds WARC block')
+                if length != block.left:
+                    raise ValueError('HTTP payload length differs from WARC block')
             body = _raw(block)
         # BytesIO can share the immutable result of getvalue() on CPython.
         # Avoid a second full copy of large ECHO downloads at yield time.

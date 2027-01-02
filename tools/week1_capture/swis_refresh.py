@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import io
+import os
 from pathlib import Path
 import sys
 import tomllib
@@ -13,6 +14,7 @@ import california
 import california_owners
 import payload
 import refresh
+import warcread
 
 SCOPE = "swis-isolated"
 SOURCE = "ca.swis"
@@ -32,7 +34,9 @@ def capture(root):
     endpoints = urls()
     root.mkdir(mode=0o700)
     refresh.fetch(root, NAME, endpoints)
-    return refresh.finish(root, SCOPE, [NAME])
+    receipt = refresh.finish(root, SCOPE, [NAME])
+    checked(root, receipt["capture_sha256"])
+    return receipt
 
 
 def baseline():
@@ -40,10 +44,7 @@ def baseline():
     path, item = payload.inventory()[NAME]
     if item["tier"] != "T3" or item["id"] != SOURCE:
         refresh.drift("wrong SWIS baseline")
-    manifest = payload.verified(payload.BUNDLE / "WARC.sha256", payload.MANIFEST, 8192)
-    files = {p: digest for digest, p in (line.split("  ") for line in manifest.decode().splitlines())}
-    cdx = path.removesuffix(".warc.gz") + ".cdx"
-    return payload.ROOT / path, files[path], payload.ROOT / cdx, files[cdx]
+    return payload.retained_pair(path, os.environ.get("FWASTE_SWIS_SOURCE"))
 
 
 def dispositions(records):
@@ -130,11 +131,17 @@ def inspect(paths, previous, received, pin, headers, pairs):
     index = payload.entries(payload.verified(cdx, cdx_pin, 128 << 10), NAME)
     if [r.url for r in index.values()] != urls():
         refresh.incomplete("unexpected SWIS response inventory")
-    rows = list(payload.record_members(io.BytesIO(raw), index, index, digest, NAME))
+    try:
+        rows = list(payload.record_members(io.BytesIO(raw), index, index, digest, NAME))
+    except warcread.TruncatedResponse as exc:
+        if pin is None:
+            raise
+        refresh.incomplete(f"{NAME} response: {exc}")
     if any(r["status"] != 200 or not r["body"] for r in rows):
         refresh.incomplete("empty or failed SWIS response")
     times = [r["date"] for r in rows]
-    if times != sorted(times) or times[0] <= previous or times[0][:10] != times[-1][:10]:
+    if (times != sorted(times) or times[0] <= previous or (received and times[-1] > received)
+            or (pin is None and times[0][:10] != times[-1][:10])):
         raise payload.Refusal(208, 3, "overlapping SWIS observations", "Supply disjoint captures in order.")
     cut = received or times[-1]
     snapshots = [admission.snapshot(NAME, SOURCE, row, cut, refresh_pin=pin) for row in rows]
@@ -146,6 +153,13 @@ def inspect(paths, previous, received, pin, headers, pairs):
     if pairs is not None:
         summary["exact_support"] = exact_support(records, pairs)
     return summary, snapshots, shapes, activities
+
+
+def checked(root, pin):
+    """Check one isolated download. Comparing schemas with the original still requires series()."""
+    received, paths = refresh.pinned_files(root, SCOPE, pin, [NAME])
+    summary, _, _, _ = inspect(paths[NAME], admission.LAST_CAPTURE, received, pin, None, None)
+    return dict(summary, scope=SCOPE, capture_sha256=pin)
 
 
 def series(observations, *, pairs=None):
@@ -169,6 +183,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=[SCOPE])
     parser.add_argument("directory", type=Path, help="new private directory")
-    parser.add_argument("--fetch", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fetch", action="store_true")
+    mode.add_argument("--check-pin", help="verify a retained SWIS observation offline against its SHA-256")
     args = parser.parse_args()
-    sys.exit(payload.run(lambda: capture(args.directory)))
+    sys.exit(payload.run(lambda: capture(args.directory) if args.fetch else checked(args.directory, args.check_pin)))

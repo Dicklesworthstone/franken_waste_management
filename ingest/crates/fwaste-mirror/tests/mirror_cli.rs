@@ -696,6 +696,79 @@ fn cli_end_to_end_bd_001_exact_page_and_replay() {
 }
 
 #[test]
+fn cli_keeps_two_retrieval_days_at_a_single_release_cut() {
+    let temp = TempDir::new("two-days");
+    let mut archive = Vec::new();
+    let observed = ["2026-12-30T23:59:59Z", "2026-12-31T00:00:01Z"];
+    for (i, instant) in observed.iter().enumerate() {
+        let record = build_warc_response_record(
+            &format!("https://example.org/part-{i}"),
+            instant,
+            &format!("urn:uuid:00000000-0000-0000-0000-{i:012}"),
+            200,
+            "text/plain",
+            b"counts",
+        );
+        archive.extend(compress_gzip_stored(&record));
+    }
+    fs::write(temp.path().join("input.warc.gz"), archive).unwrap();
+    let run = |step: &str, args: &[&str]| {
+        run_mirror_in("GATE-DATA-01", "BD-002", step, args, Some(temp.path()))
+    };
+    let publish = |step: &str, at: &str| {
+        run(
+            step,
+            &[
+                "import-warc",
+                "--store",
+                "store",
+                "--warc",
+                "input.warc.gz",
+                "--source",
+                "epa.ghgrp_hh_tt",
+                "--tier",
+                "T1",
+                "--rights-ref",
+                "holding",
+                "--parser",
+                "http",
+                "--valid-from",
+                "2026-12-30",
+                "--known-from",
+                at,
+                "--retrieval-days",
+            ],
+        )
+    };
+    let early = "2026-12-31T00:00:00Z";
+    let cut = "2026-12-31T00:00:02Z";
+    let (status, failure) = publish("late-response", early);
+    assert_eq!(status, 8, "{failure}");
+    assert_eq!(failure["refusals"][0]["code"], "FWASTE-REF-531");
+    let snapshots = |step: &str, at: &str| {
+        let (status, env) = run(
+            step,
+            &["snapshots", "--store", "store", "--as-known-at", at],
+        );
+        assert_eq!(status, 0, "{env}");
+        env["result"]["snapshots"].as_array().unwrap().clone()
+    };
+    assert!(snapshots("before-repair", cut).is_empty());
+    let (status, success) = publish("arrival", cut);
+    assert_eq!(status, 0, "{success}");
+    assert_eq!(success["result"]["imported_count"], 2);
+    assert_eq!(publish("repeat", cut), (0, success));
+    assert!(snapshots("earlier-day", early).is_empty());
+    let rows = snapshots("both-days", cut);
+    assert_eq!(rows.len(), 2);
+    for (row, at) in rows.iter().zip(observed) {
+        assert_eq!(row["known_from"], cut);
+        assert_eq!(row["retrieval_time"], at);
+        assert_eq!(row["valid_from"], &at[..10]);
+    }
+}
+
+#[test]
 fn cli_end_to_end_bd_004_pages_at_one_cut() {
     let tmp = TempDir::new("bd004");
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/e2e/bd-004/batch.py");

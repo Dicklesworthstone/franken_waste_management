@@ -173,6 +173,14 @@ pub struct StagedArchive<'a> {
     pub responses: usize,
 }
 
+/// A dated document can have one effective day, whereas an observation
+/// spanning midnight needs each response's own UTC retrieval day.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WarcDates {
+    Fixed,
+    Retrieval,
+}
+
 /// Release metadata shared by every response in a capture.
 pub struct WarcImport<'a> {
     pub source: &'a str,
@@ -604,6 +612,18 @@ impl MirrorStore {
         warc_path: &Path,
         release: WarcImport<'_>,
     ) -> IngestResult<WarcImportReport> {
+        self.import_warc_dated(warc_path, release, WarcDates::Fixed)
+    }
+
+    /// Retrieval dates must start on the declared valid day, never run
+    /// backwards, and never exceed the cut at which the set is released.
+    /// The same pin, staging, and all-responses checks apply to both modes.
+    pub fn import_warc_dated(
+        &self,
+        warc_path: &Path,
+        release: WarcImport<'_>,
+        dates: WarcDates,
+    ) -> IngestResult<WarcImportReport> {
         let WarcImport {
             source,
             tier,
@@ -643,14 +663,35 @@ impl MirrorStore {
                 ),
             )
         };
+        let mut previous = None;
         let warc_sha256 = visit_hashed(warc_path, |resp: WarcResponse| {
             let status = match resp.http_status {
                 Some(200..=299) => FetchStatus::Admitted,
                 _ => FetchStatus::FetchFailed,
             };
-            if resp.target_uri.trim().is_empty() || TxTime::parse(&resp.warc_date).is_err() {
+            let captured = TxTime::parse(&resp.warc_date)
+                .map_err(|_| mismatch("missing target URI or invalid capture time"))?;
+            if resp.target_uri.trim().is_empty() {
                 return Err(mismatch("missing target URI or invalid capture time").into());
             }
+            let valid_from = match dates {
+                WarcDates::Fixed => valid_from,
+                WarcDates::Retrieval => {
+                    let day =
+                        Date::from_days_since_epoch(captured.unix_seconds().div_euclid(86_400))
+                            .ok_or_else(|| mismatch("invalid retrieval day"))?;
+                    if previous.is_none() && day != valid_from {
+                        return Err(mismatch("first response differs from --valid-from").into());
+                    }
+                    if previous.is_some_and(|last| captured < last) || captured > known_from {
+                        return Err(
+                            mismatch("retrieval times out of order or after publication").into(),
+                        );
+                    }
+                    previous = Some(captured);
+                    day
+                }
+            };
             if staged.is_some()
                 && resp
                     .warc_record_id

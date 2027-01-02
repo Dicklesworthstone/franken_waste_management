@@ -73,6 +73,8 @@ def replay(scope, work, observations, binary, fetch=None):
                 require(staged["responses"] == len(rows) and staged["bytes"] == size, f"{label} incomplete stage")
             expected.extend(rows)
             args = import_args(first, path, digest, len(rows))
+            if any(r["valid_from"] != first["valid_from"] for r in rows):
+                args.append("--retrieval-days")
             report = dict(source=first["source"], warc_path=str(path), warc_sha256=digest,
                           snapshots_imported=len(rows), total_bytes=size,
                           snapshot_ids=[r["id"] for r in rows])

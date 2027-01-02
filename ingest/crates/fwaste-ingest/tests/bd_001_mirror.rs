@@ -4,7 +4,7 @@
 
 use fwaste_core::time::{Date, TxTime};
 use fwaste_ingest::gzip::compress_gzip_stored;
-use fwaste_ingest::mirror::{MirrorStore, SnapshotInput};
+use fwaste_ingest::mirror::{MirrorStore, SnapshotInput, WarcDates, WarcImport};
 use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier};
 use fwaste_ingest::warc::{build_warc_response_record, read_warc_bytes};
 use proptest::prelude::*;
@@ -476,6 +476,107 @@ fn freshness_and_expiry_apply_to_the_whole_latest_batch() {
                 .unwrap()
                 .1,
             b"new"
+        );
+    }
+}
+
+#[test]
+fn retrieval_days_hold_the_entire_observation_until_its_publication_cut() {
+    let tmp = TempDir::new("retrieval-days");
+    let store = MirrorStore::open(&tmp.path().join("db")).unwrap();
+    let last = "2026-12-31T00:02:00Z";
+    let cut = KnownAtCut::parse(last).unwrap();
+    let start = "2026-12-30T23:59:59Z";
+    let next = "2026-12-31T00:00:00Z";
+    let path = tmp.path().join("capture.warc.gz");
+    let source = "epa.ghgrp_hh_tt";
+    let write = |times: &[&str]| {
+        let mut archive = Vec::new();
+        for (i, time) in times.iter().enumerate() {
+            let bytes = build_warc_response_record(
+                &format!("https://example.org/{i}"),
+                time,
+                &format!("urn:uuid:00000000-0000-0000-0000-{i:012}"),
+                if i == 1 { 502 } else { 200 },
+                "text/plain",
+                b"observation",
+            );
+            archive.extend(compress_gzip_stored(&bytes));
+        }
+        fs::write(&path, archive).unwrap();
+    };
+    let import = |mode, day: &str| {
+        store.import_warc_dated(
+            &path,
+            WarcImport {
+                source,
+                tier: LicenceTier::T1,
+                rights_ref: "held",
+                parser_version: "v1",
+                valid_from: Date::parse(day).unwrap(),
+                known_from: TxTime::parse(last).unwrap(),
+                baseline_immutable: false,
+                staged: None,
+            },
+            mode,
+        )
+    };
+    let original = store.prefix_digest().unwrap();
+    let day = "2026-12-30";
+    for (times, first) in [
+        ([start, next, last], "2026-12-29"),
+        ([start, next, start], day),
+        ([start, next, "2026-12-31T00:02:01Z"], day),
+        ([start, next, "2026-12-30T24:00:00Z"], day),
+    ] {
+        write(&times);
+        let error = import(WarcDates::Retrieval, first).unwrap_err();
+        assert_eq!(error.refusal().unwrap().code, 531);
+        assert_eq!(store.prefix_digest().unwrap(), original);
+        assert!(store.snapshots_at(source, cut).unwrap().is_empty());
+        assert!(store.quarantine_tasks_at(cut).unwrap().is_empty());
+    }
+    write(&[start, next, next, last]);
+    let report = import(WarcDates::Retrieval, day).unwrap();
+    let committed = store.prefix_digest().unwrap();
+    let replay = import(WarcDates::Retrieval, day).unwrap();
+    assert_eq!(report.snapshot_ids, replay.snapshot_ids);
+    assert_eq!(store.prefix_digest().unwrap(), committed);
+    let early = KnownAtCut::parse("2026-12-31T00:01:59Z").unwrap();
+    assert!(store.snapshots_at(source, early).unwrap().is_empty());
+    assert!(store.quarantine_tasks_at(early).unwrap().is_empty());
+    assert_eq!(store.quarantine_tasks_at(cut).unwrap().len(), 1);
+    let snapshots = store.snapshots_at(source, cut).unwrap();
+    assert_eq!(snapshots.len(), 4);
+    for (i, snap) in snapshots.iter().enumerate() {
+        assert_eq!(snap.id, report.snapshot_ids[i]);
+        assert_eq!(snap.known_from, last);
+        assert_eq!(snap.retrieval_time, [start, next, next, last][i]);
+        assert_eq!(snap.valid_from, if i == 0 { day } else { "2026-12-31" });
+    }
+    assert_eq!(
+        store
+            .read_latest_at(source, cut)
+            .unwrap_err()
+            .refusal()
+            .unwrap()
+            .code,
+        256
+    );
+    assert_eq!(
+        store
+            .read_snapshot_at(source, &report.snapshot_ids[3], cut)
+            .unwrap()
+            .1,
+        b"observation"
+    );
+
+    // Explicit effective dates for documents retain their historical meaning.
+    let fixed = import(WarcDates::Fixed, "2026-12-15").unwrap();
+    for id in fixed.snapshot_ids {
+        assert_eq!(
+            store.snapshot_by_id(&id, cut).unwrap().unwrap().valid_from,
+            "2026-12-15"
         );
     }
 }

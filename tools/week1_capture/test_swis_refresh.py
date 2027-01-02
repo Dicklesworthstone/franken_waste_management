@@ -13,6 +13,16 @@ import swis_refresh as swis
 
 
 class Isolated(unittest.TestCase):
+    def test_swis_reader_checks_scope_and_digest_before_accessing_exports(self):
+        root = Path(tempfile.mkdtemp(prefix="fwaste-isolation-"))
+        raw = admission.canonical({"scope": "counts"})
+        with (root / "observation.json").open("xb") as output:
+            output.write(raw)
+        for pin, code in [(hashlib.sha256(raw).hexdigest(), 254), ("0" * 64, 530)]:
+            with self.assertRaises(payload.Refusal) as caught:
+                swis.checked(root, pin)
+            self.assertEqual(caught.exception.code, code)
+
     def test_federal_reader_rejects_swis_before_accessing_payloads(self):
         self.assertNotIn(swis.SCOPE, refresh.SOURCES)
         root = Path(tempfile.mkdtemp(prefix="fwaste-isolation-"))
