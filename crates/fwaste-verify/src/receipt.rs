@@ -3,7 +3,7 @@
 use super::{Report, VERB, VerifyError, base_envelope, envelope_with, is_digest, verify_contents};
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction, NextActionKind};
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const FORMAT: &str = "Give --receipt-pin the sender's sha256: digest of MANIFEST.sha256 with 64 lowercase hex digits.";
 
@@ -20,7 +20,20 @@ fn valid(pin: &str) -> Result<(), VerifyError> {
 /// every committed row and leave no unlisted files.
 pub fn verify_receipt_bundle(bundle: &Path, pin: &str) -> Result<Report, VerifyError> {
     valid(pin)?;
+    if receipt_leaf(bundle).is_ok_and(|m| !m.is_dir()) {
+        return Err(VerifyError::Refused(super::refusal(
+            fwaste_core::RefCode::Ref530,
+            "The selected receipt root must be a directory without a symbolic link.".into(),
+            vec![bundle.display().to_string()],
+        )));
+    }
     verify_contents(bundle, Some(pin), |_, _| {})
+}
+
+/// The bundle walk rejects links below the root. Inspect its last component
+/// too, including when the caller supplied a trailing separator or '/.'.
+fn receipt_leaf(bundle: &Path) -> std::io::Result<std::fs::Metadata> {
+    bundle.components().collect::<PathBuf>().symlink_metadata()
 }
 
 fn retry(args: &[String], why: &str) -> NextAction {
@@ -50,11 +63,16 @@ pub(super) fn check_transfer(
     let dir = Path::new(path);
     // A recipient can try the printed check before import. A nonempty
     // directory missing its manifest is damaged and must fail verification.
-    if matches!(dir.try_exists(), Ok(false))
-        || dir
-            .read_dir()
-            .is_ok_and(|mut entries| entries.next().is_none())
-    {
+    let absent = match receipt_leaf(dir) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(m) => {
+            m.is_dir()
+                && dir
+                    .read_dir()
+                    .is_ok_and(|mut entries| entries.next().is_none())
+        }
+    };
+    if absent {
         let mut env = base_envelope(VERB, as_of, ExitCode::MissingInput, None);
         env.next_actions.push(retry(
             args,

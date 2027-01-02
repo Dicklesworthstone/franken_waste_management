@@ -152,3 +152,32 @@ fn an_unlisted_manifest_link_cannot_stand_in_for_the_original_file() {
     std::os::unix::fs::symlink(&original, e.bundle.join(MANIFEST)).unwrap();
     check_refused(verify_receipt_bundle(&e.bundle, &expected), RefCode::Ref530);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_receipt_transfer_checks_the_directory_itself_before_import() {
+    use std::os::unix::fs::symlink;
+    let sender = export("receipt-origin");
+    let recipient = fresh("linked-root");
+    let expected = pin(&sender.bundle);
+    let link = recipient.join("import");
+    symlink(&sender.bundle, &link).unwrap();
+    check_refused(verify_receipt_bundle(&link, &expected), RefCode::Ref530);
+    for (i, leaf) in ["import", "import/", "import/."].iter().enumerate() {
+        let args = ["bundle", *leaf, "--receipt-pin", &expected];
+        let reply = run(&recipient, &format!("linked-root-{i}"), &args, 8);
+        assert_eq!(reply.refusals[0].code, "FWASTE-REF-530");
+        assert_eq!(reply.next_actions[0].argv[1..], args);
+    }
+    let args = ["bundle", "later", "--receipt-pin", &expected];
+    symlink(recipient.join("absent"), recipient.join("later")).unwrap();
+    let reply = run(&recipient, "linked-absent", &args, 8);
+    assert_eq!(reply.refusals[0].code, "FWASTE-REF-530");
+    assert_eq!(reply.next_actions[0].argv[1..], args);
+    std::fs::rename(&link, recipient.join("original-link")).unwrap();
+    std::fs::create_dir(&link).unwrap();
+    let args = ["bundle", "import", "--receipt-pin", &expected];
+    run(&recipient, "awaiting-local-import", &args, 5);
+    copy_dir(&sender.bundle, &link);
+    run(&recipient, "regular-import", &args, 0);
+}

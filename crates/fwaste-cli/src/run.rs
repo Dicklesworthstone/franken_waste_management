@@ -219,8 +219,9 @@ fn load_mandate(
     world: World,
     as_of: &str,
     principal: Option<&str>,
+    portable: bool,
 ) -> Result<Mandate, Box<Envelope>> {
-    let bytes = match std::fs::read(path) {
+    let bytes = match read_review::input(path, portable) {
         Ok(b) => b,
         Err(e) => {
             let mut env = envelope(verb, as_of, ExitCode::MissingInput, None);
@@ -481,10 +482,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
     };
 
-    if verb.id == "quote.special"
-        && (call.has("--portable") || call.has("--read-pin"))
-        && let Some(problem) = read_review::quote_inputs(&call, &globals, &as_of)
-    {
+    let portable_quote = verb.id == "quote.special" && read_review::applies(&call);
+    if portable_quote && let Some(problem) = read_review::quote_inputs(&call, &globals, &as_of) {
         return stamp(problem, world, principal_opt, None);
     }
     // A plain link comparison is public. Saving a local assignment is a
@@ -504,10 +503,12 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
 
     // Load optional Charter mandate and run full authorization for governed actions or whenever a mandate is attached.
     let loaded_mandate = match mandate_arg {
-        Some(path) => match load_mandate(path, verb.id, world, &as_of, principal_opt) {
-            Ok(m) => Some(m),
-            Err(env) => return *env,
-        },
+        Some(path) => {
+            match load_mandate(path, verb.id, world, &as_of, principal_opt, portable_quote) {
+                Ok(m) => Some(m),
+                Err(env) => return *env,
+            }
+        }
         None => None,
     };
     let mandate_id = loaded_mandate.as_ref().map(|m| m.id.as_str());
@@ -1656,7 +1657,7 @@ fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
     let input = if example {
         Ok(PROFILE.text.as_bytes().to_vec())
     } else {
-        std::fs::read(path)
+        read_review::input(path, read_review::applies(call))
     };
     let bytes = match input {
         Ok(b) => b,

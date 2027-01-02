@@ -598,6 +598,11 @@ before it can create files. If you supply `--principal`, use the exact caller na
 Unicode NFC. If a recovery command cannot reproduce a mandate path exactly,
 follow the printed instructions with the same caller, mandate and observation time.
 
+For a portable quote, supply the profile and any mandate as regular files in
+the working directory. A symbolic link cannot stand in for either import.
+A receipt check with `--receipt-pin` also rejects a linked destination. Use
+a private directory you control and keep it unchanged during verification.
+
 ### Follow a milestone refusal
 
 `fwaste gym baselines` names a later milestone. On M0 it exits 2 with `FWASTE-REF-535`.

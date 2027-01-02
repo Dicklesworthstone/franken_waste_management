@@ -187,3 +187,63 @@ fn no_author_paths_or_implicit_portable_exports() {
     assert_eq!(run("foreign-grant", &d, &args).0, 2);
     assert_eq!(run("need-plan", &d, &args[..5]).0, 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_portable_quote_needs_its_own_profile_and_grant() {
+    use std::os::unix::fs::symlink;
+    let sender = fresh("linked-source");
+    let profile = e124().to_string();
+    fs::write(sender.0.join(PROFILE), &profile).unwrap();
+    grant(&sender, false);
+    let local = [
+        "--world",
+        "shadow",
+        "--principal",
+        "buyer",
+        "--mandate",
+        GRANT,
+        "quote",
+        "special",
+        "--profile",
+        PROFILE,
+        "--as-of",
+        CUT,
+    ];
+    let mut preview = local.to_vec();
+    preview.extend(["--portable", "--plan"]);
+    let (code, plan, _) = run("ordinary-source", &sender, &preview);
+    assert_eq!(code, 0, "{plan:?}");
+    let action = printed(&plan);
+    for (i, linked) in [PROFILE, GRANT].into_iter().enumerate() {
+        let guest = fresh("linked-recipient");
+        for name in [PROFILE, GRANT] {
+            let src = sender.0.join(name);
+            let dest = guest.0.join(name);
+            if name == linked {
+                symlink(src, dest).unwrap();
+            } else {
+                fs::copy(src, dest).unwrap();
+            }
+        }
+        // Ordinary local reads may use links to the user's own files.
+        assert_eq!(run(&format!("local-{i}"), &guest, &local).0, 0);
+        for (phase, args) in [("preview", &preview), ("reopen", &action)] {
+            let (rc, reply, _) = run(&format!("linked-{i}-{phase}"), &guest, args);
+            assert_eq!(rc, 5, "{reply:?}");
+            assert!(reply.result.is_none() && reply.receipts.is_empty());
+            assert_eq!(reply.principal.as_deref(), Some("buyer"));
+            assert_eq!(reply.next_actions.len(), 1);
+            assert_eq!(reply.next_actions[0].kind, NextActionKind::Human);
+            assert!(reply.next_actions[0].why.contains("regular file"));
+            assert!(
+                !reply.next_actions[0]
+                    .why
+                    .contains(sender.0.to_str().unwrap())
+            );
+        }
+        fs::rename(guest.0.join(linked), guest.0.join("original-link")).unwrap();
+        fs::copy(sender.0.join(linked), guest.0.join(linked)).unwrap();
+        assert_eq!(run(&format!("imported-{i}"), &guest, &action).0, 0);
+    }
+}

@@ -25,6 +25,41 @@ fn portable_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+/// A local name can still point at an absent sender's tree. Check the leaf
+/// without following links before opening it (a FIFO could block), then
+/// read from the inspected handle. Ordinary local reads retain their paths.
+pub(super) fn input(path: &str, portable: bool) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind, Read};
+    if !portable {
+        return std::fs::read(path);
+    }
+    let invalid = || {
+        Error::new(
+            ErrorKind::InvalidInput,
+            "supply an authorized local copy as a regular file without a symbolic link",
+        )
+    };
+    let leaf = std::fs::symlink_metadata(path)?;
+    if !leaf.is_file() {
+        return Err(invalid());
+    }
+    let mut file = std::fs::File::open(path)?;
+    let opened = file.metadata()?;
+    if !opened.is_file() {
+        return Err(invalid());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (leaf.dev(), leaf.ino()) != (opened.dev(), opened.ino()) {
+            return Err(invalid());
+        }
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 pub(super) fn quote_inputs(call: &Call, globals: &super::Globals, as_of: &str) -> Option<Envelope> {
     let profile = call.flag("--profile")?;
     if call.has("--portable") && !globals.plan {

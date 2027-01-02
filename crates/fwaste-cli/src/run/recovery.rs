@@ -24,6 +24,7 @@ pub(super) fn early_actions(mut env: Envelope, globals: &Globals, now_secs: i64)
             env.world,
             &env.as_of,
             globals.principal.as_deref(),
+            false,
         )
         .ok()
     });
