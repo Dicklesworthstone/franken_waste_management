@@ -249,12 +249,20 @@ mod tests {
         );
         assert_eq!(requirements_for("BD-016"), ["e2e:bd-016"]);
         assert_eq!(requirements_for("BD-018"), ["e2e:bd-018"]);
+        assert_eq!(requirements_for("BD-001"), ["e2e:bd-001"]);
+        assert_eq!(requirements_for("BD-000"), ["GATE-DATA-01"]);
         let mut all = vec![(spec.task.to_owned(), spec.command.to_owned())];
         for &(task, check) in spec.prerequisites {
             assert!(requirements_for(task).iter().any(|k| k == check));
             all.push((task.to_owned(), check.to_owned()));
         }
+        assert!(!supported(all.clone(), REVIEWED).contains(&all[0]));
+        all.push(("BD-001".into(), "e2e:bd-001".into()));
+        assert!(!supported(all.clone(), REVIEWED).contains(&all[0]));
+        all.push(("BD-000".into(), "GATE-DATA-01".into()));
         assert!(supported(all.clone(), REVIEWED).contains(&all[0]));
+        let reversed = all.iter().rev().cloned().collect();
+        assert!(supported(reversed, REVIEWED).contains(&all[0]));
         for omitted in 1..all.len() {
             let mut missing = all.clone();
             missing.remove(omitted);

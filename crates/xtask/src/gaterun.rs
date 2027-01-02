@@ -332,7 +332,7 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
         // A gate's own command signs that gate's records, and a record counts only when its class, rung and
         // milestone are a row of the gate register (`fwaste-verify`'s `verify_registered`, REF-536). Refuse a
         // command that could only sign records that never count.
-        if (kind == Kind::Gate || id == "e2e:bd-018")
+        if (kind == Kind::Gate || matches!(id, "e2e:bd-001" | "e2e:bd-018"))
             && !gates::record_rows(gate, id)
                 .any(|r| (r.class, r.rung, r.milestone) == (class, rung, milestone))
         {
@@ -675,7 +675,7 @@ fn candidate(
                 .into(),
         ));
     }
-    let manifest = input_manifest(cmd, work, commit)?;
+    let manifest = input_manifest(cmd, work, commit, &home.dir)?;
     let capture = week1::verify(cmd, repo, work, &manifest)?;
     let mut inputs = BTreeSet::new();
     let mut preamble = String::new();
@@ -749,9 +749,17 @@ fn run_selected(
             return Err(RunError::Unapproved("The selected checkout, runner, registration, toolchain or inputs differ from the approved plan. No command ran.".into()));
         }
         let preamble = &selected.preamble;
-        command.env_remove(week1::SOURCE);
+        command
+            .env_remove(week1::SOURCE)
+            .env_remove("FWASTE_MIRROR");
         if let Some(capture) = &selected.capture {
             command.env(week1::SOURCE, &capture.source);
+        }
+        if id == "e2e:bd-001" {
+            if expected.is_none() {
+                return Err(RunError::Unapproved("Approve the retained release and the runner's bin/fwaste-mirror with --plan before replay.".into()));
+            }
+            week1::select_mirror(&mut command, &home.dir, work, &selected.input_files)?;
         }
         if cmd.kind == Kind::E2e {
             fwaste_verify::e2e::scenarios::check_selection(
@@ -866,10 +874,15 @@ fn input_manifest<'a>(
     cmd: &'a Registered,
     work: &Path,
     commit: &str,
+    home: &Path,
 ) -> Result<Vec<(&'a str, String)>, RunError> {
     cmd.inputs
         .iter()
         .map(|path| {
+            if cmd.id == "e2e:bd-001" && path == week1::MIRROR {
+                let bytes = week1::mirror_bytes(home)?;
+                return Ok((path.as_str(), digest(INPUT_KIND, &bytes)));
+            }
             let bytes = read_input(work, path).map_err(|e| {
                 RunError::Missing(format!("input {path} in the checkout at {commit}: {e}"))
             })?;

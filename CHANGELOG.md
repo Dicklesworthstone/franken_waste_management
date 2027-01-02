@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-022 · [Prove the public import before calibration](README.md#prove-the-public-import-before-calibration) | Bind the selected mirror executable and 18 public files. Check the admitted release, two native readbacks and three failed imports. Require the original capture and mirror records in the forecast audit. |
 | Unreleased | 2026-12-30 UTC | BD-001 · [Check the installed mirror](README.md#reconcile-a-native-mirror-with-the-public-capture) | Check canonical responses before printing a status. Emit dotted verbs, UTC clocks, typed results and usable next actions. Reconcile the new reports with the original snapshots, field checkpoint, work queue and unchanged F3 example. |
 | Unreleased | 2026-12-30 UTC | BD-001 · [Reconcile a native mirror](README.md#reconcile-a-native-mirror-with-the-public-capture) | Replay all nine public archives in a fresh store using the retained day-one files. Separate the import and recovery check from later site analyses. Keep the detailed step log private. |
 | Unreleased | 2026-12-30 UTC | BD-022 · [Replay a calibration at a historical cut](README.md#replay-a-calibration-at-a-historical-cut) | Reconstruct ticket history, forecast evidence and outward mean bounds from the registered M0 inputs. Require that run for forecast recovery and keep the M1 exit separate. |

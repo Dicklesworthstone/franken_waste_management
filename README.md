@@ -3327,6 +3327,45 @@ For a local check, set `FWASTE_WEEK1_SOURCE` to the absolute directory containin
 from a separate checkout. It checks both timestamp tokens and compares the recomputed
 JSON report with the anchored copy. This direct check creates no signed record.
 
+### Prove the public import before calibration
+
+For BD-001, install the reviewed native `fwaste-mirror` as
+`bin/fwaste-mirror` in the independent runner's private home. Keep that
+executable outside the checkout. Add the proposal from the first command
+below to the runner's command list, then inspect the plan.
+
+```bash
+python3 -I -B tests/e2e/bd-001/registered.py --registration
+commit=$(git rev-parse HEAD)
+fwaste-gaterun e2e bd-001 --home "$runner_home" --repo "$source_repo" --commit "$commit" --plan
+```
+
+Check the last entry in `result.input_files` against the exact executable
+using the `gate_input` digest. Check the other inputs against the selected
+checkout. The runner selects the public files from the anchored report before
+opening archives. Expect 18 files in `result.retained_capture` for this run.
+The separate day-one gate still checks all 24. Keep the approved plan digest
+in `approved` and use a fresh `record` directory.
+
+```bash
+fwaste-gaterun e2e bd-001 --home "$runner_home" --repo "$source_repo" \
+  --commit "$commit" --candidate "$approved" --out "$record"
+fwaste-verify record "$record" --gate GATE-DATA-02 --checkout "$commit" \
+  --trust "$trust_file" --candidate "$approved"
+```
+
+The twelve registered steps reconcile the [transport receipt](#reconcile-a-native-mirror-with-the-public-capture),
+reopen every snapshot, read the same page at its release and at the end of
+the capture, and check refusals. After each damaged import the test opens
+the store again and requires zero published snapshots. Only the runner
+sees the original envelopes. The public log identifies each response by digest.
+
+For [the closure audit](#check-the-approved-runs-for-a-set-of-tasks), select
+`GATE-DATA-01` for BD-000 and `e2e:bd-001` for BD-001. BD-018 requires both this
+chain and the ledger gate for BD-015. BD-202 in turn requires `e2e:bd-018`.
+All records must refer to one checkout, dependency closure and toolchain.
+The two M0 runs on GATE-DATA-02 leave the M1 exit open.
+
 ### Check the approved runs for a set of tasks
 
 Keep the approved plan digests outside the runner's output directory. Supply one entry for

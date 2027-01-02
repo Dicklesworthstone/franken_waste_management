@@ -13,9 +13,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/week1_capture"), str(ROOT / "tests/e2e")]
 import admission
 from admission import COUNTS, LAST_CAPTURE, canonical, require
-import frs
-import ghgrp
-import lmop
 from mirror_steps import import_args, run_step
 import payload
 
@@ -56,6 +53,8 @@ def read_page(call, work, step, row, *, store=None, cut=None):
 
 
 def check_filing(call, work, rows):
+    import ghgrp
+
     # Resolve the same original row as the pinned site CLI, before any vintage filtering.
     sites, _ = ghgrp.read_release(history=True)
     site = sites["1000090"]
@@ -72,6 +71,9 @@ def check_filing(call, work, rows):
 
 def check_site_index(run, work, binary, rows):
     """Rebuild from actual native reads and compare with the independent archive route."""
+    import ghgrp
+    import lmop
+
     pages, index = work / "federal-pages", work / "federal.json"
     source = work / "archive-index.json"
     builder = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/site_index.py"]
@@ -112,6 +114,8 @@ def check_site_index(run, work, binary, rows):
 
 def check_state_inputs(run, store, binary, pages, inputs):
     """Check the original permits and signed balances before the later workbook was admitted."""
+    import lmop
+
     command = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "texas-source"]
     read = [*command, "--hh-store", store, "--mirror-binary", binary, "--pages", pages, "--as-of"]
     before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
@@ -241,6 +245,8 @@ def check_citations(run, work, binary, pages, mirror, inputs, history):
 
 def check_registry(run, work, binary, pages, mirror, rows):
     """An unselected reporter still shares an ID. Neither a disagreement nor a missing ID may disappear."""
+    import frs
+
     extra = work / "registry"
     query = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "national",
              "--facility-id", "1001766", "--facility-id", "1000046", "--facility-id", "1004093"]

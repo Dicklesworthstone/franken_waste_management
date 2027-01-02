@@ -58,7 +58,8 @@ impl Case {
         let mut prerequisites = Vec::new();
         let mut commands = vec![command.to_string()];
         let deps: &[(&str, &str)] = match task.as_str() {
-            "BD-018" => &[("BD-015", "GATE-LEDGER-01")],
+            "BD-001" => &[("BD-000", "GATE-DATA-01")],
+            "BD-018" => &[("BD-015", "GATE-LEDGER-01"), ("BD-000", "GATE-DATA-01")],
             "BD-240" => &[("BD-030", "GATE-SURF-01")],
             "BD-241" => &[("BD-011", "GATE-CORE-03")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
@@ -76,6 +77,32 @@ impl Case {
             approvals[id] = json!({(gate):pin(&p,id)});
             prerequisites.push(bead(id, id, "closed", gate, false, &reason, None));
         }
+        if task == "BD-018" {
+            // A selected import must carry its own signed header and steps.
+            let import = Self::new("tests/e2e/bd-001/registered.py");
+            let log = import.log(&import.steps);
+            let mut signed_body = import.candidate;
+            signed_body["log"] = json!(digest(LOG_KIND, log.as_bytes()));
+            let id = signed_with_log(
+                &p.records,
+                "BD-001",
+                signed_body,
+                RUNNER_SEED,
+                log.as_bytes(),
+            );
+            let reason = format!("gate_record:{id}");
+            approvals["BD-001"] = json!({"e2e:bd-001":pin(&p,"BD-001")});
+            prerequisites.push(bead(
+                "BD-001",
+                "BD-001",
+                "closed",
+                "GATE-DATA-02",
+                false,
+                &reason,
+                None,
+            ));
+            commands.push("e2e:bd-001".into());
+        }
         if deps.len() == 1 {
             // A single prerequisite still needs a trusted, unrelated record for the swap test.
             commands.push("gate:GATE-CORE-01".into());
@@ -92,7 +119,13 @@ impl Case {
         let mut inputs = BTreeSet::new();
         for path in spec["inputs"].as_array().unwrap() {
             let path = path.as_str().unwrap();
-            let d = digest("gate_input", &std::fs::read(root().join(path)).unwrap());
+            let d = if path == "bin/fwaste-mirror" {
+                // This test only signs a log. There is no executable on this
+                // path in the checkout and no assertion of actual execution.
+                digest("gate_input", b"synthetic runner executable identity")
+            } else {
+                digest("gate_input", &std::fs::read(root().join(path)).unwrap())
+            };
             header.push_str(&format!("input {path} {d}\n"));
             inputs.insert(d.clone());
             files.push((path, d));
@@ -130,6 +163,11 @@ impl Case {
                 Sha256::digest(row.to_string().as_bytes())
             };
             row["envelope_digest"] = json!(format!("sha256:{hash:x}"));
+            if task == "BD-001" && index == 0 {
+                row["envelope_digest"] = json!(
+                    "sha256:4058015c34d7db80f2e234cc80d6cd32f5988ea98177065843dea21d7e96923d"
+                );
+            }
         }
         Self {
             p,
@@ -250,6 +288,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
     let cited = pass(&p, "quality", "GATE-SUB-QUAL-01");
     let pin = pin(&p, "quality");
     for (task, why) in [
+        ("BD-001", "e2e:bd-001"),
         ("BD-009", "GATE-SUB-SAFE-01"),
         ("BD-084", "GATE-DECIDE-01 (M1 arm)"),
         ("BD-024", "KA-WST-64c"),
@@ -298,6 +337,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
 #[test]
 fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() {
     for script in [
+        "tests/e2e/bd-001/registered.py",
         "tests/e2e/gate-data-02/check.py",
         "tests/e2e/bd-238/replay.py",
         "tests/e2e/bd-239/replay.py",
@@ -377,6 +417,11 @@ fn the_m0_calibration_is_a_fixture_and_never_the_m1_exit() {
         assert!(
             withheld
                 .iter()
+                .any(|a| a["dir"] == "BD-001" && a["why"] == "not a whole-gate run")
+        );
+        assert!(
+            withheld
+                .iter()
                 .any(|a| a["dir"] == "fixture" && a["why"] == "not a whole-gate run")
         );
         if date == "M1" {
@@ -422,6 +467,44 @@ fn the_m0_calibration_is_a_fixture_and_never_the_m1_exit() {
     let (exit, env) = c.check_record("later");
     assert_eq!(exit, 8, "{env:?}");
     assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+}
+
+#[test]
+fn the_archive_record_needs_the_selected_mirror_and_a_complete_reconciliation() {
+    let c = Case::new("tests/e2e/bd-001/registered.py");
+    let log = c.log(&c.steps);
+    assert_eq!(c.steps.len(), 12);
+    let (exit, env) = c.run_ordered("ok", &log, &c.prerequisites, true, true);
+    assert_eq!(exit, 0, "{env:?}");
+    for (name, changed, why) in [
+        ("no-repeat", c.log(&c.steps[..4]), "expected 12"),
+        ("no-controls", c.log(&c.steps[..6]), "expected 12"),
+        (
+            "no-binary",
+            log.replace("input bin/fwaste-mirror ", "input other-mirror "),
+            "bin/fwaste-mirror",
+        ),
+        (
+            "no-inventory",
+            log.replace("BD-000/WARC.sha256 ", "BD-000/report.json "),
+            "WARC.sha256",
+        ),
+    ] {
+        assert_ne!(log, changed);
+        refused(c.run(name, &changed, &c.prerequisites, true), why);
+    }
+    let mut stale = c.steps.clone();
+    stale[0]["envelope_digest"] = json!(digest("different_inventory", b"later release"));
+    refused(
+        c.run("changed-release", &c.log(&stale), &c.prerequisites, true),
+        "admitted December inventory",
+    );
+    let mut stale = c.steps.clone();
+    stale[1]["command"] = json!("fwaste-mirror snapshots --store other");
+    refused(
+        c.run("other-store", &c.log(&stale), &c.prerequisites, true),
+        "step 2",
+    );
 }
 
 #[test]

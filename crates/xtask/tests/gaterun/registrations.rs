@@ -168,6 +168,78 @@ fn only_an_explicit_malformed_request_may_omit_a_refusal_at_exit_two() {
 }
 
 #[test]
+fn mirror_approval_does_not_take_an_executable_from_the_checkout() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = scratch("mirror-input");
+    let repo = d.join("source");
+    let hd = d.join("home");
+    let spec = proposal("tests/e2e/bd-001/registered.py");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut contents = Vec::new();
+    for name in spec["inputs"].as_array().unwrap() {
+        let path = name.as_str().unwrap();
+        let bytes = if path == "bin/fwaste-mirror" {
+            "the checkout cannot supply this executable".to_owned()
+        } else {
+            std::fs::read_to_string(root.join(path)).unwrap()
+        };
+        contents.push((path, bytes));
+    }
+    let files = contents
+        .iter()
+        .map(|(path, bytes)| (*path, bytes.as_str()))
+        .collect::<Vec<_>>();
+    repo_with(&repo, &files);
+    home_with(&hd, vec![spec]);
+    let select = |status: i32, code: &str| {
+        let (env, exit) = cli_run(&[
+            "e2e",
+            "bd-001",
+            "--home",
+            hd.to_str().unwrap(),
+            "--repo",
+            repo.to_str().unwrap(),
+            "--plan",
+        ]);
+        assert_eq!(exit, status, "{env:?}");
+        assert_eq!(env["refusals"][0]["code"], code, "{env:?}");
+        assert!(env["result"].is_null());
+        env
+    };
+    select(7, "FWASTE-REF-539");
+    std::fs::create_dir(hd.join("bin")).unwrap();
+    let binary = hd.join("bin/fwaste-mirror");
+    symlink(repo.join("bin/fwaste-mirror"), &binary).unwrap();
+    select(7, "FWASTE-REF-539");
+    std::fs::rename(&binary, hd.join("link")).unwrap();
+    // This is a planning test with no mirror execution. Use the runner
+    // executable to exercise mode and identity checks on actual binary bytes.
+    std::fs::copy(env!("CARGO_BIN_EXE_fwaste-gaterun"), &binary).unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o400)).unwrap();
+    select(7, "FWASTE-REF-539");
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // A linked, unapproved SWIS file is not even inspected. No public data
+    // exists here, so selection must stop at the first missing T1 input.
+    let folder = repo.join("data/week1/week1-20261201/warc");
+    std::fs::create_dir_all(&folder).unwrap();
+    symlink(&binary, folder.join("ca.swis-fetch.warc.gz")).unwrap();
+    let missing = select(5, "FWASTE-REF-253");
+    assert!(
+        missing["refusals"][0]["cause"]
+            .as_str()
+            .unwrap()
+            .contains("/warc/epa.")
+    );
+    assert!(
+        !hd.join("records").exists()
+            || std::fs::read_dir(hd.join("records"))
+                .unwrap()
+                .next()
+                .is_none()
+    );
+}
+
+#[test]
 fn calibration_registration_has_only_one_m0_fixture_row() {
     let spec = proposal("tests/e2e/gate-data-02/check.py");
     let mut policy = json!({"format":xtask::gaterun::COMMANDS_FORMAT,"commands":[spec]});
@@ -190,6 +262,10 @@ fn calibration_registration_has_only_one_m0_fixture_row() {
             .collect::<Vec<_>>()
     };
     assert_eq!(rows("e2e:bd-018"), [("M0", Some("M0 fixture"))]);
+    assert_eq!(
+        rows("e2e:bd-001"),
+        [("M0", Some("M0 public archive import"))]
+    );
     assert_eq!(rows("gate:GATE-DATA-02"), [("M1", None)]);
     assert_eq!(rows("e2e:bd-018-other"), [("M1", None)]);
 }
@@ -198,6 +274,7 @@ fn calibration_registration_has_only_one_m0_fixture_row() {
 fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
     use fwaste_verify::e2e::scenarios::check_selection;
     for script in [
+        "tests/e2e/bd-001/registered.py",
         "tests/e2e/gate-data-02/check.py",
         "tests/e2e/bd-027/check_trace.py",
         "tests/e2e/bd-239/replay.py",

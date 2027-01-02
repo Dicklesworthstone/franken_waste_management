@@ -11,6 +11,7 @@ pub(super) mod atlas;
 pub(super) mod calibration;
 pub(super) mod forecast;
 pub(super) mod install;
+pub(super) mod mirror;
 pub(super) mod paid_stop;
 pub(super) mod quotes;
 pub(super) mod site;
@@ -31,6 +32,14 @@ const CASES: &str = "tests/e2e/bd-239/insertion.py";
 const REFUSALS: &str = "registries/refusals.toml";
 
 pub(crate) static REVIEWED: &[Scenario] = &[
+    Scenario {
+        task: "BD-001",
+        command: "e2e:bd-001",
+        gate: "GATE-DATA-02",
+        milestone: "M0",
+        inputs: mirror::INPUTS,
+        prerequisites: &[("BD-000", "GATE-DATA-01")],
+    },
     Scenario {
         task: "BD-016",
         command: "e2e:bd-016",
@@ -60,7 +69,7 @@ pub(crate) static REVIEWED: &[Scenario] = &[
             "tests/e2e/step_log.py",
             "tests/e2e/bd-027/cargo_wait.sh",
         ],
-        prerequisites: &[("BD-015", "GATE-LEDGER-01")],
+        prerequisites: &[("BD-015", "GATE-LEDGER-01"), ("BD-001", "e2e:bd-001")],
     },
     Scenario {
         task: "BD-202",
@@ -213,6 +222,7 @@ pub fn check_selection(
     };
     let script = format!("tests/e2e/{}/run.sh", spec.task.to_ascii_lowercase());
     let launch = match spec.task {
+        "BD-001" => mirror::ARGV.to_vec(),
         "BD-018" => vec!["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
         // The no-argument reader checks several different historical gates.
         "BD-016" => vec!["bash", script.as_str(), "--registered"],
@@ -246,6 +256,7 @@ pub fn check_selection(
 impl Scenario {
     pub fn steps(&self) -> Result<Vec<ExpectedStep>, String> {
         let rows = match self.task {
+            "BD-001" => mirror::steps(),
             "BD-018" => calibration::steps(),
             "BD-016" | "BD-202" => forecast::steps(self.task)?,
             "BD-240" => site::steps(),

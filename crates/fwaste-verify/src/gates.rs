@@ -509,17 +509,21 @@ pub fn record_rows<'a>(
     command: &str,
 ) -> impl Iterator<Item = fwaste_core::gates::GateDef> + 'a {
     let whole = command.strip_prefix("gate:") == Some(gate);
-    // Only this exact script can prove the M0 fixture. It is never an
-    // alternative spelling of the M1 exit, even on an otherwise valid row.
-    let fixture = command == "e2e:bd-018";
+    // The two M0 checks prove different prerequisites. Only a separate
+    // whole-gate command can earn credit for the M1 exit.
+    let earlier = match command {
+        "e2e:bd-001" => Some("M0 public archive import"),
+        "e2e:bd-018" => Some("M0 fixture"),
+        _ => None,
+    };
     fwaste_core::gates::rows(gate)
         .copied()
-        .filter(move |row| !fixture || (row.id == "GATE-DATA-02" && row.milestone == "M1"))
+        .filter(move |row| earlier.is_none() || (row.id == "GATE-DATA-02" && row.milestone == "M1"))
         .flat_map(move |row| {
-            let row = if fixture {
+            let row = if let Some(arm) = earlier {
                 fwaste_core::gates::GateDef {
                     milestone: "M0",
-                    arm: Some("M0 fixture"),
+                    arm: Some(arm),
                     ..row
                 }
             } else {

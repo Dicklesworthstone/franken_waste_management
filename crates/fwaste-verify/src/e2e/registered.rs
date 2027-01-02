@@ -3,8 +3,8 @@
 
 use super::check_steps;
 use super::scenarios::{
-    atlas::Recovery, calibration, forecast, install, paid_stop::PaidStop, quotes::QuotePairs, site,
-    trace,
+    atlas::Recovery, calibration, forecast, install, mirror, paid_stop::PaidStop,
+    quotes::QuotePairs, site, trace,
 };
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
@@ -288,6 +288,12 @@ pub(super) fn checked_lines<'a>(
                 i + 1
             ));
         }
+        if row["bead"] == "BD-001" && expected.name == "admit" && digest != mirror::INVENTORY {
+            return Err(format!(
+                "step {} differs from the admitted December inventory",
+                i + 1
+            ));
+        }
         // The public card is available even when only a signed log survives.
         if row["bead"] == "BD-027"
             && trace::is_card(&expected.name)
@@ -320,6 +326,9 @@ struct Outputs {
 impl ExpectedStep {
     fn check_output(&self, output: &[u8], outputs: &mut Outputs) -> Result<(), &'static str> {
         let Some(verb) = self.verb.as_deref() else {
+            if self.fields["bead"] == "BD-001" {
+                return mirror::receipt(&self.name, output);
+            }
             if self.fields["bead"] == "BD-018" {
                 return calibration::fixture(&self.name, output);
             }
@@ -370,6 +379,7 @@ impl ExpectedStep {
             return Err("captured verb, status or recovery differs from the registered result");
         }
         match (self.fields["bead"].as_str(), verb) {
+            (Some("BD-001"), _) => mirror::response(&self.name, env)?,
             (Some("BD-018"), _) => calibration::response(&self.name, env)?,
             (Some("BD-016" | "BD-202"), _) => outputs.forecast.check(&self.name, env)?,
             (Some("BD-240"), "site.rebuild" | "quote.special") => site::response(&self.name, env)?,
