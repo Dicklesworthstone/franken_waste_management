@@ -17,8 +17,20 @@ import f3
 import harness
 
 
-def invoke(binary, rows, *, usage=False):
-    payload = json.dumps(rows, ensure_ascii=False).encode()
+# Every permutation is meant to have the same answer. Bind the ordered
+# requests too, so repeating the original roster cannot pass the replay.
+INPUT_SHA256 = "cb43070af559cad36235b20086e0fb35d1a9c2c1a09490733f005507ff7bf997"
+
+
+def verify_inputs(requests):
+    digest = sha256()
+    for name, pin in requests:
+        digest.update(name.encode("ascii") + b"\0" + pin)
+    if digest.hexdigest() != INPUT_SHA256:
+        raise ValueError("changed F3 request sequence, check the original roster and orderings")
+
+
+def invoke(binary, payload, *, usage=False):
     code, raw, err, expired = harness.run(
         [binary, "twin-f3-eval", "--markets", "/dev/stdin"], 15, input_bytes=payload
     )
@@ -97,12 +109,16 @@ def run(mirror, *, observe=None):
     if not binary:
         raise ValueError("Set FWASTE_MIRROR to the installed fwaste-mirror")
 
+    requests = []
+
     def measure(name, case, *, usage=False):
         start = time.monotonic_ns()
+        payload = json.dumps(case, ensure_ascii=False).encode()
         try:
-            raw = invoke(binary, case, usage=usage)
+            raw = invoke(binary, payload, usage=usage)
         except (ValueError, OSError) as error:
             raise ValueError(f"{name}: {error}") from error
+        requests.append((name, sha256(payload).digest()))
         if observe is not None:
             observe(name, raw, (time.monotonic_ns() - start) // 1_000_000)
         return raw
@@ -133,6 +149,7 @@ def run(mirror, *, observe=None):
         raise ValueError("incomplete F3 controls")
     if measure("restore-roster", rows) != original or sha256(Path(binary).read_bytes()).hexdigest() != before:
         raise ValueError("lost the original verdict or the mirror changed during replay")
+    verify_inputs(requests)
     return {
         "diagnostic_only": True,
         "mirror_sha256": before,

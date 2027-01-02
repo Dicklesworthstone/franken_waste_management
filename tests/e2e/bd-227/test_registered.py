@@ -1,5 +1,6 @@
 """Use the independent F3 calculation to exercise the registered wire interface."""
 import json
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
@@ -10,9 +11,37 @@ sys.path.insert(0, str(HERE))
 import reference
 import registered
 import f3
+import native
 
 
 class RegisteredF3(unittest.TestCase):
+    def test_stdin_sequence_cannot_repeat_a_valid_answer_for_another_draw(self):
+        rows = f3.wire.parse((HERE / "markets.json").read_bytes())
+        requests = []
+
+        def record(name, case):
+            payload = json.dumps(case, ensure_ascii=False).encode()
+            requests.append((name, sha256(payload).digest()))
+
+        for n, order in enumerate(native.reorderings(rows), 1):
+            record(f"order-{n:03}", order)
+        self.assertEqual(len({pin for _, pin in requests}), 226)
+        for name, case in native.boundaries(rows):
+            record(name, case)
+            record(name + "-reverse", list(reversed(case)))
+        for n, invalid in enumerate(native.invalid(rows), 1):
+            record(f"invalid-{n}", invalid)
+        record("restore-roster", rows)
+        native.verify_inputs(requests)
+        self.assertEqual(len(requests), 254)
+        self.assertEqual(requests[0][1], requests[-1][1])
+        with self.assertRaisesRegex(ValueError, "request sequence"):
+            native.verify_inputs(requests[:-1])
+        with self.assertRaisesRegex(ValueError, "request sequence"):
+            native.verify_inputs([requests[0], (requests[1][0], requests[0][1]), *requests[2:]])
+        with self.assertRaisesRegex(ValueError, "request sequence"):
+            native.verify_inputs([requests[1], requests[0], *requests[2:]])
+
     def test_inventory_covers_every_order_and_both_sides_of_the_threshold(self):
         plan = registered.registration()
         self.assertEqual(plan["argv"], ["bash", "tests/e2e/bd-227/run.sh", "--registered"])

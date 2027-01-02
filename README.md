@@ -3156,7 +3156,9 @@ After reviewing the checkout, binary and inputs, run
 For a standalone check, set `FWASTE_MIRROR` to the absolute path of the installed
 executable and run `bash tests/e2e/bd-227/run.sh --registered`.
 
-Expect 257 steps. The first 226 must give the same answer. Ten boundary cases
+Expect 257 steps. The first 226 must give the same answer. The driver checks
+the ordered inputs sent to the mirror, so repeating the first roster cannot
+stand in for the other permutations. Ten boundary cases
 run in both directions, then seven invalid rosters return usage errors. The
 original roster must work again. Finally the independent reader checks the
 actual mirror response, refuses the same response with its bound changed to
