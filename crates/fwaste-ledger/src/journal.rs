@@ -472,6 +472,19 @@ pub fn status(
     who: &Requester,
     now: TxTime,
 ) -> Result<Option<Receipt>, LedgerError> {
+    Ok(status_with_record(ledger, key, who, now)?.map(|(receipt, _)| receipt))
+}
+
+/// Return the receipt and the row that established it in a single scan of
+/// the committed prefix. Keep checking the chain after finding the row.
+/// Apply the same authorization and intent checks as [`status`] before
+/// disclosing either the receipt or any metadata.
+pub fn status_with_record(
+    ledger: &Path,
+    key: &EffectKey,
+    who: &Requester,
+    now: TxTime,
+) -> Result<Option<(Receipt, CommitBody)>, LedgerError> {
     if who.authorized_until <= now {
         return Err(LedgerError::refused(
             RefCode::Ref301,
@@ -488,11 +501,12 @@ pub fn status(
     if body.key() != *key {
         return Err(occurrence_conflict());
     }
-    Ok(Some(Receipt {
+    let receipt = Receipt {
         key: *key,
         seq: body.seq,
         root,
-    }))
+    };
+    Ok(Some((receipt, body)))
 }
 
 // A caller already knows the occurrence. Returning the stored payload digest

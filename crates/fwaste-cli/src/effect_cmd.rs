@@ -1,7 +1,7 @@
 //! `fwaste effect status <key> [--run <dir>]` and `fwaste replay diff [--a <dir> --b <dir>]`
 //! (plan §13.4; BD-015, BD-017, BD-009 `franken-stack.lock` consumer command).
 //!
-//! - [`effect_status`] calls [`fwaste_ledger::journal::status`] on the committed synced prefix (ignoring torn tails,
+//! - [`effect_status`] calls [`fwaste_ledger::journal::status_with_record`] on the committed synced prefix (ignoring torn tails,
 //!   refusing expired mandates with `FWASTE-REF-301` without leaking status, refusing chain tamper with
 //!   `FWASTE-REF-530`, and refusing payload-mismatched occurrence reuse with `FWASTE-REF-532`).
 //! - [`replay_diff`] verifies and compares two ledgers or exported receipt bundles (`--a` and `--b`) at an optional
@@ -35,24 +35,18 @@ pub fn effect_status(
         principal,
         authorized_until,
     };
-    let receipt = journal::status(run, key, &who, now)?;
-    match receipt {
-        Some(r) => {
-            let meta = journal::records(run)?
-                .into_iter()
-                .find(|(b, _)| b.seq == r.seq && b.key() == r.key);
-            let record_json = meta.map(|(b, _)| {
-                json!({
-                    "seq": b.seq,
-                    "occurrence": b.occurrence.hex(),
-                    "kind": b.kind,
-                    "world": b.world,
-                    "cell": b.cell,
-                    "payload_digest": b.payload.digest.to_string(),
-                    "valid_start": b.valid_start.to_string(),
-                    "valid_end": b.valid_end.to_string(),
-                    "tx_time": TxTime::from_unix_seconds(b.tx_time).to_rfc3339(),
-                })
+    match journal::status_with_record(run, key, &who, now)? {
+        Some((r, b)) => {
+            let record_json = json!({
+                "seq": b.seq,
+                "occurrence": b.occurrence.hex(),
+                "kind": b.kind,
+                "world": b.world,
+                "cell": b.cell,
+                "payload_digest": b.payload.digest.to_string(),
+                "valid_start": b.valid_start.to_string(),
+                "valid_end": b.valid_end.to_string(),
+                "tx_time": TxTime::from_unix_seconds(b.tx_time).to_rfc3339(),
             });
             Ok(EffectStatusReport {
                 result: json!({

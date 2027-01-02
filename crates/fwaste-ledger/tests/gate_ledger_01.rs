@@ -239,6 +239,24 @@ fn identity_cases_each_have_one_expected_result() {
         journal::status(&dir, &conflicting, &current("ops"), at(8)).unwrap_err(),
         RefCode::Ref532,
     );
+    assert_eq!(
+        status_conflict,
+        refused(
+            journal::status_with_record(&dir, &conflicting, &current("ops"), at(8)).unwrap_err(),
+            RefCode::Ref532,
+        )
+    );
+    // Identical payloads must not cause a status read to report the other lift.
+    for receipt in [a, b] {
+        let (verified, row) =
+            journal::status_with_record(&dir, &receipt.key, &current("ops"), at(8))
+                .unwrap()
+                .unwrap();
+        assert_eq!(verified, receipt);
+        assert_eq!(row.seq, receipt.seq);
+        assert_eq!(row.key(), receipt.key);
+        assert_eq!(journal::encode_line(&row).1, receipt.root);
+    }
     for denied in [&r532, &status_conflict] {
         assert!(!denied.cause.contains(&a.key.payload.0.to_string()));
         assert!(!denied.cause.contains(&a.root.0.to_string()));
@@ -288,6 +306,14 @@ fn identity_cases_each_have_one_expected_result() {
         )
     };
     let at_expiry = denied(&dir, &receipts[0].key);
+    for (path, key) in [
+        (dir.as_ref(), &receipts[0].key),
+        (dir.as_ref(), &unseen),
+        (missing.as_path(), &unseen),
+    ] {
+        let denied = journal::status_with_record(path, key, &expired, at(5)).unwrap_err();
+        assert_eq!(at_expiry, refused(denied, RefCode::Ref301));
+    }
     assert_eq!(at_expiry, denied(&dir, &unseen));
     assert_eq!(at_expiry, denied(&missing, &unseen));
     assert!(!missing.exists());
@@ -350,6 +376,15 @@ fn a_crash_at_every_protocol_boundary_loses_and_duplicates_nothing() {
         };
         let during = journal::status(&dir, &key_b, &current("ops"), at(3)).unwrap();
         assert_eq!(during.is_some(), stage.committed(), "{stage:?}");
+        let detailed = journal::status_with_record(&dir, &key_b, &current("ops"), at(3)).unwrap();
+        assert_eq!(
+            detailed.map(|(r, b)| {
+                assert_eq!(b.key(), key_b);
+                assert_eq!(journal::encode_line(&b).1, r.root);
+                r
+            }),
+            during
+        );
         assert_eq!(
             journal::status(&dir, &ra.key, &current("ops"), at(3)).unwrap(),
             Some(ra)

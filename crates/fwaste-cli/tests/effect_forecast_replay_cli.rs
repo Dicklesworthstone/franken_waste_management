@@ -198,6 +198,12 @@ fn effect_status_and_replay_diff_end_to_end() {
     assert_eq!(v["result"]["status"], "committed");
     assert_eq!(v["result"]["committed"], true);
     assert_eq!(v["result"]["seq"], r1.seq);
+    assert_eq!(v["result"]["root"], r1.root.0.to_string());
+    let row = &v["result"]["record"];
+    assert_eq!(row["seq"], r1.seq);
+    assert_eq!(row["occurrence"], occ1.hex());
+    assert_eq!(row["payload_digest"], r1.key.payload.0.to_string());
+    assert_eq!(row["tx_time"], t1.to_rfc3339().unwrap());
     assert_eq!(env.receipts, vec![format!("cas:{key1_s}")]);
 
     // 2. effect status on uncommitted key -> exit 0, not_committed
@@ -217,6 +223,8 @@ fn effect_status_and_replay_diff_end_to_end() {
     assert_eq!(exit, 0);
     assert_eq!(v["result"]["status"], "not_committed");
     assert_eq!(v["result"]["committed"], false);
+    assert!(v["result"]["record"].is_null());
+    assert!(v["result"]["root"].is_null());
     assert!(env.receipts.is_empty());
 
     // 3. effect status with same occurrence but changed payload -> FWASTE-REF-532 (exit 6)
