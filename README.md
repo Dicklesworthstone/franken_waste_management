@@ -2699,6 +2699,33 @@ activities. Multiple activities at one site count once. No exact match means
 that the key needs review. It says nothing about permit validity. The TX/CA
 `local_review` still uses the original state evidence.
 
+### Find the first registry change across releases
+
+Pass each earlier ECHO capture with `--prior-echo DIR SHA256` in acquisition
+order. Keep the newest directory as the positional argument. Use the capture
+pins from the corresponding receipts. The cutoff must include every requested
+observation.
+
+```bash
+python3 -I -B tools/week1_capture/registry_changes.py "$echo_input" --pin "$pin" \
+  --prior-echo "$prior_input" "$prior_pin" --as-known-at "$cut" |
+  jq '{changed_since_baseline: (.changed_ids | length),
+       by_release: [.history.steps[] | {previous_known_from, known_from,
+                    snapshot_id, changed: (.changed_ids | length)}],
+       returned_to_baseline: .history.returned_to_baseline}'
+```
+
+Each step compares two consecutive observations of the same federal reporters.
+The top-level comparison still runs from BD-000 to the last release. An ID may
+change twice and return to its original value. `history.changed_again` lists
+reporters with multiple changes. The times bound when you learned about a
+change. They do not date an ownership transfer or identify a physical site.
+
+With `--state-review`, repeat `--swis-observation DIR SHA256` from oldest to
+newest for a separate local comparison. Each `swis_review[].steps[]` pairs the
+two federal IDs with that state release. Its `known_from` is the later of the
+two availability times. Keep every work directory private.
+
 ### Find the source records behind the contradiction queue
 
 ```bash

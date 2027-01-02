@@ -120,6 +120,14 @@ def capture(*, stamp="20261202110500", status=200, omit=False, first_body=None,
 
 
 class Observations(RefreshCase):
+    def test_latest_capture_must_start_after_the_previous_receipt(self):
+        first = capture()
+        overlap = capture(stamp="20261203121501", later="20261203121502")
+        observations = refresh.ordered_observations("counts", [first, overlap])
+        self.assertEqual(next(observations), refresh.checked(first[0], "counts", first[1]))
+        self.refused(208, 3, next, observations)
+        self.refused(256, 5, next, refresh.ordered_observations("counts", []))
+
     def test_crossing_midnight_keeps_both_days_but_only_one_publication_cut(self):
         first, second = "20261202235959", "20261203000000"
         root, pin = capture(stamp=first, later=second)

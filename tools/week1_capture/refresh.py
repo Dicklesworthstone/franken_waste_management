@@ -348,11 +348,10 @@ def compare(earlier, later):
                 added=len(after.keys() - before.keys()), removed=len(before.keys() - after.keys()))
 
 
-def series(scope, observations):
-    """Reconstruct the baseline and each supplied observation in acquisition order."""
+def ordered_observations(scope, observations):
+    """Validate complete captures in acquisition order, including the first retrieval of each."""
     if not observations:
         incomplete("no later observations")
-    releases = []
     previous = admission.LAST_CAPTURE
     for root, pin in observations:
         paths, batches, summary = checked(root, scope, pin)
@@ -360,14 +359,21 @@ def series(scope, observations):
         if first <= previous:
             raise payload.Refusal(208, 3, "overlapping or backdated federal observations",
                                   "Supply disjoint complete captures, earliest first.")
+        previous = summary["known_from"]
+        yield paths, batches, summary
+
+
+def series(scope, observations):
+    """Reconstruct the baseline and each supplied observation in acquisition order."""
+    releases = []
+    for paths, batches, summary in ordered_observations(scope, observations):
         if not releases:
             base_paths = {n: payload.archive(n) for n in paths}
             base_batches = {n: admission.release(n, SOURCES[scope]) for n in paths}
-            releases.append((base_paths, base_batches, dict(known_from=previous,
+            releases.append((base_paths, base_batches, dict(known_from=admission.LAST_CAPTURE,
                               report_sha256=payload.REPORT, export_authorized=False)))
         prior = releases[-1][1]
         summary["body_changes"] = {n: compare(prior[n], rows) for n, rows in batches.items()}
-        previous = summary["known_from"]
         releases.append((paths, batches, summary))
     return releases
 
