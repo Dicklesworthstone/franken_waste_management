@@ -13,7 +13,7 @@
 
 mod monitor;
 mod recovery;
-pub(crate) use recovery::{ReadContext, context_action, repeat_action};
+pub(crate) use recovery::{ReadContext, context_action, option as push_option, repeat_action};
 pub(crate) mod w0;
 
 use crate::claim_cmd::{self, ClaimCmdError};

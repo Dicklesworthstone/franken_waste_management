@@ -1,7 +1,7 @@
 //! Pinned, read-only federal source records. A program ID links records, never owners or units.
 use crate::examples::{SITES, STATE_CARDS};
 use crate::grammar::Call;
-use crate::run::{ReadContext, envelope, usage};
+use crate::run::{ReadContext, envelope, push_option, usage};
 use crate::source_cmd::hex;
 use crate::twin_cmd::{self, Study};
 use fwaste_core::{RefCode, Refusal};
@@ -474,12 +474,16 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             "captured_at":index.lmop_at},
         "permitted_use":index.permitted_use,"export_authorized":false,"current_control_claim":false,
         "capacity_disclosure_claim":false,"decision_grade":false});
-    let mut rerun: Vec<String> = ["--index", path, "--pin", pin].map(str::to_owned).to_vec();
+    let mut rerun = Vec::new();
+    push_option(&mut rerun, "--index", path);
+    push_option(&mut rerun, "--pin", pin);
     if let Some((c, file, digest)) = &cards {
-        rerun.extend(["--cards", file, "--cards-pin", digest].map(str::to_owned));
+        push_option(&mut rerun, "--cards", file);
+        push_option(&mut rerun, "--cards-pin", digest);
         report["state_file"] = json!({"digest":digest,"tier":c.tier,"permitted_use":c.permitted_use,
             "states":c.states});
     }
+    let sources = rerun.len();
     if let Some(bps) = band {
         rerun.extend(["--capacity-band-bps".to_owned(), bps.to_string()]);
     }
@@ -567,14 +571,15 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             let next = &mut env.refusals[0].next;
             next.argv.extend(rerun);
             env.next_actions[0] = next.clone();
-        } else if let Some((_, file, digest)) = &cards {
+        } else if cards.is_some() {
             // Look up the exact listing the caller selected. The owner
             // reader takes the source pins, but no capacity assumptions.
-            env.next_actions.push(NextAction::cmd(
-                &["fwaste", "owner", "show", &id, "--index", path, "--pin", pin,
-                  "--cards", file, "--cards-pin", digest],
+            let mut next = NextAction::cmd(
+                &["fwaste", "owner", "show", &id],
                 "See who each source names at this cut. A recorded role alone cannot establish current control.",
-            ));
+            );
+            next.argv.extend_from_slice(&rerun[..sources]);
+            env.next_actions.push(next);
         }
     }
     env.result = Some(report);

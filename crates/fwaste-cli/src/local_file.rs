@@ -66,10 +66,16 @@ pub(crate) fn put(dir: &Path, out: &Path, before: Option<&[u8]>, bytes: &[u8]) -
     part.push(format!(".{}.part", std::process::id()));
     let part = dir.join(part);
     // Opened outside the cleanup below: a file already there is another run's.
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    // The part may survive an interruption. Restrict it before the first byte,
+    // including when a replacement will inherit this inode's permissions.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&part)?;
     let moved = file
         .write_all(bytes)
         .and_then(|()| file.sync_all())

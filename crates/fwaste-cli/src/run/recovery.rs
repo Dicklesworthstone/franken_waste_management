@@ -228,7 +228,7 @@ pub(super) fn bundle_check(out: &str) -> NextAction {
 
 /// A value supplied with '=' might itself spell a flag. Never promote that
 /// value to a new global option, a help request or a new operation.
-fn option(argv: &mut Vec<String>, name: &str, value: &str) {
+pub(crate) fn option(argv: &mut Vec<String>, name: &str, value: &str) {
     if value.starts_with("--") || value == "-h" {
         argv.push(format!("{name}={value}"));
     } else {

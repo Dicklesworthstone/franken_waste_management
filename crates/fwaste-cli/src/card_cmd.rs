@@ -8,7 +8,7 @@
 //! The file is written beside its destination and published whole. A new name must still be
 //! free. Only a reproducible export of the same site is ever replaced.
 use crate::grammar::Call;
-use crate::local_file::{destination, digest, put, standing};
+use crate::local_file::{LARGEST, destination, digest, put, standing};
 use crate::run::{envelope, is_sha256_digest, usage};
 use crate::site_cmd::{filing, qualified};
 use crate::twin_cmd::Study;
@@ -104,17 +104,25 @@ impl Study<'_> {
         };
         let card = self.redacted(key);
         let bytes = to_canonical_bytes(&card).expect("a card of strings, whole numbers and flags");
+        // A successful preview must describe a file that standing() can read back.
+        if bytes.len() as u64 > LARGEST {
+            let why = "The redacted card exceeds 1 MiB. Nothing was written. Check the source notices and linked listings before retrying.";
+            let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, self.as_of);
+            env.next_actions.push(NextAction::human(why));
+            return env;
+        }
         let path = Path::new(out);
         let replaced = match standing(path) {
             Ok(Some(prior)) if !self.reproducible(key, &prior) => {
                 let why = format!(
-                    "Cannot reproduce {out} as an earlier export of {id} with these inputs. Nothing was written. Choose another --out."
+                    "Cannot reproduce the existing file as an earlier export of {id} with these inputs. Nothing was written. Choose another --out."
                 );
                 return usage(verb, self.as_of, why, Vec::new());
             }
             Ok(before) => before,
             Err(why) => {
-                let why = format!("{out} {why}. Nothing was written. Choose another --out.");
+                let why =
+                    format!("The destination {why}. Nothing was written. Choose another --out.");
                 return usage(verb, self.as_of, why, Vec::new());
             }
         };
@@ -148,7 +156,7 @@ impl Study<'_> {
             Err(e) => {
                 let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
                 env.next_actions.push(NextAction::human(&format!(
-                    "Choose an existing, writable parent directory for {out} ({e}). Nothing was written."
+                    "Choose an existing, writable parent directory for --out ({e}). Nothing was written."
                 )));
                 return env;
             }
@@ -164,7 +172,7 @@ impl Study<'_> {
             Err(e) => {
                 let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
                 env.next_actions.push(NextAction::human(&format!(
-                    "Could not finish writing {out} ({e}). Verify the file and its digest before retrying."
+                    "Could not finish writing the card ({e}). Verify the file and its digest before retrying."
                 )));
                 return env;
             }

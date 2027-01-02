@@ -127,6 +127,14 @@ fn a_review_survives_retries_and_only_conditions_the_reported_range() {
         let write = plan(dir, &format!("plan-{kind}"), path, kind);
         let saved = run(dir, &format!("save-{kind}"), &argv_of(&write), 0);
         let bytes = fs::read(dir.join(path)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                fs::metadata(dir.join(path)).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
         let pin = digest(&bytes);
         let record = &saved.result.as_ref().unwrap()["review"];
         assert_eq!(record["digest"], pin);

@@ -923,6 +923,35 @@ fn concurrent_writers_cannot_both_publish_at_the_reviewed_empty_path() {
 }
 
 #[test]
+fn a_card_too_large_to_reopen_is_never_offered_or_written() {
+    let dir = fresh("too-large");
+    let mut input: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    input["sources"]["ca.swis.owner@2026-12-01"]["attribution"] = json!("x".repeat(1 << 20));
+    let path = dir.0.join("cards");
+    std::fs::write(&path, to_canonical_bytes(&input).unwrap()).unwrap();
+    let flags = files(path.to_str().unwrap(), FIRST);
+    let target = dir.0.join("withheld-marker");
+    let mut args = vec![
+        "twin",
+        "card",
+        "export",
+        "2000004",
+        "--out",
+        target.to_str().unwrap(),
+    ];
+    args.extend(flags.iter().map(String::as_str));
+    for step in ["oversize-write", "oversize-plan"] {
+        let (code, answer) = fwaste(step, &args);
+        assert_eq!(code, 8);
+        assert_eq!(answer.refusals[0].code, "FWASTE-REF-530");
+        assert!(answer.result.is_none() && !answer.next_actions.is_empty());
+        assert!(why(&answer).contains("1 MiB"));
+        assert!(!target.exists());
+        args.push("--plan");
+    }
+}
+
+#[test]
 fn an_export_leaves_unrecognized_or_newer_bytes_intact_even_with_the_right_site_id() {
     let dir = fresh("keep-card");
     let original = dir.0.join("original.json");
@@ -970,6 +999,7 @@ fn an_export_leaves_unrecognized_or_newer_bytes_intact_even_with_the_right_site_
             assert!(why(&env).contains("Nothing was written"));
             let encoded = serde_json::to_string(&env).unwrap();
             assert!(!encoded.contains("private annotation"));
+            assert!(!encoded.contains(file.file_name().unwrap().to_str().unwrap()));
             assert_eq!(std::fs::read(&file).unwrap(), bytes);
         }
     }
@@ -1069,6 +1099,13 @@ fn an_export_killed_mid_record_leaves_the_last_one_whole() {
         .expect("the record it was writing");
     let half = std::fs::read(&part).unwrap();
     assert!(!half.is_empty() && serde_json::from_slice::<Value>(&half).is_err());
+    use std::os::unix::fs::PermissionsExt as _;
+    for path in [&out, &part] {
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
     // The reviewer's queue and the contradictions behind it still agree, and the next export completes.
     assert_eq!(ids("queue-after", "tasks", "tasks"), queue);
     assert_eq!(
@@ -1079,5 +1116,9 @@ fn an_export_killed_mid_record_leaves_the_last_one_whole() {
     assert_eq!(exit, 0, "{}", why(&env));
     assert_eq!(env.result.unwrap()["export"]["replaced"], digest(&first));
     let whole = std::fs::read(&out).unwrap();
+    assert_eq!(
+        std::fs::metadata(&out).unwrap().permissions().mode() & 0o077,
+        0
+    );
     assert!(whole.starts_with(&half) && whole.len() > half.len());
 }

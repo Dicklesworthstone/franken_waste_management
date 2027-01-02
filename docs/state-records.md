@@ -277,6 +277,17 @@ Creating a new file requires a directory that supports hard links. The
 writer links the complete file into place only if the path is still free.
 Keep one writer per path when replacing an existing card.
 
+Choose a neutral destination name in a private directory. The preview,
+write receipt and executable command contain the path. A failed export
+omits the destination filename and any notes in the existing file.
+On Unix the writer creates cards, link reviews and their partial files
+with owner-only permissions. A card over 1 MiB cannot be read back for
+replacement, so preview and write both refuse it with `FWASTE-REF-530`.
+
+For an input filename that looks like an option, attach it with `=`, as
+in `--index=--plan` or `--cards=-h`. Follow-up commands keep those values
+attached so they cannot turn into options.
+
 The file holds the site's EPA filing and LMOP listings with their releases. It leaves out every state fact and lists the
 releases it left out with their notices. It doesn't say whether the two sources agree, because that is a fact about the
 state's figure. Disposal is the total as filed, since carrying it to the state's date would give that date away.

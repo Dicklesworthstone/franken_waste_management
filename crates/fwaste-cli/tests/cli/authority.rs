@@ -110,6 +110,89 @@ fn search_keeps_the_record_pins_but_grants_no_state_read() {
 }
 
 #[test]
+fn option_shaped_paths_survive_the_whole_site_investigation() {
+    let scratch = fresh("literal-pins");
+    let dir = &scratch.0;
+    let inputs = state::flags();
+    fs::copy(&inputs[1], dir.join("--plan")).unwrap();
+    fs::copy(&inputs[5], dir.join("-h")).unwrap();
+    let flags = vec![
+        "--index=--plan".into(),
+        "--pin".into(),
+        inputs[3].clone(),
+        "--cards=-h".into(),
+        "--cards-pin".into(),
+        inputs[7].clone(),
+        "--as-of".into(),
+        inputs[9].clone(),
+    ];
+    permit(
+        dir,
+        &[
+            "site.search",
+            "site.show",
+            "owner.show",
+            "set.show",
+            "twin.conflict.show",
+            "twin.card.export",
+        ],
+    );
+    let found = ask(
+        dir,
+        "literal-find",
+        &["site", "search", "--id", "lmop:24"],
+        &flags,
+        0,
+    );
+    let open = |step: &str, action: &NextAction, from: &Envelope| {
+        for token in ["--index=--plan", "--cards=-h"] {
+            assert!(action.argv.iter().any(|word| word == token), "{step}");
+        }
+        assert!(
+            !action
+                .argv
+                .iter()
+                .any(|w| matches!(w.as_str(), "--plan" | "-h" | "--commit"))
+        );
+        follow(dir, step, action, from, 0)
+    };
+    let shown = open("literal-read", &found.next_actions[0], &found);
+    assert_eq!(shown.result.as_ref().unwrap()["site"]["id"], "lmop:24");
+    let set = open("literal-set", &shown.next_actions[0], &shown);
+    let names = open("literal-owner", &shown.next_actions[1], &shown);
+    assert_eq!(names.result.unwrap()["owner"]["site"]["id"], "lmop:24");
+    let details = set.result.as_ref().unwrap();
+    let inspect = serde_json::from_value(details["task"]["next"].clone()).unwrap();
+    let gap = open("literal-gap", &inspect, &set);
+    assert_eq!(
+        gap.result.unwrap()["state_evidence"],
+        details["state_evidence"]
+    );
+    let words = [
+        "twin",
+        "card",
+        "export",
+        "2000004",
+        "--out=--commit",
+        "--plan",
+    ];
+    let before = ask(dir, "literal-preview", &words, &flags, 0);
+    assert!(!dir.join("--commit").exists());
+    let save = &before.next_actions[0];
+    assert!(save.argv.iter().any(|w| w == "--out=--commit"));
+    let done = open("literal-write", save, &before);
+    assert_eq!(
+        done.result.as_ref().unwrap()["export"]["digest"],
+        source_fixture::digest(&fs::read(dir.join("--commit")).unwrap())
+    );
+    let again = open("literal-withheld", &done.next_actions[0], &done);
+    assert_eq!(
+        again.result.unwrap()["state_evidence"],
+        details["state_evidence"]
+    );
+}
+
+#[test]
 fn a_site_review_keeps_both_pins_and_only_the_applicable_conditions() {
     let scratch = fresh("site-evidence-grant");
     let dir = &scratch.0;
@@ -353,6 +436,8 @@ fn a_card_preview_rechecks_authority_and_predicts_the_exact_redacted_file() {
     permit(dir, &["site.show"]);
     let denied = follow(dir, "card-revoked", next, &plan, 7);
     assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    assert!(denied.result.is_none());
+    assert!(!serde_json::to_string(&denied).unwrap().contains(name));
     assert!(!file.exists());
     permit(dir, &["twin.card.export"]);
     let written = follow(dir, "card-write", next, &plan, 0);
@@ -453,6 +538,9 @@ fn an_unusable_destination_or_a_missing_card_cannot_pass_preview() {
         let direct = ask(dir, &format!("{step}-write"), &argv[..6], &flags, exit);
         assert_eq!(blocked.refusals, direct.refusals);
         assert!(blocked.result.is_none() && cmd_argvs(&blocked).is_empty());
+        for answer in [blocked, direct] {
+            assert!(!serde_json::to_string(&answer).unwrap().contains(dest));
+        }
     }
     let mut changed = flags.clone();
     changed[3] = format!("sha256:{}", "0".repeat(64));

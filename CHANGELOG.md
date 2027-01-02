@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-038 · BD-033 · [Export a private card](docs/state-records.md#export-a-card) | Keep filenames literal across reads, omit them from failed export diagnostics, and refuse cards too large to reopen. On Unix, restrict the file before writing the first byte. |
 | Unreleased | 2027-01-01 UTC | BD-046 · [Reopen the California comparison](docs/state-records.md#check-the-57-california-ownership-comparisons) | Check the installed owner reader against the captured roles at each admission. Account for the mixed-date site and separate broad category agreements from name evidence. |
 | Unreleased | 2027-01-01 UTC | BD-204 · BD-032 · [Find the dated card](docs/state-records.md#ask-about-a-site) | Carry the checked state file and its pin from search to the selected listing. The installed tour opens the same filing by either route and rechecks the grant. |
 | Unreleased | 2027-01-01 UTC | BD-046 · [Read dated roles](docs/state-records.md#ask-about-a-site) | Separate reporting parents, operators and owners. Trace name and brand clues to the cited rows and distinguish an announced start from an earlier filing. |
