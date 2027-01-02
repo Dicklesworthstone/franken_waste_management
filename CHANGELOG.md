@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-230 · [Count repeated market pairs](README.md#replay-the-exact-bootstrap-diagnostic) | Count the free slots and possible labelings as each matched pair is placed. Keep the separate occupancy check, every exact count and the original limits. |
 | Unreleased | 2027-01-01 UTC | BD-227 · [Check each submitted roster](README.md#replay-the-installed-f3-mirror) | Check the ordered bytes of all 254 mirror requests before emitting a successful replay. A repeated valid roster can have the same answer as a missing permutation. |
 | Unreleased | 2027-01-01 UTC | BD-240 · Keep the storm slider under the pointer | Reserve room for the date, rain and tank level on desktop. Check the actual slider position and width with a dry day and a full tank. |
 | Unreleased | 2027-01-01 UTC | BD-227 · [Replay the installed F3 mirror](README.md#replay-the-installed-f3-mirror) | Bind the installed executable, all 226 orderings and both directions of ten boundaries to the reviewed run. Check seven invalid rosters, the altered bound and recovery in the original captures and signed log. Keep the synthetic exercise independent of archive access and field qualification. |

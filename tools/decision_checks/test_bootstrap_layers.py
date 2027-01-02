@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
+import bootstrap_reference
 
 
 def counted_layers(n, edges):
@@ -36,6 +37,24 @@ def counted_layers(n, edges):
 
 
 class InsertionLimits(unittest.TestCase):
+    def test_four_matching_edges_with_equal_pairs_and_free_slots(self):
+        # A ninth symbol stands for an unassigned slot. Enumerate labeled
+        # counts directly, including four equal (1,1) and four (0,0) pairs.
+        expected = Counter()
+        for word in combinations_with_replacement(range(9), 8):
+            counts = Counter(word)
+            free = counts[8]
+            square = sum(counts[i]**2 for i in range(8))
+            wrong = sum(counts[i] * counts[i + 1] for i in range(0, 8, 2))
+            expected[free, square, wrong] += factorial(8) // prod(factorial(c) for c in counts.values())
+        actual = Counter()
+        for free, square, wrong, ways in bootstrap_reference.matching_slots(8, 4):
+            actual[free, square, wrong] += ways
+        self.assertEqual(sum(expected.values()), 9**8)
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual[0, 8, 4], factorial(8))
+        self.assertEqual(actual[8, 0, 0], 1)
+
     def test_last_partial_layer_and_open_endpoint_count_toward_the_cap(self):
         for n in range(2, 8):
             shapes = [[(i, i + 1) for i in range(0, 2 * k, 2)] for k in range(n // 2 + 1)]

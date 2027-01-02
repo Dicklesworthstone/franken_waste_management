@@ -24,28 +24,43 @@ def partitions(budget, size, maximum):
             yield (first, *rest)
 
 
-def matchings(budget, size, previous):
-    """Descending pairs (larger count first), with permutation symmetry removed."""
-    if not size:
-        yield ()
-        return
-    for a in range(min(previous[0], budget) + 1):
-        for b in range(min(a, budget - a) + 1):
-            if (a, b) <= previous:
-                for rest in matchings(budget - a - b, size - 1, (a, b)):
-                    yield ((a, b), *rest)
+def matching_slots(n, size):
+    """Yield free slots, squared counts, wrong pairs and ways to place the affected IDs.
+
+    List one representative per multiset of endpoint counts, largest pair
+    first. Place each pair in the slots still free. There are 'left' choices
+    of its label and two orientations unless its counts tie. On the r-th
+    identical pair divide by r, since exchanging those labels changes nothing.
+    The accumulated label factor is size! / (left! * product(repetitions!)).
+    """
+    def visit(free, left, previous, repeat, square, wrong, ways):
+        if not left:
+            yield free, square, wrong, ways
+            return
+        for a in range(min(previous[0], free) + 1):
+            for b in range(min(a, free - a) + 1):
+                pair = (a, b)
+                if pair > previous:
+                    break
+                r = repeat + 1 if pair == previous else 1
+                slots = comb(free, a) * comb(free - a, b)
+                weight = ways * left * slots * (1 if a == b else 2) // r
+                yield from visit(free - a - b, left - 1, pair, r, square + a*a + b*b, wrong + a*b, weight)
+
+    yield from visit(n, size, (n, n), 0, 0, 0, 1)
 
 
 def affected(n, shape, errors):
-    if shape == "star":
-        for hub in range(n + 1):
-            for leaves in partitions(n - hub, errors, n):
-                yield (hub, *leaves), hub * sum(leaves), labelings(leaves)
-    else:
-        for pairs in matchings(n, errors, (n, n)):
-            orientations = 2 ** sum(a != b for a, b in pairs)
-            counts = tuple(c for pair in pairs for c in pair)
-            yield counts, sum(a * b for a, b in pairs), orientations * labelings(pairs)
+    if shape == "matching":
+        yield from matching_slots(n, errors)
+        return
+    for hub in range(n + 1):
+        for leaves in partitions(n - hub, errors, n):
+            counts = (hub, *leaves)
+            used = sum(counts)
+            orders = factorial(used) // prod(map(factorial, counts))
+            ways = labelings(leaves) * comb(n, used) * orders
+            yield n - used, sum(c*c for c in counts), hub * sum(leaves), ways
 
 
 def histogram(n, shape, errors, *, deadline):
@@ -69,14 +84,10 @@ def histogram(n, shape, errors, *, deadline):
         other[m][sum(c*c for c in counts)] += labelings(counts) * orders
 
     hist = Counter()
-    for counts, wrong, assignments in affected(n, shape, errors):
+    for free, square, wrong, ways in affected(n, shape, errors):
         if monotonic() >= deadline:
             raise TimeoutError("occupancy enumeration exceeded time budget")
-        used = sum(counts)
-        # Choose which slots contain affected IDs, then order those copies.
-        ways = assignments * comb(n, used) * (factorial(used) // prod(map(factorial, counts)))
-        square = sum(c*c for c in counts)
-        for rest, mass in other[n - used].items():
+        for rest, mass in other[free].items():
             denominator = (n*n - square - rest) // 2
             hist[denominator, wrong] += ways * mass
             if len(hist) > 25_000:
