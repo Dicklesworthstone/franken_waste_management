@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-001 · [Reconcile a native mirror](README.md#reconcile-a-native-mirror-with-the-public-capture) | Replay all nine public archives in a fresh store using the retained day-one files. Separate the import and recovery check from later site analyses. Keep the detailed step log private. |
 | Unreleased | 2026-12-30 UTC | BD-022 · [Replay a calibration at a historical cut](README.md#replay-a-calibration-at-a-historical-cut) | Reconstruct ticket history, forecast evidence and outward mean bounds from the registered M0 inputs. Require that run for forecast recovery and keep the M1 exit separate. |
 | Unreleased | 2026-12-30 UTC | BD-028 · [Replay the day-one capture offline](README.md#replay-the-day-one-capture-offline) | Read retained WARC and CDX pairs outside the clean checkout. Check both manifests and every selected file before launch and again before signing. Keep the stored report independent of the backup location. |
 | Unreleased | 2026-12-30 UTC | BD-028 · [Select a gate run in advance](README.md#select-a-gate-run-in-advance) | Inspect the dependency lock for each workspace in the plan. Refuse a missing lock or a run that changes tracked source, the index, or any of those locks. |

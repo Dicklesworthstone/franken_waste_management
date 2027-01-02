@@ -59,7 +59,22 @@ def archive(name):
     files = verified(BUNDLE / "WARC.sha256", MANIFEST, 8192).decode().splitlines()
     pins = {path: digest for digest, path in (line.split("  ") for line in files)}
     index = path.removesuffix(".warc.gz") + ".cdx"
-    return ROOT / path, pins[path], ROOT / index, pins[index]
+    # A clean runner checkout contains the anchored inventory, never the
+    # retained bytes. Only the location changes. Classify first and verify
+    # both files against the checkout's pins just as for a local capture.
+    source = os.environ.get("FWASTE_WEEK1_SOURCE")
+    base = ROOT if source is None else Path(source)
+    if source is not None:
+        if not base.is_absolute():
+            raise Refusal(253, 5, "relative retained source", "Use an absolute capture root.")
+        for relative in (path, index):
+            current = base
+            for part in Path(relative).parts:
+                current = current / part
+                if current.is_symlink():
+                    raise Refusal(530, 8, "linked retained input",
+                                  "Restore the original file below the retained source.")
+    return base / path, pins[path], base / index, pins[index]
 
 
 class Entry(NamedTuple):

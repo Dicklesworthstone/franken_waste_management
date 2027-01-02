@@ -1603,6 +1603,24 @@ so the replay requires catalog export to fail. The three restricted archives rem
 outside this store. Use the release-specific workflow below for business dates and
 rights.
 
+To check just the archive import and restore, use a new private directory and
+set `FWASTE_WEEK1_SOURCE` to the absolute directory containing `data/week1`.
+The checkout still supplies the anchored inventory and both digests.
+
+```bash
+mkdir -p data
+FWASTE_WEEK1_SOURCE="$source_repo" FWASTE_MIRROR="$mirror_binary" \
+  python3 -I -B tests/e2e/bd-001/admission.py data/import-check --transport-only
+```
+
+This prints one receipt for nine public archives. The December release has
+303 observations and 2,840,820,577 body bytes. Two fetches failed and stay
+in the history. The store is under `data/import-check/import/store`.
+The private `steps.jsonl` alongside `import/` covers both imports of each
+archive, reads before and at admission, backup and restore, three damaged
+inputs and the prohibited catalog export. This mode stops before the filing
+and site-index checks. It cannot be combined with a smaller trial.
+
 To resolve a filing in the full store, pass `--page PATH` to the second Python
 command. Use the [page reference](tools/week1_capture/payload.py) JSON with
 `url`, `captured_at` and `sha256`, plus `record_id` for a repeated URL. The verifier

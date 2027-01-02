@@ -1,5 +1,6 @@
 """Import the anchored public capture into a new native store and prove replay and recovery."""
 import argparse
+import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -291,7 +292,7 @@ def recover_counts(call, work, rows):
     return receipt["manifest_digest"]
 
 
-def replay(work, binary, counts_only, drill):
+def replay(work, binary, counts_only, drill, *, transport=False):
     run = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
     require(run.strip(), "missing run id")
     work.mkdir(mode=0o700)
@@ -352,7 +353,7 @@ def replay(work, binary, counts_only, drill):
          expected=7, refusal=250)
     require(not denied.exists(), "unauthorized catalog published")
     read_page(call, work, "original-after-replay", expected[0])
-    if not counts_only:
+    if not counts_only and not transport:
         check_filing(call, work, expected)
         check_site_index(run, work, binary, expected)
     if drill:
@@ -363,6 +364,19 @@ def replay(work, binary, counts_only, drill):
     receipt.update(run_id=run, counts_backup_manifest=manifest, archives=inventory["archives"])
     with (work / "receipt.json").open("xb") as output:
         output.write(canonical(receipt) + b"\n")
+    return receipt
+
+
+def transport_proof(work, binary):
+    """Prove §57.7 from the original transport alone, before derived consumers."""
+    work.mkdir(mode=0o700)
+    # Keep the detailed native ADR-VER-04 lines local. Pathnames, HTTP
+    # headers and snapshots never enter the published record.
+    with (work / "steps.jsonl").open("x", encoding="utf-8") as log, contextlib.redirect_stdout(log):
+        receipt = replay(work / "import", binary, False, False, transport=True)
+    for key in ("run_id", "counts_backup_manifest"):
+        receipt.pop(key)
+    return receipt
 
 
 if __name__ == "__main__":
@@ -372,8 +386,13 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--counts-only", action="store_true", help="small trial with the GHGRP count archive")
     mode.add_argument("--recovery-drill", action="store_true", help="run BD-200 on the GHGRP count archive")
+    mode.add_argument("--transport-only", action="store_true",
+                      help="reconcile all public BD-000 archives without running later site analyses")
     options = parser.parse_args()
     try:
+        if options.transport_only:
+            binary = os.environ.get("FWASTE_MIRROR", options.binary)
+            sys.exit(payload.run(lambda: transport_proof(options.work, binary)))
         replay(options.work, options.binary, options.counts_only or options.recovery_drill, options.recovery_drill)
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
         print(f"BD-001 admission failed: {error}. Check the capture and use a new directory.", file=sys.stderr)
