@@ -279,6 +279,139 @@ fn inspecting_a_refused_point_keeps_the_age_limit_until_the_dated_read() {
 }
 
 #[test]
+fn whole_ton_tests_use_both_sources_before_display_rounding() {
+    // Federal room is 661.38... st. Its display ceiling of 662 cannot clear 662.
+    let ask = |st| {
+        evidence("whole", TEXAS, &["--threshold-st", st], FIRST)["comparison"]["threshold"].take()
+    };
+    assert_eq!(
+        ask("661"),
+        json!({"minimum_st":"661","federal":"at_least","state":"at_least"})
+    );
+    assert_eq!(
+        ask("662"),
+        json!({"minimum_st":"662","federal":"below","state":"at_least",
+        "review":"source_disagreement"})
+    );
+    assert_eq!(ask("1000")["state"], "at_least");
+    assert_eq!(ask("1001")["state"], "below");
+    let band = evidence(
+        "within-band",
+        TEXAS,
+        &["--threshold-st", "662", "--capacity-band-bps", "1"],
+        FIRST,
+    );
+    assert_eq!(band["comparison"]["threshold"]["federal"], "below");
+    let wider = evidence(
+        "between",
+        TEXAS,
+        &["--threshold-st", "662", "--capacity-band-bps", "10"],
+        FIRST,
+    );
+    assert_eq!(wider["comparison"]["threshold"]["federal"], "depends");
+    assert_eq!(wider["comparison"]["threshold"]["review"], "federal_range");
+    let negative = evidence("negative", OVERFULL, &["--threshold-st", "1"], FIRST);
+    assert_eq!(
+        negative["comparison"]["threshold"],
+        json!({"minimum_st":"1","review":"negative_remaining"})
+    );
+    // At a 507 st requirement, the first reading clears only on the federal side.
+    // After the revision even the federal ceiling of 507 is too high.
+    let now = evidence(
+        "threshold-later",
+        REVISED,
+        &["--members", "--threshold-st", "507"],
+        LATER,
+    );
+    assert_eq!(
+        now["earlier"][0]["comparison"]["threshold"],
+        json!({
+            "minimum_st":"507","federal":"at_least","state":"below","review":"source_disagreement"
+        })
+    );
+    assert_eq!(
+        now["comparison"]["threshold"],
+        json!({
+            "minimum_st":"507","federal":"below","state":"depends","review":"density_sensitive"
+        })
+    );
+    let plain = evidence("no-screen", REVISED, &["--members"], LATER);
+    assert!(plain["comparison"].get("threshold").is_none());
+    assert_eq!(now["set"], plain["set"]);
+    assert_eq!(now["combined"], plain["combined"]);
+}
+
+#[test]
+fn the_requirement_travels_with_a_dispute_and_never_with_a_role_query() {
+    let site = read(
+        "requested",
+        &["site", "show", "2000001", "--threshold-st", "662"],
+        FIRST,
+        0,
+    );
+    let steps = cmd_argvs(&site);
+    let reopen = steps.iter().find(|a| a[1] == "set").unwrap();
+    let owner = steps.iter().find(|a| a[1] == "owner").unwrap();
+    assert!(!owner.iter().any(|s| s == "--threshold-st"));
+    assert!(reopen.windows(2).any(|p| p == ["--threshold-st", "662"]));
+    let (code, set) = fwaste("requested-set", &argv_of(reopen));
+    assert_eq!(code, 0);
+    let result = set.result.unwrap();
+    let threshold = &site.result.as_ref().unwrap()["site"]["remaining"]["state_evidence"]["comparison"]
+        ["threshold"];
+    assert_eq!(
+        threshold,
+        &result["state_evidence"]["comparison"]["threshold"]
+    );
+    let next: NextAction = serde_json::from_value(result["task"]["next"].clone()).unwrap();
+    let (code, conflict) = fwaste("requested-conflict", &argv_of(&next.argv));
+    assert_eq!(code, 0);
+    assert_eq!(
+        conflict.result.unwrap()["state_evidence"],
+        result["state_evidence"]
+    );
+    let refused = read(
+        "over-age",
+        &[
+            "set",
+            "show",
+            TEXAS,
+            "--threshold-st",
+            "662",
+            "--max-age-days",
+            "821",
+        ],
+        FIRST,
+        4,
+    );
+    let (code, later) = fwaste(
+        "explicit-age",
+        &argv_of(&refused.next_actions.last().unwrap().argv),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(later.result, refused.result);
+    let shared = evidence(
+        "shared-threshold",
+        "remaining:hh:2000002",
+        &["--threshold-st", "500"],
+        FIRST,
+    );
+    let assignments = shared["permit_cases"]["assignments"].as_array().unwrap();
+    assert_eq!(assignments.len(), 3);
+    assert_eq!(assignments[0]["at_least"], json!([]));
+    assert_eq!(assignments[1]["at_least"], json!(["2000002"]));
+    assert_eq!(assignments[2]["at_least"], json!(["2000003"]));
+    for value in ["0", "-1", "+1", "01", "1.0", "1000000000000"] {
+        let args = ["set", "show", TEXAS, "--threshold-st", value];
+        assert!(read("invalid-threshold", &args, FIRST, 2).result.is_none());
+    }
+    let mut args = vec!["site", "show", "2000001", "--threshold-st", "1"];
+    let opts = flags();
+    args.extend(opts[..4].iter().map(String::as_str));
+    assert_eq!(fwaste("absent-state-threshold", &args).0, 2);
+}
+
+#[test]
 fn a_band_reconciles_the_two_sides_where_the_report_says_it_will() {
     // 1000 st is 338.61 st above the federal remainder, or 30.72% of the 1102.31 st design capacity.
     let at = |step: &str, bps: &str| evidence(step, TEXAS, &["--capacity-band-bps", bps], FIRST);

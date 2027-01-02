@@ -337,6 +337,7 @@ fn show(index: &Index, id: &str, call: &Call, band: Option<u16>) -> Option<Value
         || call.has("--set")
         || call.has("--point")
         || call.has("--max-age-days")
+        || call.has("--threshold-st")
         || band.is_some()
     {
         let Some((k, r)) = hh else {
@@ -483,6 +484,19 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             _ => return bad("Use --max-age-days with a whole number of days and a state file."),
         },
     };
+    let threshold = match call.flag("--threshold-st") {
+        None => None,
+        Some(s) => match s.parse::<u64>() {
+            Ok(n) if cards.is_some() && s.len() <= 12 && !s.starts_with('0') && digits(s) => {
+                Some(n)
+            }
+            _ => {
+                return bad(
+                    "Use --threshold-st with a state file and a positive whole number of short tons (1 to 12 digits, no leading zero).",
+                );
+            }
+        },
+    };
     let cut = (&index.hh_at).max(&index.lmop_at);
     if cut.as_str() > as_of {
         return refuse(
@@ -516,6 +530,10 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
     if let Some(bps) = band {
         rerun.extend(["--capacity-band-bps".to_owned(), bps.to_string()]);
     }
+    if let Some(st) = threshold {
+        rerun.extend(["--threshold-st".to_owned(), st.to_string()]);
+        report["threshold_st"] = json!(st.to_string());
+    }
     if verb.starts_with("twin.link.") {
         let state = cards.as_ref().map(|(c, _, _)| c);
         return crate::link_cmd::read(call, context, &index, state, &rerun, report);
@@ -525,6 +543,7 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         cards,
         as_of,
         band: band.unwrap_or(0),
+        threshold,
         max_age,
         rerun: &rerun,
     });
@@ -572,7 +591,13 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             .and_then(|s| s.strip_prefix("hh:"))
             .map(str::to_owned);
         report["site"] = card;
-        let sets = ["--members", "--set", "--point", "--max-age-days"];
+        let sets = [
+            "--members",
+            "--set",
+            "--point",
+            "--max-age-days",
+            "--threshold-st",
+        ];
         let mut refused = None;
         if let (Some(s), Some(key), true) = (&study, key, sets.iter().any(|f| call.has(f))) {
             match s.show(&key, call, &mut env.next_actions) {

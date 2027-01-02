@@ -123,6 +123,30 @@ is null. The full choices still appear in `permits`. Keep each single
 match fixed and choose one of the listed candidates or none for every
 other permit. Each row cites the same release and measurement date.
 
+### Test a capacity requirement
+
+To ask whether the filings support at least five million short tons of
+remaining capacity on the measurement date, supply a whole number of short tons.
+
+```bash
+fwaste set show remaining:hh:1000046 --members --threshold-st 5000000 \
+  --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN" \
+  --as-of 2026-12-01T05:46:55Z
+```
+
+Read `state_evidence.comparison.threshold` and the earlier comparisons.
+Each source says `at_least` if its whole range clears the requirement,
+`below` if none of it does, or `depends` if the answer varies within
+the range. Equality counts. The test uses the bounds before rounding to
+whole tons. A wholly negative federal remainder goes to review without a
+capacity answer. On a disputed permit, inspect `at_least` in each assignment
+to see which reporters would clear the requirement together.
+
+The same option works on `site show` and `twin conflict show` with both
+files pinned. The requirement follows the suggested set and conflict
+lookups. It leaves the evidence, contradiction and age checks intact.
+These comparisons describe historical filings. They cannot authorize a load.
+
 The separate `owner show` action uses the exact listing and its source files. It leaves out the
 capacity assumptions. `owner show` takes a site or a name. A name must match a printed name in full, apart from
 case, periods, commas, spacing and a final `Co` or `Company`. Longer names that contain it are listed

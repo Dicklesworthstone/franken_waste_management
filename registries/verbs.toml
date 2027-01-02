@@ -1382,7 +1382,7 @@ words = ["set", "show"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--members", "--capacity-band-bps <bps>", "--max-age-days <days>", "--point"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--members", "--capacity-band-bps <bps>", "--max-age-days <days>", "--threshold-st <st>", "--point"]
 required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
@@ -1424,7 +1424,7 @@ words = ["site", "show"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--index <file>", "--pin <digest>", "--country <country>", "--members", "--set", "--capacity-band-bps <bps>", "--point", "--cards <file>", "--cards-pin <digest>", "--max-age-days <days>"]
+flags = ["--index <file>", "--pin <digest>", "--country <country>", "--members", "--set", "--capacity-band-bps <bps>", "--point", "--cards <file>", "--cards-pin <digest>", "--max-age-days <days>", "--threshold-st <st>"]
 required = ["--index", "--pin"]
 
 [[verb]]
@@ -1529,7 +1529,7 @@ words = ["twin", "conflict", "show"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--max-age-days <days>"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--max-age-days <days>", "--threshold-st <st>"]
 required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]

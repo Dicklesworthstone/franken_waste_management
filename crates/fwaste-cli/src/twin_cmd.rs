@@ -162,6 +162,7 @@ pub(crate) struct Study<'a> {
     pub cards: &'a Cards,
     pub as_of: &'a str,
     pub band: u16,
+    pub threshold: Option<u64>,
     pub max_age: Option<i64>,
     pub rerun: &'a [String],
 }
@@ -175,6 +176,7 @@ struct Comparison {
     source: String,
     /// The error in the filed design capacity, in basis points, at which the two ranges would just touch.
     design_error: Option<i128>,
+    threshold: Option<Value>,
 }
 
 impl Comparison {
@@ -194,12 +196,50 @@ impl Comparison {
 
     fn brief(&self) -> Value {
         let text = |r: [i128; 2]| r.map(|n| n.to_string());
-        json!({"measured_on":self.on, "federal_st":text(self.federal), "state_st":text(self.state),
+        let mut result = json!({"measured_on":self.on, "federal_st":text(self.federal), "state_st":text(self.state),
             "contradiction":self.kind(), "gap_st":self.gap().to_string(),
             "higher":match (self.kind(), self.federal[0] > self.state[1]) {
                 (None, _) => None, (_, true) => Some("federal"), (_, false) => Some("state")},
-            "design_error_to_reconcile_bps":self.design_error.map(|n| n.to_string())})
+            "design_error_to_reconcile_bps":self.design_error.map(|n| n.to_string())});
+        if let Some(threshold) = &self.threshold {
+            result["threshold"] = threshold.clone();
+        }
+        result
     }
+}
+
+/// A whole-ton requirement applies to the unrounded bounds. A ceiling
+/// printed for display can otherwise turn a definite shortfall into doubt.
+fn screen(minimum: u64, federal: [Ratio; 2], state: [Ratio; 2]) -> CoreResult<Value> {
+    let target = Ratio::int(i128::from(minimum))?;
+    let classify = |[lo, hi]: [Ratio; 2]| {
+        if lo >= target {
+            "at_least"
+        } else if hi < target {
+            "below"
+        } else {
+            "depends"
+        }
+    };
+    let mut answer = json!({"minimum_st":minimum.to_string()});
+    if federal[1].is_negative() {
+        answer["review"] = json!("negative_remaining");
+        return Ok(answer);
+    }
+    let a = classify(federal);
+    let b = classify(state);
+    answer["federal"] = json!(a);
+    answer["state"] = json!(b);
+    let review = match (a, b) {
+        ("depends", _) => Some("federal_range"),
+        (_, "depends") => Some("density_sensitive"),
+        _ if a != b => Some("source_disagreement"),
+        _ => None,
+    };
+    if let Some(reason) = review {
+        answer["review"] = json!(reason);
+    }
+    Ok(answer)
 }
 
 /// One site's two filings before any density, design band or rounding.
@@ -350,7 +390,8 @@ impl Study<'_> {
         let read = self.filed(reporter, card)?;
         let slack = self.slack(&read)?;
         let (filed, design, total, volume) = (read.federal, read.design, read.amount, read.volume);
-        let federal = whole_st(filed[0].checked_sub(slack)?, filed[1].checked_add(slack)?);
+        let adjusted = [filed[0].checked_sub(slack)?, filed[1].checked_add(slack)?];
+        let federal = whole_st(adjusted[0], adjusted[1]);
         let state = if volume {
             let [lo, hi] = self.cards.auf_st_per_cy;
             [total.checked_mul(dec(lo)?)?, total.checked_mul(dec(hi)?)?]
@@ -374,6 +415,10 @@ impl Study<'_> {
                     .round(Rounding::Ceiling),
             )
         };
+        let threshold = self
+            .threshold
+            .map(|st| screen(st, adjusted, state))
+            .transpose()?;
         let state = whole_st(state[0], state[1]);
 
         let id = RefId::new(&format!("remaining:hh:{key}"))?;
@@ -461,6 +506,7 @@ impl Study<'_> {
             state,
             source: self.cards.sources[&first.source].source.clone(),
             design_error,
+            threshold,
         })
     }
 
@@ -529,7 +575,7 @@ impl Study<'_> {
             });
             v["excluded_for"] = json!(card.excluded_for);
             v["records"] = json!(card.records);
-            if detail
+            if (detail || self.threshold.is_some())
                 && reporter.place.state == "TX"
                 && permits::shared(card)
                 && let Some(cases) = permits::cases(self, key, card)?
@@ -1269,6 +1315,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compare_each_rational_endpoint_to_the_requirement_inclusively() {
+        for minimum in 1..=8 {
+            let target = i128::from(minimum) * 10;
+            for low in 0..=90 {
+                for width in [0, 1, 3, 10] {
+                    let high = low + width;
+                    let range = [Ratio::new(low, 10).unwrap(), Ratio::new(high, 10).unwrap()];
+                    let answer = screen(minimum, range, range).unwrap();
+                    let n = (low..=high).filter(|&x| x >= target).count();
+                    let want = if n == 0 {
+                        "below"
+                    } else if n == (low..=high).count() {
+                        "at_least"
+                    } else {
+                        "depends"
+                    };
+                    assert_eq!(answer["federal"], want);
+                    assert_eq!(answer["state"], want);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn name_signals_keep_the_parent_citation_and_the_unresolved_alternative() {
         let parent = |name| Statement::new("parent", name, "epa.ghgrp_hh_tt", json!({}));
         let parents = [
@@ -1376,6 +1446,7 @@ mod tests {
                         cards: &cards,
                         as_of: "2026-12-20T20:36:25Z",
                         band,
+                        threshold: None,
                         max_age: None,
                         rerun: &[],
                     };

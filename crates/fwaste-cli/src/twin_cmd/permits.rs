@@ -116,6 +116,7 @@ fn add(a: Decimal, b: Decimal) -> CoreResult<Decimal> {
 fn alternatives<'a>(
     fixed: &Totals<'a>,
     disputed: &BTreeMap<&str, &Permit<'a>>,
+    threshold: Option<u64>,
 ) -> CoreResult<Option<Vec<Value>>> {
     let size = disputed
         .values()
@@ -141,7 +142,19 @@ fn alternatives<'a>(
             }
             assignment.insert(name, recipient);
         }
-        cases.push(json!({"assigned_to":assignment,"attributed_st":totals}));
+        let mut case = json!({"assigned_to":assignment,"attributed_st":totals});
+        if let Some(minimum) = threshold {
+            // Decimal has at most 18 places. Even u64::MAX * 10^18 fits in i128.
+            let at_least: Vec<_> = totals
+                .iter()
+                .filter(|(_, total)| {
+                    total.mantissa() >= i128::from(minimum) * 10i128.pow(u32::from(total.scale()))
+                })
+                .map(|(site, _)| site)
+                .collect();
+            case["at_least"] = json!(at_least);
+        }
+        cases.push(case);
     }
     Ok(Some(cases))
 }
@@ -218,7 +231,7 @@ pub(super) fn cases(study: &Study<'_>, key: &str, card: &Card) -> CoreResult<Opt
         json!({"source":first.source,"measured_on":first.measured_on,
         "rule":"single_match_fixed_otherwise_unassigned_or_one_candidate",
         "permits":rows,"fixed_st":fixed,"attributed_bounds_st":bounds,
-        "assignments":alternatives(&fixed, &disputed)?}),
+        "assignments":alternatives(&fixed, &disputed, study.threshold)?}),
     ))
 }
 
@@ -264,9 +277,12 @@ mod tests {
         for name in ["1", "2", "3", "4", "5", "6"] {
             choices.insert(name, &permit);
         }
-        assert_eq!(alternatives(&fixed, &choices).unwrap().unwrap().len(), 729);
+        assert_eq!(
+            alternatives(&fixed, &choices, None).unwrap().unwrap().len(),
+            729
+        );
         choices.insert("7", &permit);
-        assert!(alternatives(&fixed, &choices).unwrap().is_none());
+        assert!(alternatives(&fixed, &choices, None).unwrap().is_none());
         assert_eq!(choices.len(), 7);
         let max = Decimal::new(i128::MAX, 0).unwrap();
         assert!(add(max, Decimal::new(1, 0).unwrap()).is_err());

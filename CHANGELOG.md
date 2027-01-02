@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-204 · [Capacity requirements](docs/state-records.md#test-a-capacity-requirement) | Test a whole number of short tons against unrounded bounds on both sides of a revision. Keep the requirement on follow-ups and evaluate it separately in each permit assignment. |
 | Unreleased | 2027-01-01 UTC | BD-204 · BD-038 · [Refused points](docs/state-records.md#ask-about-a-site) | Refuse a point when a site lacks a comparable state figure. Carry the age limit, design band and selected inputs into the suggested lookup. |
 | Unreleased | 2027-01-01 UTC | BD-204 · [Shared Texas permits](docs/state-records.md#ask-about-a-site) | Follow each disputed permit to its possible recipients at the cut. Show joint assignments and individual bounds without adding a shared permit to the benchmark. |
 | Unreleased | 2027-01-01 UTC | BD-204 · BD-043 · [State members](docs/state-records.md#ask-about-a-site) | Keep the excluded activity and permit rows alongside the figures used in the set. Each omission retains its reason and citation. |

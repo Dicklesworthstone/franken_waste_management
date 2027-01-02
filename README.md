@@ -550,6 +550,11 @@ place of `--set` to see the source rows and earlier comparison. Neither reading 
 a single physical capacity. The [state records guide](docs/state-records.md) follows the
 filings through to the named parties and the evidence needed to resolve a disagreement.
 
+Try adding [`--threshold-st 507`](docs/state-records.md#test-a-capacity-requirement)
+to both reads. Look at `state_evidence.comparison.threshold`. In the second
+reading the federal upper bound displays as 507 short tons, yet the unrounded
+balance falls short. Whether the state figure clears 507 depends on density.
+
 The [ownership replay](docs/state-records.md#check-the-57-california-ownership-comparisons)
 checks the original 57 California sites. A public-sector label explained
 32 of the historical agreements. Only 15 sites have a direct name or brand clue.
