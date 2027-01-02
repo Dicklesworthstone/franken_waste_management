@@ -142,6 +142,12 @@ the quartiles. For Texas it divides the room EPA's figures leave by the tons the
 gives the density that would make the two sources agree, and counts the sites where that density falls outside 0.40
 to 0.90 short tons per cubic yard. A design band turns each quartile into a wider range.
 
+A state with no comparable filings reports `null` for the measure and unit.
+If reporters in the same state mix short tons and cubic yards, the plan
+and the calculation both return `FWASTE-REF-100`. A ratio and a density
+cannot share a median. Check the state records and their units together
+at the selected cut. Use `--state` to read a different state separately.
+
 Across 54 Texas sites the median ratio is 1.01, with quartiles at 0.71 and 1.29. The sources agree in the middle, but
 at half the sites they differ by more than a quarter. Only two states are covered, so the result carries
 `"national": false`.

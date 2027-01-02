@@ -562,6 +562,8 @@ fn the_bench_covers_its_cohort_and_keeps_every_quartile_a_range() {
     let early = report("bench-early", &["twin", "bench"], "2026-12-01T05:46:54Z");
     let ca = &early["bench"][0];
     assert_eq!(ca["observed"]["left_out"], json!({"not_yet_known":3}));
+    assert_eq!(ca.get("unit"), Some(&Value::Null));
+    assert_eq!(ca.get("measure"), Some(&Value::Null));
     assert!(ca.get("p50").is_none());
 
     read(
@@ -576,6 +578,62 @@ fn the_bench_covers_its_cohort_and_keeps_every_quartile_a_range() {
         LATER,
         2,
     );
+}
+
+#[test]
+fn benchmark_units_must_agree_within_each_state_at_the_selected_cut() {
+    let mut cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    let dir = fresh("bench-basis");
+    let run = |step: &str, path: &std::path::Path, cut: &str, words: &[&str]| {
+        let opts = files(path.to_str().unwrap(), cut);
+        let mut args = words.to_vec();
+        args.extend(opts.iter().map(String::as_str));
+        fwaste(step, &args)
+    };
+    // Only one of the two comparable reporters in CA switches from cy to st.
+    // Each record is valid. Combining their normalized values would mix dimensions.
+    cards["sites"]["2000005"][1]["records"][0]["unit"] = json!("st");
+    let mixed = dir.0.join("mixed.json");
+    std::fs::write(&mixed, to_canonical_bytes(&cards).unwrap()).unwrap();
+    for (label, words) in [
+        ("plan", &["twin", "bench", "plan"][..]),
+        ("read", &["twin", "bench"]),
+    ] {
+        let (exit, before) = run(
+            &format!("before-{label}"),
+            &mixed,
+            "2026-12-20T20:36:24Z",
+            words,
+        );
+        assert_eq!(exit, 0);
+        assert_eq!(before.result.unwrap()["bench"][0]["unit"], "st/cy");
+        let (exit, blocked) = run(&format!("mixed-{label}"), &mixed, LATER, words);
+        assert_eq!(exit, 3);
+        assert_eq!(blocked.refusals[0].code, "FWASTE-REF-100");
+        assert!(blocked.refusals[0].cause.contains("cubic yards"));
+        assert!(blocked.result.is_none() && !blocked.next_actions.is_empty());
+    }
+    let tx = ["twin", "bench", "--state", "TX"];
+    let (exit, other) = run("other-state", &mixed, LATER, &tx);
+    assert_eq!(exit, 0);
+    assert_eq!(
+        other.result.unwrap()["bench"],
+        report("original-tx", &tx, LATER)["bench"]
+    );
+
+    // The previous edition and excluded records do not set the unit of the new sample.
+    cards["sites"]["2000004"][1]["records"][0]["unit"] = json!("st");
+    let changed = dir.0.join("uniform.json");
+    std::fs::write(&changed, to_canonical_bytes(&cards).unwrap()).unwrap();
+    let (exit, env) = run("both-changed", &changed, LATER, &["twin", "bench"]);
+    assert_eq!(exit, 0);
+    let rows = env.result.unwrap()["bench"].take();
+    assert_eq!(rows[0]["unit"], "ratio");
+    assert_eq!(rows[0]["measure"], "federal_room_over_state_room");
+    assert_eq!(rows[0]["observed"]["compared"], 2);
+    assert!(rows[0].get("outside_declared_density").is_none());
+    // Mean of 459.92/900 and -59.28/100, divided by 0.90718474 t/st.
+    assert_eq!(rows[0]["p50"], json!({"lo":"-0.0451","hi":"-0.0450"}));
 }
 
 #[test]

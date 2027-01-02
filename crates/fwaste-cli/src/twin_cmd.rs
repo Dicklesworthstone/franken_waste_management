@@ -661,13 +661,22 @@ impl Study<'_> {
         let cohort = self.cohort(Some(state));
         let mut grades = BTreeMap::<&str, u32>::new();
         let mut ends = [Vec::new(), Vec::new()];
-        let mut volume = false;
+        let mut volume = None;
         let mut zero = 0;
         for (_, reporter, card) in &cohort.sites {
             let grade = card.grade.as_deref().unwrap_or("none");
             *grades.entry(grade).or_default() += 1;
             let filed = self.filed(reporter, card)?;
-            volume = filed.volume;
+            // Room divided by short tons is a ratio. Room divided by cubic yards is a
+            // density. A single ordered sample cannot contain both kinds of result.
+            if volume.is_some_and(|previous| previous != filed.volume) {
+                return Err(Refusal::new(
+                    RefCode::Ref100,
+                    "This state mixes short tons and cubic yards. Use one reporting unit per state before comparing quartiles.",
+                )
+                .into());
+            }
+            volume = Some(filed.volume);
             if filed.amount.is_zero() {
                 zero += 1;
                 continue;
@@ -680,10 +689,10 @@ impl Study<'_> {
             ends[0].push(low.checked_div(filed.amount)?);
             ends[1].push(high.checked_div(filed.amount)?);
         }
-        let (measure, unit) = if volume {
-            ("density_that_would_reconcile_the_two", "st/cy")
-        } else {
-            ("federal_room_over_state_room", "ratio")
+        let (measure, unit) = match volume {
+            Some(true) => (Some("density_that_would_reconcile_the_two"), Some("st/cy")),
+            Some(false) => (Some("federal_room_over_state_room"), Some("ratio")),
+            None => (None, None),
         };
         let mut out = json!({"state":state,"measure":measure,"unit":unit,
             "planned":{"reporters":cohort.reporters,"open_2023":cohort.open},
@@ -695,7 +704,7 @@ impl Study<'_> {
         let below = |values: &[Ratio], floor: Ratio| values.iter().filter(|v| **v < floor).count();
         out["negative"] = json!({"certain":below(&ends[1], Ratio::ZERO),
             "possible":below(&ends[0], Ratio::ZERO)});
-        if volume {
+        if volume == Some(true) {
             let [lo, hi] = self.cards.auf_st_per_cy;
             let (least, most) = (Ratio::from_decimal(lo)?, Ratio::from_decimal(hi)?);
             let pairs = ends[0].iter().zip(&ends[1]);
@@ -1010,6 +1019,9 @@ impl Study<'_> {
                     let rows: CoreResult<Vec<_>> = states.map(|s| self.bench(s, plan)).collect();
                     match rows {
                         Ok(rows) => report["bench"] = json!(rows),
+                        Err(CoreError::Refused(reason)) => {
+                            return reason.envelope(verb, self.as_of);
+                        }
                         Err(e) => return beyond(e),
                     }
                     report["coverage"] = json!({"states":self.cards.states,"national":false,
