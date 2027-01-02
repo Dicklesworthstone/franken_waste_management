@@ -1474,7 +1474,7 @@ fn a_passing_subset_is_not_the_m1_matrix() {
         .map(|row| row["id"].as_str().unwrap())
         .collect();
     assert_eq!(coverage["without_runner"], json!(undeclared));
-    assert_eq!(coverage["without_runner"].as_array().unwrap().len(), 59);
+    assert_eq!(coverage["without_runner"].as_array().unwrap().len(), 56);
     let missing = coverage["missing"].as_array().unwrap();
     assert_eq!(missing.len(), 79);
     for omitted in ["KA-WST-61b", "KA-WST-61c", "KA-WST-64b", "KA-WST-64c"] {

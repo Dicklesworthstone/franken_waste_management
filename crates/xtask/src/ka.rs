@@ -24,10 +24,13 @@
 //! row's inputs makes a later rewrite visible against every earlier record.
 
 use fwaste_core::refusal::{RefCode, Refusal};
+use fwaste_core::{CoreError, CoreResult, Ratio, Rounding};
 use fwaste_verify::digest;
 use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::exact::Decimal;
+use fwaste_wire::noclaim::NoClaimFlags;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -35,8 +38,10 @@ pub use fwaste_verify::plan::{Bullet, appendix_k, ids_in, is_ka_id};
 
 mod airspace;
 mod assignments;
+mod route;
 mod stream;
 pub use airspace::AIRSPACE_IDS;
+pub use route::ROUTE_IDS;
 pub use stream::STREAM_IDS;
 
 pub const REGISTER: &str = "registries/ka.toml";
@@ -160,6 +165,28 @@ impl<'a> Fixture<'a> {
             ))
         })
     }
+}
+
+fn input(f: Fixture<'_>, name: &str) -> CoreResult<Ratio> {
+    let value = Ratio::from_decimal(Decimal::parse(f.try_input(name)?)?)?;
+    if value.is_negative() {
+        return Err(CoreError::Invalid(format!("negative {name}")));
+    }
+    Ok(value)
+}
+
+fn shown(value: Ratio, scale: u8) -> CoreResult<String> {
+    Ok(value
+        .to_decimal(scale, Rounding::HalfAwayFromZero)?
+        .to_string())
+}
+
+fn answer(f: Fixture<'_>, actual: Value, exact: Value) -> CoreResult<Value> {
+    f.check_values("answer", f.expected, &actual)?;
+    Ok(json!({
+        "id": f.id, "revision": f.revision, "inputs": f.inputs, "actual": actual, "exact": exact,
+        "synthetic": true, "signed": false, "no_claim": NoClaimFlags::NONE
+    }))
 }
 
 /// A register that parsed, follows every rule, and matches its lock.

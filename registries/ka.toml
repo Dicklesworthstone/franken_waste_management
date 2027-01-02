@@ -368,6 +368,9 @@ text = [
   "**KA-WST-22** (B2). DR1:97: $110/h, $38/lift, 0.15 t, $60/t → 5 min +$19.8333; 20 min −$7.6667; +45 min dump −$62.6667",
 ]
 units = "USD/h, USD/lift, t, USD/t, min, USD"
+inputs = { crew_usd_hour = "110", fee_usd = "38", lift_t = "0.15", disposal_usd_t = "60", pickup_min = "5", detour_total_min = "20", extra_dump_min = "45" }
+expected = { same_address_usd = "19.8333", detour_usd = "-7.6667", extra_dump_usd = "-62.6667" }
+runner = "fwaste-gaterun ka run KA-WST-22"
 
 [[ka]]
 id = "KA-WST-23"
@@ -381,6 +384,9 @@ text = [
   "**KA-WST-23** (B2). 28 yd³; tare 33,000 / gross 58,000 lb; 20 st → ρ 500/800/950 → 7.0 V / 11.2 V / 12.5 W st; dumps 3/2/2",
 ]
 units = "yd³, lb, lb/yd³, st, dumps"
+inputs = { body_cy = "28", tare_lb = "33000", gross_lb = "58000", stream_st = "20", light_lb_cy = "500", medium_lb_cy = "800", heavy_lb_cy = "950" }
+expected = { light_st = "7.0", light_limit = "V", light_dumps = "3", medium_st = "11.2", medium_limit = "V", medium_dumps = "2", heavy_st = "12.5", heavy_limit = "W", heavy_dumps = "2" }
+runner = "fwaste-gaterun ka run KA-WST-23"
 
 [[ka]]
 id = "KA-WST-24"
@@ -394,6 +400,9 @@ text = [
   "**KA-WST-24** (B2). w 0.15, P 9.0 st, dump 45 min, $110/h → $1.375; μ 8.9 σ 0: $82.50; σ 0.72: $6.84; μ 8.0: $3.01",
 ]
 units = "st, min, USD/h, USD"
+inputs = { lift_st = "0.15", payload_st = "9.0", dump_min = "45", crew_usd_hour = "110", near_mean_st = "8.9", far_mean_st = "8.0", fixed_sigma_st = "0", daily_sigma_st = "0.72" }
+expected = { amortized_usd = "1.375", fixed_usd = "82.50", near_usd = "6.84", far_usd = "3.01" }
+runner = "fwaste-gaterun ka run KA-WST-24"
 
 [[ka]]
 id = "KA-WST-25"

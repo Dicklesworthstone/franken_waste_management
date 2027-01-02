@@ -234,8 +234,8 @@ gaps and how to build and verify the current edition.
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 21 have a
->   runner declaration, including the unresolved case 76. The other 59 still need one.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 24 have a
+>   runner declaration, including the unresolved case 76. The other 56 still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -3179,6 +3179,8 @@ timeout -k 10 90 ka_select --stream
 timeout -k 10 90 ka_select --stream KA-WST-91 1
 timeout -k 10 90 ka_select --airspace
 timeout -k 10 90 ka_select --airspace KA-WST-05 4
+timeout -k 10 90 ka_select --route
+timeout -k 10 90 ka_select --route KA-WST-24 1
 timeout -k 10 90 ka_select --assignments
 ```
 
@@ -3201,6 +3203,19 @@ unrounded rates into the next cell. Compare 600,000 cubic yards with a nine-mont
 
 The timing remains indeterminate across these definitions. The site total cannot
 establish that a particular cell is ready for waste.
+
+The three route cases ask different questions about the same expense.
+
+- Case 22 charges the extra crew time at $110/hour. A $38 lift earns $19.8333
+  after five minutes and disposal. At 20 minutes it loses $7.6667. This fixture
+  uses metric tons. The [two-account day](#does-a-38-lift-pay-for-the-extra-trip)
+  uses short tons.
+- Case 23 fills a 28 yd³ body to 7 or 11.2 short tons at the two lower densities.
+  At 950 lb/yd³ the 12.5 st legal payload binds first.
+- Case 24 prices the extra dump at $82.50 when the lift takes the load over 9 st.
+  For a load with a 0.72 st standard deviation the expected extra cost drops
+  from $6.84 to $3.01 as the mean falls from 8.9 to 8.0 st. Dividing the dump
+  cost across the full payload would assign $1.375 to each 0.15 st lift.
 
 `--assignments` reads the plan, active revisions and verb registry. Each entry gives the
 units, module, milestone target and either a runner declaration or the module that still

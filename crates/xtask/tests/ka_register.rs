@@ -193,7 +193,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 21));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 24));
     let mut executable = reg
         .rows()
         .iter()
@@ -986,6 +986,8 @@ fn ka_wst_62() {
 
 #[path = "ka_register/airspace.rs"]
 mod airspace;
+#[path = "ka_register/route.rs"]
+mod route;
 
 #[path = "ka_register/stream.rs"]
 mod stream;
@@ -1099,10 +1101,10 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let inventory = reg.assignments_at(&root()).unwrap();
     assert_eq!(inventory["M1"]["base_numbers"], 76);
     assert_eq!(inventory["M1"]["cases"], 80);
-    assert_eq!(inventory["M1"]["declared"], 21);
+    assert_eq!(inventory["M1"]["declared"], 24);
     assert_eq!(
         inventory["M1"]["without_runner"].as_array().unwrap().len(),
-        59
+        56
     );
     assert_eq!(inventory["M1"]["without_module"], json!([]));
     assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");

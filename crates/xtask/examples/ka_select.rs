@@ -1,4 +1,4 @@
-//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream and airspace cases.
+//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream, airspace and route cases.
 use fwaste_core::refusal::{RefCode, Refusal};
 use serde_json::json;
 use std::io::{self, Read};
@@ -46,7 +46,7 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
         return register.assignments_at(Path::new("."));
     }
     if let [option, rest @ ..] = args
-        && matches!(option.as_str(), "--stream" | "--airspace")
+        && matches!(option.as_str(), "--stream" | "--airspace" | "--route")
     {
         let usage = || {
             Refusal::new(
@@ -60,10 +60,10 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
             [id, rev] => Some((id.as_str(), Some(rev.parse().map_err(|_| usage())?))),
             _ => return Err(usage()),
         };
-        let answers = if option == "--stream" {
-            register.stream_answers(selected)
-        } else {
-            register.airspace_answers(selected)
+        let answers = match option.as_str() {
+            "--route" => register.route_answers(selected),
+            "--stream" => register.stream_answers(selected),
+            _ => register.airspace_answers(selected),
         };
         return answers.map(serde_json::Value::Array);
     }

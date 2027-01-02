@@ -2,13 +2,11 @@
 //! Compare the construction window without treating a site total as permission
 //! to place waste (ADR-CELL-01/02). Rounding is confined to display assertions.
 
-use super::{Fixture, Refusal, Register, inconsistent};
+use super::{Fixture, Refusal, Register, answer, inconsistent, input, shown};
 use fwaste_core::airspace::{Period, Span};
-use fwaste_core::ratio::{Ratio, Rounding};
+use fwaste_core::ratio::Ratio;
 use fwaste_core::units::{AufKind, UG_PER_ST, cm3_per_cy};
 use fwaste_core::{CoreError, CoreResult};
-use fwaste_wire::exact::Decimal;
-use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
 
 pub const AIRSPACE_IDS: [&str; 2] = ["KA-WST-05", "KA-WST-06"];
@@ -70,30 +68,8 @@ fn failure(error: CoreError) -> Refusal {
     }
 }
 
-fn input(f: Fixture<'_>, name: &str) -> CoreResult<Ratio> {
-    let value = Ratio::from_decimal(Decimal::parse(f.try_input(name)?)?)?;
-    if value.is_negative() {
-        return Err(CoreError::Invalid(format!("negative {name}")));
-    }
-    Ok(value)
-}
-
 fn point(value: Ratio) -> CoreResult<Span> {
     Span::new(value, value)
-}
-
-fn shown(value: Ratio, scale: u8) -> CoreResult<String> {
-    Ok(value
-        .to_decimal(scale, Rounding::HalfAwayFromZero)?
-        .to_string())
-}
-
-fn answer(f: Fixture<'_>, actual: Value, exact: Value) -> CoreResult<Value> {
-    f.check_values("answer", f.expected, &actual)?;
-    Ok(json!({
-        "id": f.id, "revision": f.revision, "inputs": f.inputs, "actual": actual, "exact": exact,
-        "synthetic": true, "signed": false, "no_claim": NoClaimFlags::NONE
-    }))
 }
 
 fn evaluate_survey(f: Fixture<'_>) -> CoreResult<(Period, Value)> {
