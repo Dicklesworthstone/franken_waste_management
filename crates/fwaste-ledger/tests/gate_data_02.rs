@@ -14,6 +14,9 @@
 //!    `INV-TWIN-8` (non-admitted revisions never read as zero or replace admitted values).
 //! 5. Emits structured ADR-VER-04 JSON logs for `GATE-DATA-02` / `BD-018`.
 
+#[path = "gate_data_02/writers.rs"]
+mod writers;
+
 use fwaste_core::refusal::RefCode;
 use fwaste_core::time::{Date, TxTime};
 use fwaste_ledger::bitemporal::{
@@ -70,7 +73,7 @@ fn log_step(
     next_actions: Vec<serde_json::Value>,
 ) {
     println!(
-        "{}",
+        "\n{}",
         json!({
             "log": "ADR-VER-04",
             "gate": "GATE-DATA-02",
@@ -219,7 +222,7 @@ fn bd_018_refusals_207_208_and_boundary_206_match_registry_and_schema() {
         &env207_bytes,
         started.elapsed().as_millis() as u64,
         &["FWASTE-REF-207"],
-        vec![json!({"kind": env207.refusals[0].next.kind, "argv": env207.refusals[0].next.argv})],
+        vec![json!(env207.refusals[0].next)],
     );
 
     // 1b. FWASTE-REF-207 also fires if disjoint windows are handed a shared observation cell.
@@ -291,9 +294,7 @@ fn bd_018_refusals_207_208_and_boundary_206_match_registry_and_schema() {
         &env207_leak_bytes,
         started_1c.elapsed().as_millis() as u64,
         &["FWASTE-REF-207"],
-        vec![
-            json!({"kind": env207_leak.refusals[0].next.kind, "argv": env207_leak.refusals[0].next.argv}),
-        ],
+        vec![json!(env207_leak.refusals[0].next)],
     );
 
     // 1d. Partially overlapping calibration intervals on the same series must be rejected (no double-counting).
@@ -344,7 +345,7 @@ fn bd_018_refusals_207_208_and_boundary_206_match_registry_and_schema() {
         &env208_bytes,
         started.elapsed().as_millis() as u64,
         &["FWASTE-REF-208"],
-        vec![json!({"kind": env208.refusals[0].next.kind, "argv": env208.refusals[0].next.argv})],
+        vec![json!(env208.refusals[0].next)],
     );
 
     // 2b. Appending a revision whose known_from moves backward for an existing cell is also REF-208!
@@ -384,7 +385,7 @@ fn bd_018_refusals_207_208_and_boundary_206_match_registry_and_schema() {
         &env206_bytes,
         started.elapsed().as_millis() as u64,
         &["FWASTE-REF-206"],
-        vec![json!({"kind": env206.refusals[0].next.kind, "argv": env206.refusals[0].next.argv})],
+        vec![json!(env206.refusals[0].next)],
     );
 }
 
@@ -483,9 +484,7 @@ fn bd_018_persistence_torn_tail_recovery_tamper_detection_and_inv_twin_8() {
         &raw,
         0,
         &["FWASTE-REF-530"],
-        vec![
-            json!({"kind": env_tamper.refusals[0].next.kind, "argv": env_tamper.refusals[0].next.argv}),
-        ],
+        vec![json!(env_tamper.refusals[0].next)],
     );
 }
 

@@ -503,7 +503,9 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
     };
     let allowed = authorize_call(&auth).and_then(|()| {
         if verb.id == "claim.show" && call.has("--monitor") {
-            monitor::authorize_read(auth)?;
+            monitor::authorize_read(auth, "forecast.monitor")?;
+        } else if verb.id == "replay" && call.has("--calibrate") {
+            monitor::authorize_read(auth, "forecast.show")?;
         }
         Ok(())
     });
@@ -1121,7 +1123,70 @@ fn forecast_monitor(call: &Call, context: ReadContext<'_>, world: World) -> Enve
     env
 }
 
-/// `fwaste replay <run> [--as-known-at <t>]`: re-derive every committed root of the ledger at `<run>` and re-hash
+/// Bind a supplied series to the very same prefix as the replay report. No
+/// writer is opened and the supplied rows never become ledger observations.
+fn replay_at(
+    run: &Path,
+    cut: TxTime,
+    file: Option<&str>,
+) -> Result<
+    (
+        journal::KnownAt,
+        Option<fwaste_ledger::bitemporal::CalibrationResult>,
+    ),
+    LedgerError,
+> {
+    use fwaste_ledger::bitemporal::{BitemporalCut, replay_calibration};
+    use std::io::Read;
+
+    let Some(path) = file else {
+        return journal::as_known_at(run, cut).map(|prefix| (prefix, None));
+    };
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let input = std::fs::File::open(path)
+        .map_err(|e| LedgerError::Io(format!("calibration input {path:?}: {e}")))?;
+    let mut bytes = Vec::new();
+    input
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| LedgerError::Io(format!("calibration input {path:?}: {e}")))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(LedgerError::Usage(
+            "--calibrate takes one JSON request of at most 8 MiB".into(),
+        ));
+    }
+    let request = from_strict_json(&bytes)
+        .map_err(|e| LedgerError::Usage(format!("invalid calibration input {path:?}: {e}")))?;
+    let (prefix, result) = replay_calibration(run, BitemporalCut::new(cut), request)?;
+    Ok((prefix, Some(result)))
+}
+
+/// The series describes the aggregate. Keep the amounts inside that one
+/// claim, distinct from the journal and from the caller's admission flags.
+fn calibration_claim(c: &fwaste_ledger::bitemporal::CalibrationResult) -> Value {
+    use fwaste_core::claim::{Estimation, KnowledgeStatus};
+
+    json!({
+        "cut": c.cut.to_rfc3339(),
+        "ledger_head": c.ledger_head,
+        "snapshot_digest": c.snapshot_digest,
+        "source": c.series.source,
+        "entity": c.series.entity,
+        "measurand": c.series.measurand,
+        "basis": {"unit":c.total.unit(), "quantity":c.total.basis()},
+        "evidence": {"class":"derived", "derivation":"calibration.visible_total_and_mean"},
+        "knowledge": KnowledgeStatus::observed(Estimation::Estimated),
+        "calibration_window": c.calibration_window,
+        "validation_window": c.validation_window,
+        "sample_count": c.sample_count,
+        "total": c.total,
+        "mean_lo": c.mean_lo,
+        "mean_hi": c.mean_hi,
+        "exact_mean": c.exact_mean,
+    })
+}
+
+/// `fwaste replay <run> [--as-known-at <t>] [--calibrate <file>]`: re-derive every committed root of the ledger at `<run>` and re-hash
 /// every stored payload (INV-LEDGER-2), or, with `--as-known-at`, list what the ledger held at that cut (INV-P13).
 fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
     let id = call.verb.id;
@@ -1130,10 +1195,19 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         Err(env) => return *env,
     };
     let run = Path::new(&call.args[0]);
+    let calibration = call.flag("--calibrate");
+    if calibration.is_some() && cut.is_none() {
+        return usage(
+            id,
+            as_of,
+            "--calibrate requires an explicit --as-known-at <t>".into(),
+            Vec::new(),
+        );
+    }
     match (cut, call.flag("--as-known-at")) {
-        (Some(cut), Some(t)) => match journal::as_known_at(run, cut) {
+        (Some(cut), Some(t)) => match replay_at(run, cut, calibration) {
             Err(e) => ledger_failure(id, as_of, e),
-            Ok(k) => {
+            Ok((k, calibration)) => {
                 let records: Vec<Value> = k
                     .records
                     .iter()
@@ -1151,7 +1225,7 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                         })
                     })
                     .collect();
-                let result = json!({
+                let mut result = json!({
                     "kind": "report",
                     "run": call.args[0],
                     "as_known_at": t,
@@ -1159,6 +1233,11 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                     "head": k.head.0.to_string(),
                     "records": records,
                 });
+                if let Some(calibration) = calibration {
+                    result["calibration"] = calibration_claim(&calibration);
+                    result["observation_source"] = json!("caller_supplied");
+                    result["admission_verified"] = json!(false);
+                }
                 envelope(id, as_of, ExitCode::Ok, Some(result))
             }
         },

@@ -291,6 +291,9 @@ gaps and how to build and verify the current edition.
 >   The score is the exact CRPS of its empirical distribution. Historical follow-up commands keep the
 >   observation cut. The triage list keeps a forecast pending until its declared vintage has one
 >   unambiguous observation.
+> - **BD-018** exposes [historical calibration](#replay-a-calibration-at-a-historical-cut) through
+>   `fwaste replay <run> --as-known-at <t> --calibrate <file>`. The M0 exercise checks the
+>   earlier cut after a correction. The M1 exit gate remains open.
 > - **BD-013** (claim model) is in progress. A claim cannot exist without an evidence class and a basis (REF-210),
 >   and its value is read only together with them and its five-dimension knowledge state. Quantity sets intersect
 >   only jointly valid members, return the set when asked for a point (REF-230), and show contradictions rather
@@ -351,7 +354,7 @@ gaps and how to build and verify the current edition.
 >     a certified enclosure when the decimal does not terminate). A bare ton, a stateless volume, a change of mass
 >     basis or a mass ↔ volume conversion without a density is refused. `fwaste robot-docs units` lists the units,
 >     qualifiers and examples;
->   - `fwaste replay <run> [--as-known-at <t>]`;
+>   - `fwaste replay <run> [--as-known-at <t>] [--calibrate <file>]`;
 >   - `fwaste receipt export <run> --out <dir> --plan` checks the committed journal and payloads, then shows the
 >     destination, head, receipt count, expired payloads and any torn tail without creating a directory. Choose an
 >     absent or empty directory outside the run. Drop `--plan` to export the current committed prefix and have it
@@ -1268,6 +1271,50 @@ the earlier claim’s evidence must remain reproducible.
 For the closure audit keep both GATE-LEDGER-01 scenarios, `e2e:bd-016` and
 `e2e:bd-202`, and each prerequisite’s own evidence. A local run exercises the
 commands and offline checks. Only an authorized runner can sign the record.
+
+### Replay a calibration at a historical cut
+
+Use a local Sim ledger with read access to both replay and forecast show.
+The [monthly example](tests/e2e/gate-data-02/monthly.json) supplies synthetic
+observations in the order the operator learned them. Set `run` to an existing
+ledger directory. The command opens no writer.
+
+```bash
+series=tests/e2e/gate-data-02/monthly.json
+for cut in 2027-04-15T00:00:00Z 2027-06-15T00:00:00Z; do
+  fwaste replay "$run" --as-known-at "$cut" --calibrate "$series" |
+    jq '.result.calibration | {cut, ledger_head, snapshot_digest, sample_count,
+      total, exact_mean, mean_lo, mean_hi}'
+done
+```
+
+| Information available | January–March total | Monthly mean |
+|---|---:|---:|
+| April 15 | 3,300 t | 1,100 t |
+| June 15 | 4,300 t | 1,433.333333333333 to 1,433.333333333334 t |
+
+The revised January figure was published on April 10 but first obtained on
+May 20 at 00:01 UTC. It cannot enter the April result. The later unadmitted
+February row cannot replace the accepted value with zero. April belongs to
+validation and contributes nothing to either mean.
+
+Each observation states its source, entity, measurand, valid dates, publication
+and knowledge dates, vintage, decimal value, unit, basis, source digest and
+admission flag. Use one series, increasing vintages per interval, nondecreasing
+knowledge times and half-open windows. A row spanning both windows yields
+FWASTE-REF-207. Inserting a backdated row into the history yields FWASTE-REF-208.
+The JSON input is limited to 8 MiB. Its source and admission flags are supplied
+by the caller. The result marks `admission_verified` false.
+
+Read the total and mean bounds with the `source`, `entity`, `measurand` and
+`basis` in `result.calibration`. The evidence records how the summary was
+derived. Its knowledge state is Estimated, even when the supplied amounts
+give an exact mean. The arithmetic cannot establish the accuracy of the
+underlying tickets.
+
+The local M0 exercise runs with `bash tests/e2e/gate-data-02/bd-018.sh`.
+It checks six ledger steps, fifteen replay steps and fifteen triage steps.
+Only a separately verified M1 run can satisfy GATE-DATA-02.
 
 ### Check a forecast-backed claim after a breach
 

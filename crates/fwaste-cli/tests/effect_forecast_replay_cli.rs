@@ -7,6 +7,8 @@
 //! Every invocation verifies `FMT-ENV-1`, `envelope_schema()`, `GATE-CLAIM-01` (`claimcheck`), and emits a
 //! canonical `ADR-VER-04` line validated by `fwaste_verify::e2e::check_steps`.
 
+#[path = "cli/calibration.rs"]
+mod calibration;
 #[path = "support/cli_step.rs"]
 mod cli_step;
 #[path = "cli/monitored.rs"]

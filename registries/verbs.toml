@@ -1212,7 +1212,7 @@ words = ["replay"]
 milestone = "M0"
 section = "13.4"
 args = ["run"]
-flags = ["--as-known-at <t>"]
+flags = ["--as-known-at <t>", "--calibrate <file>"]
 
 [[verb]]
 id = "replay.diff"

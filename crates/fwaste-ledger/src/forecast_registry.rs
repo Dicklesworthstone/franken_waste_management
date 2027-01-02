@@ -866,6 +866,16 @@ pub fn known_at_with_root(
     cut: TxTime,
 ) -> Result<(StateRoot, Vec<ForecastView>), LedgerError> {
     let k = journal::as_known_at(ledger, cut)?;
+    Ok((k.head, views_in_prefix(ledger, &k)?))
+}
+
+/// Materialize a prefix already checked by the journal. The caller can bind
+/// other evidence to that same sequence even if another commit shares its cut.
+pub(crate) fn views_in_prefix(
+    ledger: &Path,
+    k: &journal::KnownAt,
+) -> Result<Vec<ForecastView>, LedgerError> {
+    let cut = k.cut;
     let mut out: Vec<ForecastView> = Vec::new();
     for (b, root) in &k.records {
         match b.kind {
@@ -906,7 +916,7 @@ pub fn known_at_with_root(
             _ => {}
         }
     }
-    Ok((k.head, out))
+    Ok(out)
 }
 
 /// Who a prospective claim is made to.

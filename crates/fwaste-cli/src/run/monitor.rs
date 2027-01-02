@@ -12,12 +12,15 @@ use sha2::{Digest as _, Sha256};
 use std::path::Path;
 
 /// Check both grants before opening even the first file.
-pub(super) fn authorize_read(mut auth: AuthzRequest<'_>) -> Result<(), AuthzRefusal> {
-    auth.verb = "forecast.monitor";
+pub(super) fn authorize_read(
+    mut auth: AuthzRequest<'_>,
+    verb: &'static str,
+) -> Result<(), AuthzRefusal> {
+    auth.verb = verb;
     auth.action_class = classify_verb(auth.verb, false).ok_or_else(|| {
         AuthzRefusal::new(
             authz_codes::REF_WORLD_DISALLOWS,
-            "forecast.monitor is unclassified by authz".to_owned(),
+            format!("{verb} is unclassified by authz"),
         )
     })?;
     authorize_call(&auth)
