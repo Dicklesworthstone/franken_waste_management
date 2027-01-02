@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-033 · BD-038 · Exercise missing and substituted site data | Compare authorized previews with reads before and after a wrong file arrives. Verify state-only changes leave the federal export identical and repeated activity rows prevent publication even with a fresh pin. |
 | Unreleased | 2027-01-01 UTC | BD-240 · Keep the paused wheel track still | Reserve space for two diesel digits on the desktop compactor. Check the initial gauge before scripts run so a change through 10 gal/h cannot resize the track. |
 | Unreleased | 2027-01-01 UTC | BD-230 · Verify the exact bootstrap exercise | Compare the two reversal graphs by counting market blocks in Rust. Reconstruct both diagnostic replies and the intervening refusal before crediting the signed log. Leave the 200-draw decision alone. |
 | Unreleased | 2027-01-01 UTC | BD-227 · BD-230 · Verify the requested tail | Refuse an unavailable exact calculation even when its notice matches the supplied digest. Keep the 200 draws, outcome and fallback available for separate review. |

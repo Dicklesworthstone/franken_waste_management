@@ -779,8 +779,21 @@ fn evidence_plans_preserve_usage_cuts_conflict_witnesses_and_recovery() {
     permit(dir, &["site.show", "set.show", "twin.link.review"]);
     let files = state::flags();
     let site = ["site", "show", "2000001", "--set"];
+    for (step, at, flag) in [
+        ("absent-index", 1, "--index"),
+        ("absent-cards", 5, "--cards"),
+    ] {
+        let mut missing = files.clone();
+        missing[at] = "unknown.json".into();
+        let result = preview(dir, step, &site, &missing, 5);
+        assert_eq!(result.refusals[0].code, "FWASTE-REF-253");
+        assert!(why(&result).contains(flag));
+        assert!(result.result.is_none() && result.receipts.is_empty());
+    }
+    // Receiving the wrong file at that same path must switch both reads to verification failure.
+    fs::copy(&files[5], dir.join("unknown.json")).unwrap();
     for (step, at, value, exit, code) in [
-        ("absent", 1, "unknown.json", 8, "FWASTE-REF-530"),
+        ("substituted-index", 1, "unknown.json", 8, "FWASTE-REF-530"),
         ("wrong-index", 3, files[7].as_str(), 8, "FWASTE-REF-530"),
         ("wrong-cards", 7, files[3].as_str(), 8, "FWASTE-REF-530"),
         ("too-early", 9, "2020-01-01T00:00:00Z", 5, "FWASTE-REF-253"),

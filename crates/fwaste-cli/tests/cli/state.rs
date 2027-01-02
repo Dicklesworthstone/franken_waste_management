@@ -1241,12 +1241,13 @@ fn an_export_holds_the_federal_filing_and_nothing_of_the_states() {
     let latest = latest.last_mut().unwrap();
     latest["disposed"]["on"] = json!("2025-10-01");
     latest["disposed"]["lo_t"] = json!("530.000000");
-    for r in latest["records"].as_array_mut().unwrap() {
+    let records = latest["records"].as_array_mut().unwrap();
+    for (i, r) in records.iter_mut().enumerate() {
         r["amount"] = json!("12345");
         r["limit"] = json!("67890");
         r["record"] = json!("99-ZZ-9999 Another name");
         r["measured_on"] = json!("2025-10-01");
-        r["row"] = json!(77);
+        r["row"] = json!(77 + i);
     }
     for r in latest["roles"].as_array_mut().unwrap() {
         r["name"] = json!("Somebody Else Inc");
@@ -1276,6 +1277,26 @@ fn an_export_holds_the_federal_filing_and_nothing_of_the_states() {
         seen(changed.to_str().unwrap()),
         "the facts did change"
     );
+
+    // Even an excluded activity row must be distinct. A fresh pin cannot authorize its reuse.
+    let versions = other["sites"]["2000004"].as_array_mut().unwrap();
+    let rows = &mut versions.last_mut().unwrap()["records"];
+    assert_ne!(rows[0]["row"], rows[1]["row"]);
+    rows[1]["row"] = rows[0]["row"].clone();
+    std::fs::write(&changed, to_canonical_bytes(&other).unwrap()).unwrap();
+    let bad = dir.0.join("duplicate.json");
+    let (exit, env) = export(
+        "export-reused-row",
+        "hh:2000004",
+        &bad,
+        changed.to_str().unwrap(),
+        LATER,
+    );
+    assert_eq!(exit, 8, "{}", why(&env));
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-530");
+    assert!(env.result.is_none() && env.receipts.is_empty());
+    assert!(!bad.exists());
+    assert_eq!(std::fs::read(&again).unwrap(), bytes);
 }
 
 #[test]
