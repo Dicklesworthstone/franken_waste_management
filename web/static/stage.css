@@ -853,6 +853,10 @@
   .stage-strip .when {
     min-width: 19rem;
   }
+  /* Keep the adjacent wheel track still as diesel crosses 10 gal/h. */
+  #pack [data-fuel] {
+    min-width: 10ch;
+  }
   .stage-strip .keys {
     grid-column: 2;
     margin-top: -0.35rem;

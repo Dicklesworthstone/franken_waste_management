@@ -995,6 +995,16 @@ const JOBS: Record<string, () => Promise<void>> = {
     const page = await open("/", { javaScriptEnabled: false });
     assert.equal(await text(page, ".console [data-word]"), "It depends");
     for (const id of TWINS) assert(await page.locator(`#${id} .scene img`).isVisible(), id);
+    // The diesel gauge shares the desktop row with the wheel track. Check its
+    // initial reading has room for a second digit before the engine starts.
+    const reserved = await page.locator("#pack [data-fuel]").evaluate((gauge) => {
+      const label = document.createRange();
+      label.selectNodeContents(gauge);
+      const oneDigit = label.getBoundingClientRect().width;
+      label.setEnd(gauge.firstChild!, 1);
+      return gauge.getBoundingClientRect().width >= oneDigit + label.getBoundingClientRect().width;
+    });
+    assert.ok(reserved, "the diesel gauge would resize the wheel track at 10 gal/h");
     // What the build wrote is the engine's answer already.
     assert.match(await text(page, "#storm [data-word]"), /m³ short/);
     assert.match(await text(page, "#space [data-word]"), /^\+/);

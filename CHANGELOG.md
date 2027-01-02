@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-240 · Keep the paused wheel track still | Reserve space for two diesel digits on the desktop compactor. Check the initial gauge before scripts run so a change through 10 gal/h cannot resize the track. |
 | Unreleased | 2027-01-01 UTC | BD-230 · Verify the exact bootstrap exercise | Compare the two reversal graphs by counting market blocks in Rust. Reconstruct both diagnostic replies and the intervening refusal before crediting the signed log. Leave the 200-draw decision alone. |
 | Unreleased | 2027-01-01 UTC | BD-227 · BD-230 · Verify the requested tail | Refuse an unavailable exact calculation even when its notice matches the supplied digest. Keep the 200 draws, outcome and fallback available for separate review. |
 | Unreleased | 2027-01-01 UTC | BD-201 · Compare an installed M0 candidate | Check 22 approved exits with both installed readers. Replay the reviewed command, withdraw an early exit, replace an approval and expire a signer. Retain a private, independently readable log. |
