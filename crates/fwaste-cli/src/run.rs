@@ -12,6 +12,7 @@
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
 mod monitor;
+mod read_review;
 mod recovery;
 pub(crate) use recovery::{ReadContext, context_action, option as push_option, repeat_action};
 pub(crate) mod w0;
@@ -689,8 +690,10 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         && ["--calibrate", "--calibration-pin", "--ledger-root"]
             .iter()
             .any(|f| call.has(f));
+    let review_read = (globals.plan || call.has("--read-pin")) && read_review::applies(&call);
     if globals.plan
         && !matches!(verb.id, "quote.special" | "forecast.monitor")
+        && !review_read
         && !calibration
         && !reference
         && !material_output
@@ -784,6 +787,9 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         out = context.finish(out);
     }
     w0::bind_recovery(&mut out, context, reference);
+    if review_read {
+        out = read_review::finish(&call, context, world, out);
+    }
     stamp(out, world, principal_opt, mandate_id)
 }
 

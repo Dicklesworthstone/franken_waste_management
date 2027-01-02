@@ -611,6 +611,19 @@ a density claim returns `FWASTE-REF-906`. A grant limited to `units.convert` get
 action. If it also permits `robot-docs.units`, the command opens the units guide with the
 original caller, grant and cutoff. The CLI checks the grant again when you run the command.
 
+Append `--plan` to `gate status`, `effect status`, `replay diff`, `forecast show`
+or `forecast leaderboard`. A successful preview includes `result.plan.read_pin`.
+Run `next_actions[0].argv` as individual arguments after checking the inputs.
+
+```bash
+fwaste gate status --milestone M0 --plan |
+  jq '{review: .result.plan, retry: .next_actions[0].argv}'
+```
+
+The command carries `--read-pin` and checks current access. If the result changes,
+review the new preview before adopting another pin. A successful review of a gate
+inventory can still say `closable: false`. No review grants write access.
+
 After a successful receipt export, `result.bundle` names the copy that was verified. The
 check command prefixes a leading dash with `./` so the verifier reads a path. For a name
 such as `record <batch1>`, the response gives a human action because the wire format

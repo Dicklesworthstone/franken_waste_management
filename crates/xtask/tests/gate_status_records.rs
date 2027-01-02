@@ -159,7 +159,6 @@ fn with_selection(
     trust: &str,
     selected: Option<&Path>,
 ) -> (u8, Value) {
-    let started = Instant::now();
     let mut argv: Vec<String> = [
         "gate",
         "status",
@@ -177,24 +176,33 @@ fn with_selection(
         argv.extend(["--selected".to_owned(), path.to_str().unwrap().to_owned()]);
     }
     argv.push("--json".into());
-    // The clock the binary reads.
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    let env = fwaste_cli::run(&argv, TxTime::from_unix_seconds(now));
-    let bytes = env
-        .to_canonical_bytes()
-        .expect("the envelope passes its own check");
-    let exit = env.exit.code();
+    let env = gate_call(step, &argv);
     let mut verify_args = vec!["gates".to_string()];
     verify_args.extend_from_slice(&argv[2..argv.len() - 1]);
     let (offline, rc) = fwaste_verify::cli(&verify_args);
-    assert_eq!(rc, i32::from(exit), "{step}");
+    assert_eq!(rc, i32::from(env.exit.code()), "{step}");
     assert_eq!(offline.result, env.result, "{step}");
     assert_eq!(offline.refusals, env.refusals, "{step}");
     offline
         .to_canonical_bytes()
         .expect("valid verifier envelope");
+    (
+        env.exit.code(),
+        serde_json::from_slice(&env.to_canonical_bytes().unwrap()).unwrap(),
+    )
+}
+
+fn gate_call(step: &str, argv: &[String]) -> fwaste_wire::envelope::Envelope {
+    let started = Instant::now();
+    // The clock the binary reads.
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let env = fwaste_cli::run(argv, TxTime::from_unix_seconds(now));
+    let bytes = env
+        .to_canonical_bytes()
+        .expect("the envelope passes its own check");
+    let exit = env.exit.code();
     println!(
         "\n{}",
         json!({
@@ -211,7 +219,7 @@ fn with_selection(
             "next_actions": env.next_actions.iter().map(|n| json!({"kind": n.kind, "why":n.why, "argv": n.argv})).collect::<Vec<_>>(),
         })
     );
-    (exit, serde_json::from_slice(&bytes).unwrap())
+    env
 }
 
 /// Specify the approved inputs separately, before opening a signed result.
@@ -354,6 +362,32 @@ fn recheck_the_approved_signer_against_the_supplied_trust_intervals() {
         with_selection(name, "M3", &alternate, trust, Some(&path))
     };
     assert_eq!(test("new-authorized", &new, &trust).0, 0);
+    let approved = d.0.join("new-authorized");
+    let request = [
+        "gate",
+        "status",
+        "--milestone",
+        "M3",
+        "--records",
+        alternate.to_str().unwrap(),
+        "--trust",
+        &trust,
+        "--selected",
+        approved.to_str().unwrap(),
+        "--plan",
+    ]
+    .map(str::to_owned);
+    let preview = gate_call("review-signed", &request);
+    assert!(preview.ok && preview.receipts.is_empty() && preview.plan_digest.is_none());
+    let plan = &preview.result.as_ref().unwrap()["plan"];
+    assert_eq!(plan["closable"], true);
+    assert_eq!(plan["selection_checked"], true);
+    assert_eq!(plan["records_checked"], true);
+    assert_eq!(plan["due_exit_rows_with_record"], 2);
+    let read = &preview.next_actions[0].argv[1..];
+    let repeat = gate_call("repeat-signed", read);
+    assert!(repeat.ok);
+    assert_eq!(repeat.result.unwrap()["closable"], true);
     assert_eq!(test("old-approval", &original, &trust).0, 8);
     // The two signatures cover identical bodies. Supply the correct replacement
     // record id but with approval for the old signer.
@@ -374,6 +408,19 @@ fn recheck_the_approved_signer_against_the_supplied_trust_intervals() {
     assert_eq!(expired["result"]["selection"]["missing"], json!([b.id]));
     assert_eq!(expired["result"]["rejected"][0]["dir"], "same");
     assert_eq!(expired["result"]["due_exit_rows_with_record"], 1);
+    // Change the contents at the original path after preview. Both paths
+    // must withhold the invalid signature and report which exit is missing.
+    std::fs::write(&trust, policy.to_string()).unwrap();
+    for (step, args) in [
+        ("review-retired", request.as_slice()),
+        ("repeat-retired", read),
+    ] {
+        let failure = gate_call(step, args);
+        assert_eq!(failure.exit.code(), 8);
+        assert_eq!(failure.refusals[0].code, "FWASTE-REF-536");
+        assert_eq!(failure.result.as_ref(), Some(&expired["result"]));
+        assert!(failure.receipts.is_empty() && failure.plan_digest.is_none());
+    }
 }
 
 #[test]

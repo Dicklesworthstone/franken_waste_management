@@ -448,7 +448,7 @@ words = ["effect", "status"]
 milestone = "M0"
 section = "13.4"
 args = ["key"]
-flags = ["--run <dir>"]
+flags = ["--run <dir>", "--read-pin <digest>"]
 
 [[verb]]
 id = "evidence.price"
@@ -535,7 +535,7 @@ id = "forecast.leaderboard"
 words = ["forecast", "leaderboard"]
 milestone = "M0"
 section = "11.3"
-flags = ["--model <id>", "--run <dir>", "--vintage <v>", "--as-known-at <t>"]
+flags = ["--model <id>", "--run <dir>", "--vintage <v>", "--as-known-at <t>", "--read-pin <digest>"]
 
 [[verb]]
 id = "forecast.monitor"
@@ -566,14 +566,14 @@ words = ["forecast", "show"]
 milestone = "M0"
 section = "11.3"
 args = ["run"]
-flags = ["--forecast <key>", "--as-known-at <t>"]
+flags = ["--forecast <key>", "--as-known-at <t>", "--read-pin <digest>"]
 
 [[verb]]
 id = "gate.status"
 words = ["gate", "status"]
 milestone = "M0"
 section = "50.4"
-flags = ["--milestone <m>", "--records <dir>", "--trust <file>", "--selected <jsonl>"]
+flags = ["--milestone <m>", "--records <dir>", "--trust <file>", "--selected <jsonl>", "--read-pin <digest>"]
 
 [[verb]]
 id = "geo.snapshot.list"
@@ -1219,7 +1219,7 @@ id = "replay.diff"
 words = ["replay", "diff"]
 milestone = "M0"
 section = "13.4"
-flags = ["--a <dir>", "--b <dir>", "--as-known-at <t>"]
+flags = ["--a <dir>", "--b <dir>", "--as-known-at <t>", "--read-pin <digest>"]
 
 [[verb]]
 id = "robot-docs"

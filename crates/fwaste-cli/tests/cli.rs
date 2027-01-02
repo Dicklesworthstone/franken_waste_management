@@ -29,6 +29,8 @@ mod geo;
 mod link_review;
 #[path = "cli/links.rs"]
 mod links;
+#[path = "cli/read_review.rs"]
+mod read_review;
 #[path = "cli/receipt_plan.rs"]
 mod receipt_plan;
 #[path = "cli/register.rs"]
