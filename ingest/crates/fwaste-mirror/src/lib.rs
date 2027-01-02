@@ -261,6 +261,9 @@ fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelop
                 ("mirror.read", codes::REF_QUARANTINED) => {
                     "Run fwaste-mirror quarantine on the same store and cut. Inspect the schema and revalidate the parser before reading this release."
                 }
+                ("mirror.twin-parse-ca", codes::REF_QUARANTINED) => {
+                    "Check the original SWIS activity export and any RDRS file. Verify column names, ZIP Code boundaries and row widths before rerunning fwaste-mirror twin-parse-ca."
+                }
                 ("mirror.read", codes::REF_SEMANTIC_DRIFT) => {
                     "Run fwaste-mirror quarantine on the same store and cut. Review the semantic change and rerun the sentinel."
                 }
@@ -847,10 +850,16 @@ fn cmd_check_gate_data_03(args: &[String]) -> IngestResult<(String, Value)> {
     let swis_bytes = encode_utf16le_no_bom(swis_csv);
     let swis_strict_failed = strict_parse_swis(&swis_bytes).is_err();
     let swis_ok = parse_swis_with_dialect(&swis_bytes)?;
+    let activity = "ZIP Code.Reporting Agency Legal Name,County,\r\n\
+                    \"01234\".\"Example Agency, Inc.\",\"Example\",\r\n";
+    let joined = parse_swis_with_dialect(&encode_utf16le_no_bom(activity))?;
     results.push(json!({
         "rule": DialectRuleId::SwisUtf16LeShiftedHeader.as_str(),
-        "strict_failed": swis_strict_failed,
+        "strict_failed": swis_strict_failed && strict_parse_swis(activity.as_bytes()).is_err(),
         "dialect_passed": swis_ok.header_shift_repaired
+            && joined.header_shift_repaired && joined.rows.first().is_some_and(|row|
+                row.get("ZIP Code").map(String::as_str) == Some("01234")
+                && row.get("Reporting Agency Legal Name").map(String::as_str) == Some("Example Agency, Inc."))
             && swis_ok.rows.first().and_then(|r| r.get("County")).map(String::as_str) == Some("Riverside"),
     }));
 

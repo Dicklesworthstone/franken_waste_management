@@ -1,9 +1,12 @@
 """Private CalRecycle SWIS observations. Separate from the public federal stage and catalog."""
 import argparse
+from datetime import datetime
+from fractions import Fraction
 import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import sys
 import tomllib
 
@@ -57,6 +60,69 @@ def dispositions(records):
     if not result:
         refresh.incomplete("no SWIS disposal activities")
     return result
+
+
+def native_activity(row, snapshot):
+    """Project one pinned SWIS disposal row without floating point or unit assumptions."""
+    item = {k: v.strip() for k, v in row.items()}
+    record = dict(swis_number=item["SWIS Number"], site_name=item["Site Name"], activity=item["Activity"],
+                  status=item["Activity Operational Status"], county=item["County"], header_shift_repaired=True,
+                  valid_from=snapshot["valid_from"], known_from=snapshot["known_from"], source_snapshot=snapshot["id"])
+    for key, name in (("frs_id", "EPA Federal RegistryID"), ("closure_basis", "Cease Operation Type")):
+        if item[name]:
+            record[key] = item[name]
+    if item["Latitude"] and item["Longitude"]:
+        record["location"] = {k: round(Fraction(item[v]) * 1_000_000)
+                              for k, v in (("lat_e6", "Latitude"), ("lon_e6", "Longitude"))}
+    if item["Remaining Capacity Date"]:
+        record["measured_on"] = california.measurement_date(item["Remaining Capacity Date"])[0]
+    if item["Cease Operation"]:
+        year = datetime.strptime(item["Cease Operation"], "%m/%d/%Y").year
+        if year > 2200:
+            record["closure_missing"] = (f"refused: FWASTE-REF-905: closure year {year} exceeds 2200 "
+                                         "(extrapolation sentinel, never a calendar closure date)")
+        elif year < 1900:
+            record["closure_missing"] = f"usage: closure year {year} precedes 1900"
+        else:
+            record["closure_year"] = year
+
+    unit, remaining = item["Capacity UoM"], item["Remaining Capacity"]
+    if unit == "Cubic Yards":
+        for key, name in (("remaining_capacity_cy", "Remaining Capacity"),
+                          ("permitted_capacity_cy", "Max Permit Capacity")):
+            value = item[name]
+            if value:
+                if not re.fullmatch(r"(0|[1-9][0-9]*)(\.[0-9]{1,18})?", value):
+                    refresh.drift("noncanonical SWIS cubic-yard amount")
+                record[key] = value
+    if not remaining:
+        record["capacity_missing"] = "the state gives no remaining capacity"
+    elif not unit:
+        record["capacity_missing"] = f"the state gives {remaining} without a unit"
+    elif unit != "Cubic Yards":
+        record["capacity_missing"] = f'the state gives {remaining} in "{unit}"'
+    return record
+
+
+def compare_native(records, snapshot, result):
+    """Compare all fields in source order. Let only aggregate counts leave this function."""
+    try:
+        expected = [native_activity(row, snapshot) for _, row in records]
+    except payload.Refusal:
+        raise
+    except (ArithmeticError, KeyError, ValueError):
+        refresh.drift("unrecognized SWIS disposal field")
+    keys = {(r["swis_number"], r["activity"]) for r in expected}
+    if not keys or len(keys) != len(expected) or any(not all(k) for k in keys):
+        refresh.drift("missing or repeated SWIS disposal activity key")
+    volumes = sum("remaining_capacity_cy" in r for r in expected)
+    report = dict(adapter="ca.calrecycle_swis_rdrs", swis_count=len(expected),
+                  with_capacity=volumes, swis_records=expected, rdrs_years=None)
+    admission.require(admission.canonical(result) == admission.canonical(report),
+                      "installed SWIS adapter disagrees with the isolated activity export")
+    return dict(activities=len(expected), with_capacity_cy=volumes,
+                with_measurement_date=sum("measured_on" in r for r in expected),
+                excluded_closure_years=sum("closure_missing" in r for r in expected))
 
 
 def differences(before, after):

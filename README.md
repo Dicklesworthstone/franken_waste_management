@@ -1729,6 +1729,27 @@ SWIS replay. Each root must preserve the relative WARC and CDX paths listed in
 `evidence/bootstrap/BD-000/WARC.sha256`. The isolated replay compares the
 five export headers and activity changes with the original observation.
 
+### Check the California activity export
+
+The `swis-isolated` replay reads each activity file back by snapshot ID at its
+original cut. It checks the payload and store digests, then runs the installed
+`fwaste-mirror twin-parse-ca` and compares every disposal activity with a
+separate Python reader. Keep the entire work directory private, including
+`activity.bin` under each numbered observation.
+
+Look under `observations[].native` in `receipt.json` for the number of
+activities, the counts with a remaining volume in cubic yards and a measurement
+date, and the count of excluded closure years. A rate or a mass cannot fill a
+volume field. The comparison keeps zero distinct from a missing amount and
+excludes extrapolated years beyond 2200 from calendar dates.
+
+An export can join ZIP Code and Reporting Agency Legal Name with a period.
+The adapter splits only that boundary and marks the repair. A misplaced
+separator, duplicate heading or inconsistent width returns `FWASTE-REF-254`.
+Keep the original and check the export before retrying. To exercise all nine
+dialect rules and the SWIS repair and recovery on synthetic data, run
+`bash tests/e2e/gate-data-03/bd-005.sh`.
+
 On failure, keep the download directory and private Wget logs for inspection.
 Use a new directory for the next attempt. An incomplete download cannot stand
 in for zero facilities. Treat a store without a completed receipt as unfinished.

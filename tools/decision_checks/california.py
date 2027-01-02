@@ -54,7 +54,8 @@ def activity_cells(line, index, width):
     return cells
 
 
-def parse_activity(body):
+def disposal_rows(body):
+    """Keep the source strings for exact comparisons with the installed adapter."""
     # The pinned CSV has a period instead of a comma at exactly one boundary
     # in the header AND each data record. Never repair periods inside fields.
     lines = body.decode("utf-16-le").splitlines()
@@ -66,8 +67,14 @@ def parse_activity(body):
         cells = activity_cells(line, i, len(fields))
         row = dict(zip(fields, cells, strict=True))
         if row["Activity Category"] == "Disposal":
-            records.append(dict(activity({k: row[v] for k, v in {**TEXT, **NUMBERS}.items()}), row=i))
+            records.append((i, row))
     return records, len(lines)-1
+
+
+def parse_activity(body):
+    records, count = disposal_rows(body)
+    fields = {**TEXT, **NUMBERS}
+    return [dict(activity({k: row[v] for k, v in fields.items()}), row=i) for i, row in records], count
 
 
 def saved(path, digest):

@@ -365,9 +365,13 @@ fn run_mirror_in(
 
     let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
     let mut h = Sha256::new();
-    if bead == "BD-003" {
+    if bead == "BD-003" || (bead == "BD-005" && step.starts_with("swis-")) {
         h.update(stdout.as_bytes());
-        println!("BD003-OUTPUT {step} {}", hex_lower(stdout.as_bytes()));
+        println!(
+            "{}-OUTPUT {step} {}",
+            bead.replace('-', ""),
+            hex_lower(stdout.as_bytes())
+        );
     } else {
         h.update(stdout.trim().as_bytes());
     }
@@ -1158,6 +1162,95 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(repeat, clean);
 }
 
+fn check_dialects(step: &str) {
+    let (code, reply) = run_mirror("GATE-DATA-03", "BD-005", step, &["check-gate-data-03"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["rule_count"], 9);
+    assert_eq!(reply["result"]["all_passed"], true);
+}
+
+#[test]
+fn cli_end_to_end_bd_005_swis_dialects() {
+    check_dialects("swis-rules");
+    let tmp = TempDir::new("swis");
+    let dir = tmp.path();
+    // Synthetic data only. Carry the source's joined field and trailing
+    // comma through the real state adapter, including a corrected export.
+    let header = concat!(
+        "SWIS Number,Site Name,Activity,Activity Category,Activity Operational Status,County,",
+        "ZIP Code.Reporting Agency Legal Name,EPA Federal RegistryID,Remaining Capacity,",
+        "Remaining Capacity Date,Max Permit Capacity,Capacity UoM,Cease Operation,",
+        "Cease Operation Type,Latitude,Longitude,"
+    );
+    let row = concat!(
+        "\"test-01\",\"Example, Inc.\",\"Landfill\",\"Disposal\",\"Active\",\"Example\",",
+        "\"00123\".\"Agency A.\",\"00111\",\"12.75\",\"1/31/2026\",\"20\",\"Cubic Yards\",",
+        "\"12/31/2080\",\"Estimated\",\"35.123456\",\"-119.25\","
+    );
+    let invoke = |step: &str, text: &str| {
+        fs::write(
+            dir.join("activity.bin"),
+            fwaste_ingest::dialects::encode_utf16le_no_bom(text),
+        )
+        .unwrap();
+        run_mirror_in(
+            "GATE-DATA-03",
+            "BD-005",
+            step,
+            &[
+                "twin-parse-ca",
+                "--swis",
+                "activity.bin",
+                "--source-snapshot",
+                "snap:example",
+                "--valid-from",
+                "2026-12-01",
+                "--known-from",
+                "2026-12-02T00:00:00Z",
+            ],
+            Some(dir),
+        )
+    };
+    let original = format!("{header}\r\n{row}\r\n");
+    let (code, reply) = invoke("swis-joined", &original);
+    assert_eq!(code, 0, "{reply}");
+    let record = &reply["result"]["swis_records"][0];
+    assert_eq!(record["header_shift_repaired"], true);
+    assert_eq!(record["frs_id"], "00111");
+    assert_eq!(record["remaining_capacity_cy"], "12.75");
+    assert_eq!(record["measured_on"], "2026-01-31");
+    let normal = row.replace("\".\"", "\",\"");
+    for (step, bad) in [
+        (
+            "swis-misplaced",
+            format!("{header}\n{}", normal.replacen("\",\"", "\".\"", 1)),
+        ),
+        (
+            "swis-duplicate",
+            format!("{header}Remaining Capacity,\n{row}\"0\","),
+        ),
+    ] {
+        let (code, err) = invoke(step, &bad);
+        assert_eq!(code, 4);
+        assert!(err["result"].is_null());
+        assert_eq!(err["refusals"][0]["code"], "FWASTE-REF-254");
+        let next = &err["next_actions"][0];
+        assert_eq!(next, &err["refusals"][0]["next"]);
+        assert_eq!(next["kind"], "human");
+        assert!(next["why"].as_str().unwrap().contains("twin-parse-ca"));
+    }
+    let corrected = format!(
+        "{}\n{normal}\n",
+        header.replace("Code.Reporting", "Code,Reporting")
+    );
+    let (code, mut final_reply) = invoke("swis-corrected", &corrected);
+    assert_eq!(code, 0);
+    let flag = &mut final_reply["result"]["swis_records"][0]["header_shift_repaired"];
+    assert_eq!(*flag, false);
+    *flag = true.into();
+    assert_eq!(final_reply, reply);
+}
+
 #[test]
 fn cli_end_to_end_gate_data_03_04_05_and_capture_report() {
     let tmp = TempDir::new("gates");
@@ -1168,15 +1261,7 @@ fn cli_end_to_end_gate_data_03_04_05_and_capture_report() {
     fs::write(&payload_file, b"site,tons\nS1,1234\n").unwrap();
 
     // GATE-DATA-03: all 9 dialect rules
-    let (c3, e3) = run_mirror(
-        "GATE-DATA-03",
-        "BD-005",
-        "check_dialects",
-        &["check-gate-data-03"],
-    );
-    assert_eq!(c3, 0);
-    assert_eq!(e3["result"]["rule_count"], 9);
-    assert_eq!(e3["result"]["all_passed"], true);
+    check_dialects("check_dialects");
 
     // GATE-DATA-04: all 6 planted semantic drifts
     let (c4, e4) = run_mirror(

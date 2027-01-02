@@ -13,6 +13,59 @@ import swis_refresh as swis
 
 
 class Isolated(unittest.TestCase):
+    def test_native_comparison_preserves_source_precision_and_missing_reasons(self):
+        snap = dict(id="snap:test", valid_from="2026-12-01", known_from="2026-12-02T01:02:03Z")
+        first = {"SWIS Number": "private", "Site Name": "Example", "Activity": "Landfill",
+                 "Activity Operational Status": "Active", "County": "A", "EPA Federal RegistryID": "00111",
+                 "Latitude": "35.1234565", "Longitude": "-118.3333335",
+                 "Capacity UoM": "Cubic Yards", "Remaining Capacity": "0.00",
+                 "Max Permit Capacity": "9007199254740993.25", "Remaining Capacity Date": "4/1/2026 12:00:00 AM",
+                 "Cease Operation": "7/20/2072", "Cease Operation Type": "Estimated"}
+        second = first | {"Activity": "Other", "Capacity UoM": "Tons", "Remaining Capacity": "40",
+                          "Remaining Capacity Date": "", "EPA Federal RegistryID": "", "Cease Operation": "1/1/4820"}
+        records = [(2, first), (3, second)]
+        base = dict(swis_number="private", site_name="Example", county="A", status="Active",
+                    known_from=snap["known_from"], valid_from=snap["valid_from"], source_snapshot=snap["id"],
+                    location=dict(lat_e6=35123456, lon_e6=-118333334), header_shift_repaired=True,
+                    closure_basis="Estimated")
+        volume = dict(base, activity="Landfill", remaining_capacity_cy="0.00", frs_id="00111",
+                      permitted_capacity_cy="9007199254740993.25", measured_on="2026-04-01", closure_year=2072)
+        other = dict(base, activity="Other", capacity_missing='the state gives 40 in "Tons"',
+                     closure_missing="refused: FWASTE-REF-905: closure year 4820 exceeds 2200 "
+                                     "(extrapolation sentinel, never a calendar closure date)")
+        report = dict(adapter="ca.calrecycle_swis_rdrs", swis_count=2, with_capacity=1,
+                      swis_records=[volume, other], rdrs_years=None)
+        expected = dict(activities=2, with_capacity_cy=1, with_measurement_date=1, excluded_closure_years=1)
+        self.assertEqual(swis.compare_native(records, snap, report), expected)
+        for change in [dict(header_shift_repaired=False), dict(header_shift_repaired=1), dict(frs_id="111"),
+                       dict(remaining_capacity_cy=0), dict(permitted_capacity_cy="9007199254740994"),
+                       dict(source_snapshot="snap:later"), dict(valid_from="2026-12-02"),
+                       dict(known_from="2026-12-02T01:02:02Z"), dict(measured_on="2026-04-02"),
+                       dict(location=dict(lat_e6=35123457, lon_e6=-118333334)), dict(county="B")]:
+            with self.subTest(change=change), self.assertRaises(payload.Refusal) as caught:
+                swis.compare_native(records, snap, dict(report, swis_records=[volume | change, other]))
+            self.assertEqual(caught.exception.code, 531)
+            self.assertNotIn("private", str(caught.exception))
+        for bad in ([other, volume], [volume], [volume, volume], [volume, dict(other, closure_year=4820)],
+                    [volume, dict(other, remaining_capacity_cy="40")], [volume, dict(other, capacity_missing="")]):
+            with self.assertRaises(payload.Refusal):
+                swis.compare_native(records, snap, dict(report, swis_records=bad))
+        for bad in (dict(with_capacity=True), dict(swis_count=1), dict(rdrs_years={}), dict(extra=True)):
+            with self.assertRaises(payload.Refusal):
+                swis.compare_native(records, snap, report | bad)
+        for bad in ([], records * 2, [(2, first | {"SWIS Number": ""})],
+                    [(2, first | {"Remaining Capacity": "01"})]):
+            with self.assertRaises(payload.Refusal) as caught:
+                swis.compare_native(bad, snap, report)
+            self.assertEqual(caught.exception.code, 254)
+        for unit, value, reason in [("", "35", "the state gives 35 without a unit"),
+                                    ("Cubic Yards", "", "the state gives no remaining capacity")]:
+            row = second | {"Capacity UoM": unit, "Remaining Capacity": value, "Latitude": "", "Cease Operation": ""}
+            parsed = swis.native_activity(row, snap)
+            self.assertEqual(parsed["capacity_missing"], reason)
+            self.assertFalse({"remaining_capacity_cy", "location", "closure_missing", "closure_year"} & parsed.keys())
+        self.assertEqual(swis.compare_native(records, snap, report), expected)
+
     def test_swis_reader_checks_scope_and_digest_before_accessing_exports(self):
         root = Path(tempfile.mkdtemp(prefix="fwaste-isolation-"))
         raw = admission.canonical({"scope": "counts"})

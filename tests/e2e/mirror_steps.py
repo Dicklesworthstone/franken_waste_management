@@ -10,7 +10,7 @@ import harness
 
 
 def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None, cause=None,
-             mirror=True, inventory=None, timeout=900, evidence=None, originals=None):
+             mirror=True, inventory=None, timeout=900, evidence=None, originals=None, as_of=None):
     argv = list(map(str, command))
     start = time.monotonic()
     code, out, _, expired = harness.run(argv, timeout)
@@ -40,6 +40,8 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
             f"{step} unexpected exit {code} or refusals {codes}")
     if not mirror:
         return env
+    if as_of is not None:
+        require(env.get("as_of") == as_of, f"{step} wrong response clock")
     return check_reply(step, argv, env, out, code, actions, refusal, source, cause)
 
 
