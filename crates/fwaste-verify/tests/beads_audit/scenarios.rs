@@ -57,7 +57,8 @@ impl Case {
             other => other,
         };
         assert_eq!(command, format!("e2e:{expected}"), "{script}");
-        let task = command.strip_prefix("e2e:").unwrap().to_uppercase();
+        // A letter after the number keeps its case: BD-140a.
+        let task = command.replacen("e2e:bd-", "BD-", 1);
         let mut approvals = json!({});
         let mut prerequisites = Vec::new();
         let mut commands = vec![command.to_string()];

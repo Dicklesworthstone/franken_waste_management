@@ -13,12 +13,17 @@ pub(super) struct Visit {
 }
 
 impl Visit {
+    /// The log as the harness writes it: every line ends in a line feed, the last one too.
+    fn transcript(&self) -> String {
+        self.lines.iter().map(|line| format!("{line}\n")).collect()
+    }
+
     pub(super) fn replay(&self) -> Result<usize, String> {
         // The verifier checks the entire inventory first, then requests each
         // capture in order. A tampered step must never select a reply.
         let mut lines = self.lines.iter();
         check_registered(
-            &self.lines.join("\n"),
+            &self.transcript(),
             &self.run,
             self.gate,
             &self.steps,
@@ -58,8 +63,11 @@ impl Visit {
             panic!("accepted {name} {field}");
         };
         if field == "/step" {
-            let expected = format!("step {} differs from the registered task", i + 1);
-            assert!(reason.starts_with(&expected), "{reason}");
+            assert!(
+                reason.starts_with(&format!("step {} (", i + 1))
+                    && reason.contains(") differs from the registered task"),
+                "{reason}"
+            );
         }
         self.lines[i] = original;
         if let Some(body) = old {
@@ -79,6 +87,6 @@ impl Visit {
             }
             relay.push('\n');
         }
-        println!("\n{relay}{}", self.lines.join("\n"));
+        print!("\n{relay}{}", self.transcript());
     }
 }

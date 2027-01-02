@@ -348,7 +348,7 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
         "duration_ms":u64::try_from(started.elapsed().as_millis()).unwrap(),
         "refusal_codes":[], "next_actions":[],
     });
-    transcript.push_str(&receipt.to_string());
+    writeln!(transcript, "{receipt}").unwrap();
     assert_eq!(check_steps(&transcript, &run), Ok(7));
     replay_checks::challenge(&transcript, &run, &outputs);
     // Exercise the actual relay even in a workspace test without an external runner.
@@ -364,7 +364,7 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
     std::fs::create_dir(&captures).unwrap();
     let relay = |case: &str, frames: &[String]| {
         let input = dir.0.join(case);
-        std::fs::write(&input, format!("{transcript}\n{}\n", frames.join("\n"))).unwrap();
+        std::fs::write(&input, format!("{transcript}{}\n", frames.join("\n"))).unwrap();
         Command::new("timeout")
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .env("FWASTE_E2E_RUN_ID", &run)
@@ -410,7 +410,7 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
         "{}",
         String::from_utf8_lossy(&accepted.stderr)
     );
-    assert_eq!(accepted.stdout, format!("{transcript}\n").as_bytes());
+    assert_eq!(accepted.stdout, transcript.as_bytes());
     let steps = expectations(&feed["steps"]).unwrap();
     assert_eq!(std::fs::read_dir(&captures).unwrap().count(), 7);
     assert_eq!(
@@ -420,7 +420,7 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
         }),
         Ok(7)
     );
-    println!("{transcript}");
+    print!("{transcript}");
     if std::env::var_os("FWASTE_E2E_RUN_ID").is_some() {
         println!("{}", frames.join("\n"));
     }

@@ -201,7 +201,8 @@ fn portable_examples_run_the_same_calculations_as_reviewed_files() {
     args[pin] = original;
     let path = args.iter().position(|&a| a == "--survey").unwrap() + 1;
     args[path] = "two surveys.json";
-    run("missing-survey", &args, 8);
+    let missing = run("missing-survey", &args, 5);
+    assert_eq!(missing.refusals[0].code, "FWASTE-REF-253");
     fs::write(
         dir.0.join(args[path]),
         examples["loads"]["text"].as_str().unwrap(),
@@ -246,7 +247,8 @@ fn portable_examples_run_the_same_calculations_as_reviewed_files() {
     args[pin] = original;
     let path = args.iter().position(|&a| a == "--network").unwrap() + 1;
     args[path] = "local network.json";
-    run("missing-roads", &args, 8);
+    let missing = run("missing-roads", &args, 5);
+    assert_eq!(missing.refusals[0].code, "FWASTE-REF-253");
     fs::write(
         dir.0.join(args[path]),
         examples["network"]["text"].as_str().unwrap(),
@@ -402,8 +404,8 @@ fn installed_site_investigation_follows_the_state_revision_without_rewriting_his
         assert!(mismatch.result.is_none());
         let path = format!("local {name}.json");
         files[flag(input) + 1] = path.clone();
-        let missing = run(&format!("missing-{name}"), &files, 8);
-        assert_eq!(missing.refusals[0].code, "FWASTE-REF-530");
+        let missing = run(&format!("missing-{name}"), &files, 5);
+        assert_eq!(missing.refusals[0].code, "FWASTE-REF-253");
         fs::write(dir.0.join(path), examples[name]["text"].as_str().unwrap()).unwrap();
     }
     assert_eq!(run("reopen-local-files", &files, 0).result, late.result);

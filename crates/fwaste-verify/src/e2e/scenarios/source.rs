@@ -494,7 +494,8 @@ mod tests {
             row["envelope_digest"] = json!(item.digest);
             rows.push(row.to_string());
         }
-        let replay = |rows: &[String]| scenario.check_log(&rows.join("\n"), "0123456789abcdef");
+        let replay =
+            |rows: &[String]| scenario.check_log(&(rows.join("\n") + "\n"), "0123456789abcdef");
         assert_eq!(replay(&rows), Ok(()));
         for (index, item) in cases.iter().enumerate() {
             let mut changed = rows.clone();

@@ -375,7 +375,7 @@ fn replay_cli_against_the_fraction_reference() {
     let outputs = packet["outputs"].as_array().unwrap();
     assert_eq!(steps.len(), 37);
     assert_eq!(outputs.len(), 37);
-    let transcript = lines.join("\n");
+    let transcript = lines.join("\n") + "\n";
     assert_eq!(transcript.lines().count(), 37);
     assert_eq!(
         fwaste_verify::e2e::check_steps(&transcript, &run).unwrap(),
@@ -403,7 +403,7 @@ fn replay_cli_against_the_fraction_reference() {
     assert_eq!(checked, Ok(37));
     assert!(captures.is_empty());
     reject_changed_responses(&packet, &run);
-    println!("\n{transcript}\n{relay}");
+    println!("\n{transcript}{relay}");
 }
 
 /// Corrupt original CLI outputs and give each edit a fresh, matching digest.
@@ -571,8 +571,9 @@ fn reject_changed_responses(packet: &Value, run: &str) {
         }
         let body = format!("{response}\n");
         row["envelope_digest"] = json!(format!("sha256:{:x}", Sha256::digest(body.as_bytes())));
-        let check = check_registered(&row.to_string(), run, "GATE-DECIDE-01", &expected, |_| {
-            Ok(format!("{row}\n{body}").into_bytes())
+        let log = format!("{row}\n");
+        let check = check_registered(&log, run, "GATE-DECIDE-01", &expected, |_| {
+            Ok(format!("{log}{body}").into_bytes())
         });
         let found = check.unwrap_err();
         assert!(found.contains(reason), "{name} {field}: {found}");
