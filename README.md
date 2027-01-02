@@ -550,6 +550,11 @@ place of `--set` to see the source rows and earlier comparison. Neither reading 
 a single physical capacity. The [state records guide](docs/state-records.md) follows the
 filings through to the named parties and the evidence needed to resolve a disagreement.
 
+When reading local files, keep both pins from the reviewed release. A missing
+index or state file with a valid pin gives exit 5 and `FWASTE-REF-253`. Import
+that file and retry the same command. Links and changed bytes give exit 8
+and `FWASTE-REF-530`. Check the source before replacing a pin.
+
 Try adding [`--threshold-st 507`](docs/state-records.md#test-a-capacity-requirement)
 to both reads. Look at `state_evidence.comparison.threshold`. In the second
 reading the federal upper bound displays as 507 short tons, yet the unrounded

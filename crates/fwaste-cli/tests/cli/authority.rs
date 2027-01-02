@@ -52,6 +52,80 @@ fn ask(dir: &Path, step: &str, words: &[&str], flags: &[String], want: i32) -> E
 }
 
 #[test]
+fn an_imported_pair_is_missing_until_it_arrives_and_must_still_match_both_pins() {
+    let author = fresh("site-author");
+    let guest = fresh("site-reviewer");
+    let mut files = state::flags();
+    let index = fs::read(&files[1]).unwrap();
+    let cards = fs::read(&files[5]).unwrap();
+    files[1] = "pilot index.json".into();
+    files[5] = "state evidence.json".into();
+    fs::write(author.0.join(&files[1]), &index).unwrap();
+    fs::write(author.0.join(&files[5]), &cards).unwrap();
+    permit(&author.0, &["site.show"]);
+    let preview = ask(
+        &author.0,
+        "plan-pair",
+        &["site", "show", "lmop:24", "--set", "--plan"],
+        &files,
+        0,
+    );
+    let action = &preview.next_actions[0];
+    let expected = follow(&author.0, "original-pair", action, &preview, 0);
+    assert!(!action.argv.iter().any(|a| a.contains('/')));
+    let retry = |name: &str, want: i32| follow(&guest.0, name, action, &preview, want);
+    permit(&guest.0, &["site.search"]);
+    assert_eq!(
+        retry("no-import-authority", 7).refusals[0].code,
+        "FWASTE-REF-301"
+    );
+    permit(&guest.0, &["site.show"]);
+    let absent = |name: &str, which: &str| {
+        let env = retry(name, 5);
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-253");
+        assert!(why(&env).contains(which));
+        assert!(env.result.is_none() && env.receipts.is_empty());
+    };
+    absent("need-index", "--index");
+    let mut wrong = files.clone();
+    wrong[3] = "sha256:bad".to_string();
+    let bad = ask(
+        &guest.0,
+        "malformed-before-import",
+        &["site", "show", "lmop:24", "--set", "--plan"],
+        &wrong,
+        8,
+    );
+    assert_eq!(bad.refusals[0].code, "FWASTE-REF-530");
+    fs::write(guest.0.join(&files[1]), &index).unwrap();
+    absent("need-state-release", "--cards");
+    let destination = guest.0.join(&files[5]);
+    fs::write(&destination, b"unverified").unwrap();
+    assert_eq!(
+        retry("substituted-evidence", 8).refusals[0].code,
+        "FWASTE-REF-530"
+    );
+    fs::write(&destination, &cards).unwrap();
+    assert_eq!(retry("verified-release", 0), expected);
+    fs::write(guest.0.join(&files[1]), b"different").unwrap();
+    assert_eq!(
+        retry("different-index", 8).refusals[0].code,
+        "FWASTE-REF-530"
+    );
+    fs::write(guest.0.join(&files[1]), &index).unwrap();
+    assert_eq!(retry("restored-index", 0), expected);
+    #[cfg(unix)]
+    {
+        fs::rename(&destination, guest.0.join("original cards")).unwrap();
+        std::os::unix::fs::symlink("not present", &destination).unwrap();
+        assert_eq!(
+            retry("dangling-release-link", 8).refusals[0].code,
+            "FWASTE-REF-530"
+        );
+    }
+}
+
+#[test]
 fn search_result_actions_need_permission_to_open_the_dated_filing() {
     let scratch = fresh("site-search-grant");
     let dir = &scratch.0;

@@ -19,17 +19,31 @@ use std::io::Read;
 use std::path::Path;
 
 pub(crate) fn pinned(path: &Path, pin: &str) -> Option<Vec<u8>> {
-    if !path.symlink_metadata().ok()?.is_file() {
-        return None;
+    read_pinned(path, pin).ok()
+}
+
+/// Distinguish a publication that has not arrived from a file that failed
+/// verification. Only a genuine initial absence with a well-formed pin is
+/// missing. A dangling link or a file that vanishes mid-read is not.
+pub(crate) fn read_pinned(path: &Path, pin: &str) -> Result<Vec<u8>, RefCode> {
+    let bad = RefCode::Ref530;
+    if !pin.strip_prefix("sha256:").is_some_and(|s| hex(s, 64)) || path.as_os_str().is_empty() {
+        return Err(bad);
+    }
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(RefCode::Ref253),
+        Ok(m) if m.is_file() => {}
+        _ => return Err(bad),
     }
     let mut bytes = Vec::new();
     File::open(path)
-        .ok()?
+        .map_err(|_| bad)?
         .take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
-        .ok()?;
+        .map_err(|_| bad)?;
     (bytes.len() as u64 <= MAX_FILE_BYTES && format!("sha256:{:x}", Sha256::digest(&bytes)) == pin)
         .then_some(bytes)
+        .ok_or(bad)
 }
 
 pub(crate) fn hex(s: &str, len: usize) -> bool {

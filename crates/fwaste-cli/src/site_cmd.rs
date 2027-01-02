@@ -73,7 +73,7 @@ fn valid_report(r: &Reporter) -> bool {
 
 fn load(path: &str, pin: &str) -> Result<Index, RefCode> {
     let bad = RefCode::Ref530;
-    let bytes = SITES.read(path, pin).ok_or(bad)?;
+    let bytes = SITES.required(path, pin)?;
     let index: Index = from_canonical_json(&bytes).map_err(|_| bad)?;
     if index.tier != "T1" || index.permitted_use != "internal_t1_lane" {
         return Err(RefCode::Ref250);
@@ -373,6 +373,18 @@ fn refused(verb: &str, as_of: &str, code: RefCode, why: &str) -> Envelope {
     env
 }
 
+fn missing_release(verb: &str, as_of: &str, why: &str) -> Envelope {
+    // A local import never grants access or establishes a replacement digest.
+    // An EPA catalog lookup cannot supply a missing pair of state cards.
+    let mut env = Refusal::new(RefCode::Ref253, why).envelope(verb, as_of);
+    let next = NextAction::human(why);
+    for r in &mut env.refusals {
+        r.next = next.clone();
+    }
+    env.next_actions = vec![next];
+    env
+}
+
 /// The federal index a call names, checked against the operator's pin, with the file and the pin.
 pub(crate) fn opened<'a>(
     call: &'a Call,
@@ -386,6 +398,7 @@ pub(crate) fn opened<'a>(
     let found = load(path, pin).map(|index| (index, path, pin));
     found.map_err(|code| {
         Box::new(match code {
+            RefCode::Ref253=>missing_release(verb,as_of,"Import the approved federal site index at --index and retry with the original --pin."),
             RefCode::Ref250 => refused(
                 verb,
                 as_of,
@@ -456,11 +469,17 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         (None, None) => None,
         (Some(file), Some(digest)) => {
             let loaded = STATE_CARDS
-                .read(file, digest)
-                .ok_or(RefCode::Ref530)
+                .required(file, digest)
                 .and_then(|bytes| twin_cmd::load(&bytes, &index));
             match loaded {
                 Ok(c) => Some((c, file, digest)),
+                Err(RefCode::Ref253) => {
+                    return missing_release(
+                        verb,
+                        as_of,
+                        "Import the approved state release at --cards and retry with the original --cards-pin.",
+                    );
+                }
                 Err(RefCode::Ref250) => {
                     return refuse(
                         RefCode::Ref250,

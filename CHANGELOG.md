@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-205 · BD-038 · [Distinguish missing site inputs](README.md#try-the-installed-cli-from-any-directory) | Identify an absent federal index or state release and retain the original pin. Keep damaged files, linked inputs and changed bytes on the verification path. |
 | Unreleased | 2027-01-01 UTC | BD-205 · BD-203 · [Reopen an offer on another machine](README.md#reopen-the-quote-on-another-machine) | Bind the original profile bytes, annual basis, time and caller to a printed read. Recheck authority and recompute the pin in the offline price readers. |
 | Unreleased | 2027-01-01 UTC | BD-205 · BD-014 · [Verify a delivered receipt directory](README.md#follow-a-milestone-refusal) | Print a path-free check with the digest of the exact manifest. Verify every committed receipt and reject additional files, missing rows and substitutions. |
 | Unreleased | 2027-01-01 UTC | BD-014 · BD-016 · [Reopen a reviewed report](README.md#follow-a-milestone-refusal) | Carry the resolved ledger, cutoff and caller into the printed action. Reauthorize and compare the answer before returning it. |

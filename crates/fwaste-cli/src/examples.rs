@@ -1,6 +1,7 @@
 //! Named, read-only inputs for the installed tour. The verbs parse the original
 //! file bytes through their normal entry points. No answer is embedded here.
-use crate::source_cmd::pinned;
+use crate::source_cmd::read_pinned;
+use fwaste_core::RefCode;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::path::Path;
@@ -48,10 +49,16 @@ impl Example {
 
     /// A local file and a named example both need the caller's exact pin.
     pub fn read(&self, path: &str, pin: &str) -> Option<Vec<u8>> {
+        self.required(path, pin).ok()
+    }
+
+    pub fn required(&self, path: &str, pin: &str) -> Result<Vec<u8>, RefCode> {
         if path == self.name {
-            (pin == self.pin()).then(|| self.text.as_bytes().to_vec())
+            (pin == self.pin())
+                .then(|| self.text.as_bytes().to_vec())
+                .ok_or(RefCode::Ref530)
         } else {
-            pinned(Path::new(path), pin)
+            read_pinned(Path::new(path), pin)
         }
     }
 }
