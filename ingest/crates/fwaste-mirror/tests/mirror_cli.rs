@@ -368,7 +368,11 @@ fn run_mirror_in(
     let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
     let mut h = Sha256::new();
     let handoff = bead == "BD-037" && dir.is_some();
-    if bead == "BD-003" || (bead == "BD-005" && step.starts_with("swis-")) || handoff {
+    if bead == "BD-003"
+        || (bead == "BD-005" && step.starts_with("swis-"))
+        || handoff
+        || (bead == "BD-140a" && dir.is_some())
+    {
         assert!(
             out.stderr.is_empty(),
             "{step}: unexpected mirror diagnostics"
@@ -788,6 +792,125 @@ fn cli_keeps_two_retrieval_days_at_a_single_release_cut() {
         assert_eq!(row["retrieval_time"], at);
         assert_eq!(row["valid_from"], &at[..10]);
     }
+}
+
+#[test]
+fn cli_end_to_end_bd_140a_holdout_tables() {
+    let tmp = TempDir::new("holdout-table");
+    let root = tmp.path();
+    // Synthetic counts. Include a facility with zero reported years and
+    // another whose own projection differs from the calculated column.
+    let table = "facility_name,remaining_capacity_cy,capacity_used_cy,facility_years,egle_years\n\
+        C,48,4,12,12\n\"A, North\",\"1,250\",100,8,13\nB,10,101,0,0\nTOTAL,\"1,308\",205,,\n";
+    let nc = "permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_tons_st,posted_tip_usd_per_st,owner_name\n\
+        P1,North,Fair,FY2024,124,128,$44,X\nP1,North,Fair,FY2025,\"1,230.50\",322,$0.00,X\n\
+        P2,East,Fair,FY2025,4.25,0.75,N/A,Y\n";
+    fs::write(root.join("table.csv"), table).unwrap();
+    fs::write(
+        root.join("altered.csv"),
+        table.replace("100,8,13", "100,7,13"),
+    )
+    .unwrap();
+    fs::write(root.join("nc.csv"), nc).unwrap();
+    fs::write(root.join("bad.csv"), nc.replace("322", "$322")).unwrap();
+    let invoke = |name: &str, args: &[&str]| {
+        let mut words = args.to_vec();
+        words.extend([
+            "--source-snapshot",
+            "snap:survey",
+            "--valid-from",
+            "2026-03-11",
+            "--known-from",
+            "2026-12-02T00:00:00Z",
+        ]);
+        run_mirror_in("GATE-TWIN-01", "BD-140a", name, &words, Some(root))
+    };
+    let mi = |name: &str, path: &str| {
+        invoke(
+            name,
+            &[
+                "twin-parse-mi",
+                "--mi-table",
+                path,
+                "--fiscal-year",
+                "2025",
+                "--rows-sha256",
+                "f27ea12af626cfa26b7cd9ea625a734bdc9adff8a87a95e2cbd5032c0a5fdd4b",
+            ],
+        )
+    };
+    let (status, original) = mi("mi-table", "table.csv");
+    assert_eq!(status, 0, "{original}");
+    let result = &original["result"];
+    assert_eq!(result["pin_checked"], true);
+    assert_eq!(result["holdout_provenance_verified"], false);
+    assert_eq!(result["table"]["total_remaining_cy"], 1308);
+    assert_eq!(result["table"]["total_used_cy"], 205);
+    assert_eq!(result["table"]["differing_projections"], 1);
+    let (status, failed) = mi("mi-changed", "altered.csv");
+    assert_eq!(status, 4);
+    assert_eq!(failed["refusals"][0]["code"], "FWASTE-REF-257");
+    assert_eq!(failed["next_actions"][0], failed["refusals"][0]["next"]);
+    assert_eq!(mi("mi-recovered", "table.csv"), (0, original));
+    for (name, args) in [
+        (
+            "mi-choice",
+            &[
+                "twin-parse-mi",
+                "--mi-table",
+                "table.csv",
+                "--mi-egle",
+                "nc.csv",
+            ][..],
+        ),
+        ("mi-no-year", &["twin-parse-mi", "--mi-table", "table.csv"]),
+        (
+            "nc-other-state",
+            &["twin-parse-nc", "--mi-egle", "table.csv"],
+        ),
+        (
+            "nc-fiscal-year",
+            &[
+                "twin-parse-nc",
+                "--nc-deq",
+                "nc.csv",
+                "--fiscal-year",
+                "2025",
+            ],
+        ),
+    ] {
+        assert_eq!(invoke(name, args).0, 2, "{name}");
+    }
+    let ok = [
+        "twin-parse-nc",
+        "--nc-deq",
+        "nc.csv",
+        "--as-of",
+        "2026-03-12",
+        "--max-age-days",
+        "1",
+    ];
+    let (status, survey) = invoke("nc-survey", &ok);
+    assert_eq!(status, 0, "{survey}");
+    let result = &survey["result"];
+    assert_eq!(result["posted_fees_are_paid_prices"], false);
+    assert_eq!(result["summary"]["fiscal_year"], 2025);
+    assert_eq!(result["summary"]["permit_count"], 2);
+    assert_eq!(result["summary"]["total_annual_tons_st"], "1234.75");
+    assert_eq!(result["summary"]["total_remaining_tons_st"], "322.75");
+    assert_eq!(result["summary"]["permits_with_posted_tip"], 1);
+    assert_eq!(result["records"][1]["posted_tip_usd_per_st"], "0.00");
+    assert!(result["records"][2].get("posted_tip_usd_per_st").is_none());
+    let (status, bad) = invoke("nc-wrong-unit", &["twin-parse-nc", "--nc-deq", "bad.csv"]);
+    assert_eq!(status, 4);
+    assert_eq!(bad["refusals"][0]["code"], "FWASTE-REF-254");
+    let mut stale = ok;
+    stale[4] = "2026-03-13";
+    let (status, old) = invoke("nc-stale", &stale);
+    assert_eq!(status, 4);
+    assert_eq!(old["refusals"][0]["code"], "FWASTE-REF-231");
+    assert_eq!(old["next_actions"][0]["argv"][3], "nc.deq_solid_waste");
+    assert_eq!(invoke("nc-recovered", &ok), (0, survey));
 }
 
 #[test]
@@ -2067,7 +2190,7 @@ fn cli_end_to_end_wp05_m1_tasks_mi_tape_f3() {
         "task:no-dec-huge"
     );
 
-    // 2. twin-parse-mi (BD-140a): MI EGLE dialect parser reproduces FY25 capacity & import share!
+    // 2. Check the origin shares of the synthetic Michigan volume extract.
     let mi_path = tmp.path().join("mi_egle.csv");
     fs::write(
         &mi_path,

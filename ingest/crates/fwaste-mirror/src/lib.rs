@@ -20,7 +20,10 @@ use fwaste_ingest::compile::f3_eval::{
 use fwaste_ingest::compile::forecast_tape::{
     ForecastTapeCandidate, register_forecast_tape_n, verify_forecast_tape_offline,
 };
-use fwaste_ingest::compile::holdout::{parse_mi_egle_with_dialect, reproduce_mi_capacity_table};
+use fwaste_ingest::compile::holdout::{
+    parse_mi_capacity_table, parse_mi_egle_with_dialect, parse_nc_deq_csv,
+    reproduce_mi_capacity_table, reproduce_nc_capacity_table,
+};
 use fwaste_ingest::compile::identity::{
     GhgrpFacilityRecord, LmopLandfillRecord, crosswalk_lmop_ghgrp,
 };
@@ -90,6 +93,9 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                 "staged_import": "import-warc accepts --staged-sha256 HEX --expected-responses N together to verify existing T1 objects before admission",
                 "retrieval_days": "import-warc --retrieval-days dates each response on its UTC day. Supply the first day with --valid-from and one publication cut with --known-from.",
                 "disposal": "twin-cumulative --site ID --hist FILE (--annual FILE [--require-through YEAR] [--rows-sha256 HEX] | --closed-before YEAR)",
+                "michigan": "twin-parse-mi (--mi-egle CSV | --mi-table CSV --fiscal-year YYYY [--rows-sha256 HEX]) --source-snapshot ID --valid-from DATE --known-from UTC [--as-of DATE --max-age-days N]",
+                "north_carolina": "twin-parse-nc --nc-deq CSV --source-snapshot ID --valid-from DATE --known-from UTC [--as-of DATE --max-age-days N]",
+                "market_draws": "twin-f3-eval --markets FILE [--compare-pairs]",
                 "subcommands": [
                     "put",
                     "import-warc",
@@ -116,6 +122,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                     "twin-parse-ca",
                     "twin-tasks",
                     "twin-parse-mi",
+                    "twin-parse-nc",
                     "twin-forecast-tape",
                     "twin-f3-eval",
                     "twin-identity-relations",
@@ -154,7 +161,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "twin-parse-tx" => cmd_twin_parse_tx(rest),
         "twin-parse-ca" => cmd_twin_parse_ca(rest),
         "twin-tasks" => cmd_twin_tasks(rest),
-        "twin-parse-mi" => cmd_twin_parse_mi(rest),
+        "twin-parse-mi" | "twin-parse-nc" => cmd_twin_parse_holdout(cmd, rest),
         "twin-forecast-tape" => cmd_twin_forecast_tape(rest),
         "twin-f3-eval" => cmd_twin_f3_eval(rest),
         "twin-identity-relations" => cmd_twin_identity_relations(rest),
@@ -248,6 +255,12 @@ fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelop
             let mut env = r.envelope(verb, &instant(as_of));
             // These operators are inspecting a store without an agent catalog or pin.
             let repair = match (verb, r.code) {
+                (
+                    "mirror.twin-parse-mi" | "mirror.twin-parse-nc",
+                    codes::REF_QUARANTINED | codes::REF_SEMANTIC_DRIFT,
+                ) => {
+                    "Check the dated state release, headers, units, facility keys and printed totals. Restore the original rows before retrying the same comparison."
+                }
                 ("mirror.twin-f3-eval", codes::REF_REPLAY_MISMATCH) => {
                     "Keep the direct evaluation. Run fwaste-mirror twin-f3-eval on the same markets without --compare-pairs and inspect the first divergent draw or timeout."
                 }
@@ -1400,21 +1413,63 @@ fn cmd_twin_tasks(args: &[String]) -> IngestResult<(String, Value)> {
     ))
 }
 
-fn cmd_twin_parse_mi(args: &[String]) -> IngestResult<(String, Value)> {
+fn cmd_twin_parse_holdout(cmd: &str, args: &[String]) -> IngestResult<(String, Value)> {
     let f = Flags::parse(
         args,
         &[
             "mi-egle",
+            "mi-table",
+            "nc-deq",
             "source-snapshot",
             "valid-from",
             "known-from",
             "as-of",
             "max-age-days",
+            "fiscal-year",
+            "rows-sha256",
         ],
         &[],
     )?;
-    let csv_path = Path::new(f.req("mi-egle")?);
+    let (source, file) = match (cmd, f.opt("mi-egle"), f.opt("mi-table"), f.opt("nc-deq")) {
+        ("twin-parse-mi", Some(file), None, None) => ("mi.egle_solid_waste", file),
+        ("twin-parse-mi", None, Some(file), None) => ("mi.rswl", file),
+        ("twin-parse-nc", None, None, Some(file)) => ("nc.deq_solid_waste", file),
+        _ => return Err(IngestError::Usage(
+            "use exactly one of --mi-egle or --mi-table with twin-parse-mi, or --nc-deq with twin-parse-nc".into())),
+    };
+    let expected = f.opt("rows-sha256");
+    let table_year = if source == "mi.rswl" {
+        let year = f.req("fiscal-year")?;
+        if year.len() != 4 || year.starts_with('0') || !year.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(IngestError::Usage(
+                "expected --fiscal-year YYYY for the capacity table".into(),
+            ));
+        }
+        if expected
+            .is_some_and(|pin| pin.len() != 64 || !pin.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(IngestError::Usage(
+                "expected 64 hex digits for --rows-sha256".into(),
+            ));
+        }
+        Some(
+            year.parse::<u16>()
+                .map_err(|e| IngestError::Usage(e.to_string()))?,
+        )
+    } else {
+        if f.opt("fiscal-year").is_some() || expected.is_some() {
+            return Err(IngestError::Usage(
+                "--fiscal-year and --rows-sha256 require --mi-table".into(),
+            ));
+        }
+        None
+    };
     let snap = f.req("source-snapshot")?;
+    if snap.trim().is_empty() {
+        return Err(IngestError::Usage(
+            "supply a nonempty --source-snapshot".into(),
+        ));
+    }
     let valid_from = Date::parse(f.req("valid-from")?)
         .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
     let known_from_s = f.req("known-from")?;
@@ -1435,18 +1490,41 @@ fn cmd_twin_parse_mi(args: &[String]) -> IngestResult<(String, Value)> {
             ));
         }
     };
-    let text = fs::read_to_string(csv_path)
-        .map_err(|e| IngestError::Missing(format!("{}: {e}", csv_path.display())))?;
-    let records = parse_mi_egle_with_dialect(&text, snap, valid_from, known_from)?;
-    let summary = reproduce_mi_capacity_table(&records, as_of, known_from, max_age)?;
-    Ok((
-        known_from_s.to_string(),
+    if valid_from > as_of {
+        return Err(IngestError::Missing(
+            "the holdout source is not valid at this cut".into(),
+        ));
+    }
+    check_staleness_clock(source, valid_from, as_of, max_age)?;
+    let text =
+        fs::read_to_string(file).map_err(|e| IngestError::Missing(format!("{file}: {e}")))?;
+    let report = if let Some(year) = table_year {
+        let table = parse_mi_capacity_table(&text)?;
+        if expected.is_some_and(|pin| !pin.eq_ignore_ascii_case(&table.rows_sha256)) {
+            return Err(IngestRefusal::new(
+                codes::REF_SEMANTIC_DRIFT,
+                "Michigan Table 4 differs from the reviewed facility rows",
+            )
+            .with_arg("<src>", source)
+            .into());
+        }
         json!({
-            "adapter": "mi.egle_solid_waste",
-            "summary": summary,
-            "records": records,
-        }),
-    ))
+            "adapter":source,"source_snapshot":snap,"valid_from":valid_from,
+            "as_of_valid":as_of,"as_known_at":known_from_s,"fiscal_year":year,
+            "table":table,"pin_checked":expected.is_some(),
+            "capacity_disclosure_claim":false,"holdout_provenance_verified":false,
+        })
+    } else if source == "nc.deq_solid_waste" {
+        let records = parse_nc_deq_csv(&text, snap, valid_from, known_from)?;
+        let summary = reproduce_nc_capacity_table(&records, as_of, known_from, max_age)?;
+        json!({"adapter":source,"summary":summary,"records":records,
+            "posted_fees_are_paid_prices":false,"capacity_disclosure_claim":false})
+    } else {
+        let records = parse_mi_egle_with_dialect(&text, snap, valid_from, known_from)?;
+        let summary = reproduce_mi_capacity_table(&records, as_of, known_from, max_age)?;
+        json!({"adapter":source,"summary":summary,"records":records})
+    };
+    Ok((known_from_s.to_string(), report))
 }
 
 fn cmd_twin_forecast_tape(args: &[String]) -> IngestResult<(String, Value)> {

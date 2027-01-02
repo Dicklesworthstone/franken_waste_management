@@ -3171,6 +3171,45 @@ A printed zero is a value. Facility names identify rows within this report
 only. The raw digest changes with CSV formatting. The digest of sorted cells
 changes with a different projection even if both totals stay the same.
 
+#### Check the dated state table
+
+Keep the state files and replies in a local T3 directory outside the checkout.
+For Michigan, use all rows from the FY2025 noncaptive table on pages 6–8,
+including the final totals. Set `table` to the CSV path and `known` to the
+actual UTC knowledge time of the retained release. Keep it distinct from
+the valid date. Run the following from the repository root.
+
+```bash
+set -o pipefail
+pin=71a19e5aefb2ece73b6646b4d2a139cb359f80e6d222cd8cffab68513bec92ad
+fwaste-mirror twin-parse-mi --mi-table "$table" --fiscal-year 2025 \
+  --rows-sha256 "$pin" --source-snapshot mi.rswl:FY2025:table4 \
+  --valid-from 2026-03-11 --known-from "$known" |
+  python3 -I -B tools/decision_checks/mi_capacity.py "$table" --report - --known-from "$known"
+```
+
+The independent checker reads the input again and compares the entire reply.
+Run it with the table path alone to verify the transcribed cells without the
+mirror. Neither mode authenticates the PDF, establishes pre-label timing or
+authorizes a regional claim.
+
+For a North Carolina survey extract, use a CSV with these columns.
+
+```csv
+permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_tons_st,posted_tip_usd_per_st,owner_name
+```
+
+```bash
+fwaste-mirror twin-parse-nc --nc-deq "$survey" --source-snapshot "$snapshot" \
+  --valid-from "$valid" --known-from "$known" --as-of "$date" --max-age-days 365
+```
+
+An empty or `N/A` fee is missing. A posted zero counts as an observation.
+A posted fee cannot establish a transaction price. For synthetic checks
+only, run `bash tests/e2e/bd-140a/run.sh`. The script checks all 14 original
+replies across the two state readers and the mirror, including refusals and
+successful recovery.
+
 #### Check the market draws
 
 Add `--compare-pairs` to `fwaste-mirror twin-f3-eval --markets "$markets"`.

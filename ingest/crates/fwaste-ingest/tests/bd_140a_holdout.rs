@@ -28,11 +28,19 @@ struct StepLog<'a> {
 }
 
 fn log_step(s: StepLog<'_>) {
+    // Relay the original canonical payload, including the full refusal, to
+    // the host-side checker when the test runs on a remote worker.
+    use std::fmt::Write as _;
+    let mut encoded = String::with_capacity(s.envelope_bytes.len() * 2);
+    for b in s.envelope_bytes {
+        write!(encoded, "{b:02x}").unwrap();
+    }
+    println!("BD140a-OUTPUT {} {encoded}", s.step);
     println!(
         "{}",
         json!({
             "log": "ADR-VER-04",
-            "gate": "BD-140a",
+            "gate": "GATE-TWIN-01",
             "bead": "BD-140a",
             "run_id": std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into()),
             "step": s.step,
@@ -145,7 +153,7 @@ MI-02,Test LF,Wayne,FY2025,1000,500,0,0,50000,2040,WM
     assert_eq!(to_canonical_bytes(&dec_mi).unwrap(), raw_mi);
     log_step(StepLog {
         step: "mi-egle-fy25-capacity-table-and-dialect",
-        command: "holdout::parse_mi_egle_with_dialect + reproduce_mi_capacity_table (22.6M cy, 18% import, 14% CA)",
+        command: "holdout::parse_mi_egle_with_dialect + reproduce_mi_capacity_table (synthetic volume fixture)",
         exit_code: 0,
         envelope_bytes: &raw_mi,
         elapsed_ms: started.elapsed().as_millis() as u64,
