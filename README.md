@@ -3317,8 +3317,16 @@ fwaste-mirror twin-parse-nc --nc-deq "$survey" --source-snapshot "$snapshot" \
 ```
 
 An empty or `N/A` fee is missing. A posted zero counts as an observation.
-A posted fee cannot establish a transaction price. For synthetic checks
-only, run `bash tests/e2e/bd-140a/run.sh`. The script checks all 14 original
+A posted fee cannot establish a transaction price.
+
+For these state commands, `--valid-from` is the release date. A knowledge
+time before that UTC day returns `FWASTE-REF-208`. An earlier valid cut
+or an unavailable file returns `FWASTE-REF-253`. The named Michigan
+Table 4 release requires FY2025 and March 11, 2026. The mirror checks
+the date and year separately from the hash of the cells.
+
+For synthetic checks only, run `bash tests/e2e/bd-140a/run.sh`.
+The script checks all 24 original
 replies across the two state readers and the mirror, including refusals and
 successful recovery.
 

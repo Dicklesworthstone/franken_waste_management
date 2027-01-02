@@ -23,10 +23,10 @@ REPAIR = dict(kind="human", argv=[], why=(
 CHOICE = "use exactly one of --mi-egle or --mi-table with twin-parse-mi, or --nc-deq with twin-parse-nc"
 
 
-def refusal(verb, code, reason, *, action=REPAIR, evidence=(), clock=KNOWN):
+def refusal(verb, code, reason, *, action=REPAIR, evidence=(), clock=KNOWN, status=4):
     env = wire.success(verb, {})
-    env.update(verb=verb, ok=False, exit=4, result=None, as_of=clock, next_actions=[action],
-               refusals=[dict(code=f"FWASTE-REF-{code}", exit=4, cause=reason, evidence=list(evidence),
+    env.update(verb=verb, ok=False, exit=status, result=None, as_of=clock, next_actions=[action],
+               refusals=[dict(code=f"FWASTE-REF-{code}", exit=status, cause=reason, evidence=list(evidence),
                               next=action, retry="after_input_change")])
     return env
 
@@ -47,7 +47,7 @@ def usage(verb, reason):
     return env
 
 
-def nc_table():
+def nc_table(known=KNOWN):
     rows = []
     for permit, name, year, tons, remaining, fee, owner in [
         ("P1", "North", 2024, "124", "128", "44", "X"),
@@ -56,15 +56,54 @@ def nc_table():
     ]:
         item = dict(permit_id=permit, site_name=name, county="Fair", fiscal_year=year,
                     annual_tons_st=tons, remaining_tons_st=remaining, owner_name=owner,
-                    valid_from=VALID, known_from=KNOWN, source_snapshot=SNAP)
+                    valid_from=VALID, known_from=known, source_snapshot=SNAP)
         if fee is not None:
             item["posted_tip_usd_per_st"] = fee
         rows.append(item)
     summary = dict(fiscal_year=2025, permit_count=2, total_annual_tons_st="1234.75",
                    total_remaining_tons_st="322.75", permits_with_posted_tip=1,
-                   as_of_valid="2026-03-12", as_known_at=KNOWN)
-    return wire.success("twin-parse-nc", dict(adapter="nc.deq_solid_waste", records=rows, summary=summary,
-                        capacity_disclosure_claim=False, posted_fees_are_paid_prices=False))
+                   as_of_valid="2026-03-12", as_known_at=known)
+    env = wire.success("twin-parse-nc", dict(adapter="nc.deq_solid_waste", records=rows, summary=summary,
+                       capacity_disclosure_claim=False, posted_fees_are_paid_prices=False))
+    env["as_of"] = known
+    return env
+
+
+def clock_cases(table):
+    """The cut must be enforceable before any state file is opened."""
+    early = "2026-03-10T23:59:59Z"
+    first = "2026-03-11T00:00:00Z"
+    release = (f"twin-parse-mi --mi-table table.csv --fiscal-year 2025 --source-snapshot {SNAP} "
+               f"--valid-from {VALID} --rows-sha256 " + table["rows_sha256"])
+    snapshot = dict(kind="cmd", argv=["fwaste", "source", "status", "mi.rswl"],
+                    why="`fwaste source status <src>`")
+
+    def row(name, args, answer, clock=first):
+        return name, f"fwaste-mirror {args} --known-from {clock}", answer
+
+    def backdated(state, source):
+        return refusal(f"mirror.twin-parse-{state}", 208, f"{source} cannot be known before its {VALID} release",
+                       status=3, clock=early, action=dict(kind="human", argv=[], why="replay as known at the cut"))
+
+    verb = "mirror.twin-parse-mi"
+    yield row("mi-early", release, backdated("mi", "mi.rswl"), early)
+    yield row("mi-not-valid", release + " --as-of 2026-03-10 --max-age-days 1", refusal(
+        verb, 253, "mi.rswl has no release valid at 2026-03-10", status=5, action=snapshot, clock=first))
+    changed = release.replace(SNAP, mi.RELEASE)
+    fault = "Michigan FY2025 Table 4 requires its original fiscal year and release date"
+    yield row("mi-moved-date", changed.replace(VALID, "2026-03-10"), refusal(verb, 257, fault, clock=early), early)
+    yield row("mi-moved-year", changed.replace("--fiscal-year 2025", "--fiscal-year 2024"),
+              refusal(verb, 257, fault, clock=first))
+    yield row("mi-missing", release.replace("table.csv", "unavailable.csv"), refusal(
+        verb, 253, "cannot read the selected state release", status=5, action=snapshot, clock=first))
+    yield row("mi-encoding", release.replace("table.csv", "invalid.csv"), refusal(
+        verb, 254, "expected a UTF-8 state release", clock=first))
+    original = wire.parse(mi.expected(table, known_from=first, snapshot=SNAP, published=VALID, year=2025, as_of=VALID))
+    yield row("mi-release", release, original)
+    nc = f"twin-parse-nc --nc-deq nc.csv --source-snapshot {SNAP} --valid-from {VALID}"
+    yield row("nc-early", nc.replace("nc.csv", "unavailable.csv"), backdated("nc", "nc.deq_solid_waste"), early)
+    yield row("nc-release", nc + " --as-of 2026-03-12 --max-age-days 1", nc_table(first))
+    yield row("mi-release-replay", release, original)
 
 
 def cases():
@@ -102,6 +141,7 @@ def cases():
     yield "nc-stale", cli(nc.replace("-12 ", "-13 ")), stale(
         "mirror.twin-parse-nc", "nc.deq_solid_waste", VALID, "2026-03-13", 1, KNOWN)
     yield "nc-recovered", cli(nc), nc_table()
+    yield from clock_cases(table)
 
 
 def check(stream, run):

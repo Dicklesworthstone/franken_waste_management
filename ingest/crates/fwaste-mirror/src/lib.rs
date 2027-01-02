@@ -161,7 +161,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "twin-parse-tx" => cmd_twin_parse_tx(rest),
         "twin-parse-ca" => cmd_twin_parse_ca(rest),
         "twin-tasks" => cmd_twin_tasks(rest),
-        "twin-parse-mi" | "twin-parse-nc" => cmd_twin_parse_holdout(cmd, rest),
+        "twin-parse-mi" | "twin-parse-nc" => return cmd_twin_parse_holdout(cmd, &verb, rest),
         "twin-forecast-tape" => cmd_twin_forecast_tape(rest),
         "twin-f3-eval" => cmd_twin_f3_eval(rest),
         "twin-identity-relations" => cmd_twin_identity_relations(rest),
@@ -1413,8 +1413,8 @@ fn cmd_twin_tasks(args: &[String]) -> IngestResult<(String, Value)> {
     ))
 }
 
-fn cmd_twin_parse_holdout(cmd: &str, args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(
+fn cmd_twin_parse_holdout(cmd: &str, verb: &str, args: &[String]) -> (ExitCode, Envelope) {
+    let f = match Flags::parse(
         args,
         &[
             "mi-egle",
@@ -1429,7 +1429,33 @@ fn cmd_twin_parse_holdout(cmd: &str, args: &[String]) -> IngestResult<(String, V
             "rows-sha256",
         ],
         &[],
-    )?;
+    ) {
+        Ok(parsed) => parsed,
+        Err(e) => return err_envelope(verb, DEFAULT_AS_OF, e),
+    };
+    // Bind refusals to the same clock as successes. Never use an invalid
+    // or ambiguous command-line timestamp as an envelope field.
+    let instant = f.req("known-from").and_then(|raw| {
+        TxTime::parse(raw)
+            .map(|time| (raw, time))
+            .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))
+    });
+    let (raw, known_from) = match instant {
+        Ok(pair) => pair,
+        Err(e) => return err_envelope(verb, DEFAULT_AS_OF, e),
+    };
+    match holdout_report(cmd, &f, raw, known_from) {
+        Ok(report) => ok_envelope(verb, raw, report),
+        Err(e) => err_envelope(verb, raw, e),
+    }
+}
+
+fn holdout_report(
+    cmd: &str,
+    f: &Flags,
+    known_from_s: &str,
+    known_from: TxTime,
+) -> IngestResult<Value> {
     let (source, file) = match (cmd, f.opt("mi-egle"), f.opt("mi-table"), f.opt("nc-deq")) {
         ("twin-parse-mi", Some(file), None, None) => ("mi.egle_solid_waste", file),
         ("twin-parse-mi", None, Some(file), None) => ("mi.rswl", file),
@@ -1472,9 +1498,6 @@ fn cmd_twin_parse_holdout(cmd: &str, args: &[String]) -> IngestResult<(String, V
     }
     let valid_from = Date::parse(f.req("valid-from")?)
         .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
-    let known_from_s = f.req("known-from")?;
-    let known_from = TxTime::parse(known_from_s)
-        .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))?;
     let (as_of, max_age) = match (f.opt("as-of"), f.opt("max-age-days")) {
         (Some(as_of_s), Some(max_s)) => (
             Date::parse(as_of_s)
@@ -1490,14 +1513,46 @@ fn cmd_twin_parse_holdout(cmd: &str, args: &[String]) -> IngestResult<(String, V
             ));
         }
     };
+    // In the state survey commands valid_from is the release date, not
+    // the end of the measured fiscal year. A later observation may look
+    // back at an older reporting period. It cannot predate publication.
+    if snap == "mi.rswl:FY2025:table4"
+        && (table_year != Some(2025) || valid_from.to_string() != "2026-03-11")
+    {
+        return Err(IngestRefusal::new(
+            codes::REF_SEMANTIC_DRIFT,
+            "Michigan FY2025 Table 4 requires its original fiscal year and release date",
+        )
+        .with_arg("<src>", source)
+        .into());
+    }
+    if known_from.unix_seconds().div_euclid(86_400) < valid_from.days_since_epoch() {
+        return Err(IngestRefusal::new(
+            codes::REF_BACKDATED_KNOWLEDGE,
+            format!("{source} cannot be known before its {valid_from} release"),
+        )
+        .into());
+    }
     if valid_from > as_of {
-        return Err(IngestError::Missing(
-            "the holdout source is not valid at this cut".into(),
-        ));
+        return Err(IngestRefusal::new(
+            codes::REF_NO_SNAPSHOT,
+            format!("{source} has no release valid at {as_of}"),
+        )
+        .with_arg("<src>", source)
+        .into());
     }
     check_staleness_clock(source, valid_from, as_of, max_age)?;
-    let text =
-        fs::read_to_string(file).map_err(|e| IngestError::Missing(format!("{file}: {e}")))?;
+    let text = fs::read_to_string(file).map_err(|e| {
+        let (code, reason) = if e.kind() == std::io::ErrorKind::InvalidData {
+            (codes::REF_QUARANTINED, "expected a UTF-8 state release")
+        } else {
+            (
+                codes::REF_NO_SNAPSHOT,
+                "cannot read the selected state release",
+            )
+        };
+        IngestRefusal::new(code, reason).with_arg("<src>", source)
+    })?;
     let report = if let Some(year) = table_year {
         let table = parse_mi_capacity_table(&text)?;
         if expected.is_some_and(|pin| !pin.eq_ignore_ascii_case(&table.rows_sha256)) {
@@ -1524,7 +1579,7 @@ fn cmd_twin_parse_holdout(cmd: &str, args: &[String]) -> IngestResult<(String, V
         let summary = reproduce_mi_capacity_table(&records, as_of, known_from, max_age)?;
         json!({"adapter":source,"summary":summary,"records":records})
     };
-    Ok((known_from_s.to_string(), report))
+    Ok(report)
 }
 
 fn cmd_twin_forecast_tape(args: &[String]) -> IngestResult<(String, Value)> {

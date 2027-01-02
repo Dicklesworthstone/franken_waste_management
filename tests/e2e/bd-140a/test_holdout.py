@@ -56,8 +56,8 @@ class Holdout(unittest.TestCase):
 
     def test_inventory_checks_usage_stale_and_recovery(self):
         required = list(check.cases())
-        self.assertEqual(len(required), 14)
-        self.assertEqual(len({k for k, _, _ in required}), 14)
+        self.assertEqual(len(required), 24)
+        self.assertEqual(len({k for k, _, _ in required}), 24)
         rows = {k: r for k, _, r in required[3:]}
         self.assertEqual(rows["mi-recovered"], rows["mi-table"])
         self.assertEqual(rows["nc-recovered"], rows["nc-survey"])
@@ -65,6 +65,20 @@ class Holdout(unittest.TestCase):
         self.assertEqual(rows["nc-stale"]["refusals"][0]["code"], "FWASTE-REF-231")
         self.assertEqual(rows["nc-wrong-unit"]["refusals"][0]["code"], "FWASTE-REF-254")
         self.assertEqual(sum(r["exit"] == 2 for r in rows.values()), 4)
+        for name in ("mi-early", "nc-early"):
+            self.assertEqual(rows[name]["as_of"], "2026-03-10T23:59:59Z")
+            self.assertEqual(rows[name]["refusals"][0]["code"], "FWASTE-REF-208")
+            self.assertEqual(rows[name]["exit"], 3)
+        self.assertEqual(rows["mi-release-replay"], rows["mi-release"])
+        self.assertEqual(rows["mi-release"]["result"]["table"], rows["mi-table"]["result"]["table"])
+        self.assertEqual(rows["nc-release"]["result"]["summary"]["as_known_at"], "2026-03-11T00:00:00Z")
+        for name in ("mi-not-valid", "mi-missing"):
+            self.assertEqual(rows[name]["exit"], 5)
+            self.assertEqual(rows[name]["refusals"][0]["code"], "FWASTE-REF-253")
+            self.assertNotIn("unavailable.csv", str(rows[name]))
+        self.assertEqual(rows["mi-encoding"]["refusals"][0]["code"], "FWASTE-REF-254")
+        for name in ("mi-moved-date", "mi-moved-year"):
+            self.assertEqual(rows[name]["refusals"][0]["code"], "FWASTE-REF-257")
         with self.assertRaises(ValueError):
             check.check([], "absent")
 

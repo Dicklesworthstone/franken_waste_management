@@ -851,7 +851,9 @@ fn cli_end_to_end_bd_140a_holdout_tables() {
     assert_eq!(status, 4);
     assert_eq!(failed["refusals"][0]["code"], "FWASTE-REF-257");
     assert_eq!(failed["next_actions"][0], failed["refusals"][0]["next"]);
-    assert_eq!(mi("mi-recovered", "table.csv"), (0, original));
+    let (status, restored) = mi("mi-recovered", "table.csv");
+    assert_eq!(status, 0);
+    assert_eq!(restored, original);
     for (name, args) in [
         (
             "mi-choice",
@@ -911,6 +913,79 @@ fn cli_end_to_end_bd_140a_holdout_tables() {
     assert_eq!(old["refusals"][0]["code"], "FWASTE-REF-231");
     assert_eq!(old["next_actions"][0]["argv"][3], "nc.deq_solid_waste");
     assert_eq!(invoke("nc-recovered", &ok), (0, survey));
+
+    // These cases run through the installed command. A missing or invalid
+    // file cannot mask an impossible cut. No private path enters a refusal.
+    let dated = |name: &str, args: &[&str], known: &str, expected: i32, code: &str| {
+        let mut words = args.to_vec();
+        words.extend(["--known-from", known]);
+        let (exit, answer) = run_mirror_in("GATE-TWIN-01", "BD-140a", name, &words, Some(root));
+        assert_eq!(exit, expected, "{name}: {answer}");
+        assert_eq!(answer["as_of"], known);
+        if expected != 0 {
+            assert!(answer["result"].is_null());
+            assert_eq!(answer["refusals"][0]["code"], code);
+            assert_eq!(answer["refusals"][0]["next"], answer["next_actions"][0]);
+            assert!(!answer.to_string().contains("unavailable.csv"));
+        }
+        answer
+    };
+    let release = [
+        "twin-parse-mi",
+        "--mi-table",
+        "table.csv",
+        "--fiscal-year",
+        "2025",
+        "--source-snapshot",
+        "snap:survey",
+        "--valid-from",
+        "2026-03-11",
+        "--rows-sha256",
+        "f27ea12af626cfa26b7cd9ea625a734bdc9adff8a87a95e2cbd5032c0a5fdd4b",
+    ];
+    let early = "2026-03-10T23:59:59Z";
+    let midnight = "2026-03-11T00:00:00Z";
+    dated("mi-early", &release, early, 3, "FWASTE-REF-208");
+    let mut previous = release.to_vec();
+    previous.extend(["--as-of", "2026-03-10", "--max-age-days", "1"]);
+    let hidden = dated("mi-not-valid", &previous, midnight, 5, "FWASTE-REF-253");
+    assert_eq!(hidden["next_actions"][0]["argv"][3], "mi.rswl");
+    let mut tagged = release;
+    tagged[6] = "mi.rswl:FY2025:table4";
+    tagged[8] = "2026-03-10";
+    dated("mi-moved-date", &tagged, early, 4, "FWASTE-REF-257");
+    tagged[8] = "2026-03-11";
+    tagged[4] = "2024";
+    dated("mi-moved-year", &tagged, midnight, 4, "FWASTE-REF-257");
+    let mut missing = release;
+    missing[2] = "unavailable.csv";
+    dated("mi-missing", &missing, midnight, 5, "FWASTE-REF-253");
+    fs::write(root.join("invalid.csv"), [0xfe, 0xff]).unwrap();
+    missing[2] = "invalid.csv";
+    dated("mi-encoding", &missing, midnight, 4, "FWASTE-REF-254");
+    let first = dated("mi-release", &release, midnight, 0, "");
+    assert_eq!(first["result"]["table"], original["result"]["table"]);
+    assert_eq!(first["result"]["as_known_at"], midnight);
+    let mut nc = [
+        "twin-parse-nc",
+        "--nc-deq",
+        "unavailable.csv",
+        "--source-snapshot",
+        "snap:survey",
+        "--valid-from",
+        "2026-03-11",
+    ];
+    dated("nc-early", &nc, early, 3, "FWASTE-REF-208");
+    nc[2] = "nc.csv";
+    let mut on_time = nc.to_vec();
+    on_time.extend(["--as-of", "2026-03-12", "--max-age-days", "1"]);
+    let nc_cut = dated("nc-release", &on_time, midnight, 0, "");
+    assert_eq!(
+        nc_cut["result"]["summary"]["total_remaining_tons_st"],
+        "322.75"
+    );
+    assert_eq!(nc_cut["result"]["posted_fees_are_paid_prices"], false);
+    assert_eq!(dated("mi-release-replay", &release, midnight, 0, ""), first);
 }
 
 #[test]
