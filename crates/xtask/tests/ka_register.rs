@@ -193,7 +193,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 24));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 33));
     let mut executable = reg
         .rows()
         .iter()
@@ -207,8 +207,19 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-01",
             "KA-WST-02",
             "KA-WST-03",
+            "KA-WST-04",
             "KA-WST-05",
             "KA-WST-06",
+            "KA-WST-22",
+            "KA-WST-23",
+            "KA-WST-24",
+            "KA-WST-40",
+            "KA-WST-41",
+            "KA-WST-42",
+            "KA-WST-43",
+            "KA-WST-44",
+            "KA-WST-45",
+            "KA-WST-58",
             "KA-WST-60",
             "KA-WST-61",
             "KA-WST-61b",
@@ -223,6 +234,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-76",
             "KA-WST-80",
             "KA-WST-81",
+            "KA-WST-86",
             "KA-WST-91",
             "KA-WST-92",
         ]
@@ -619,7 +631,8 @@ fn an_inconsistent_register_or_reference_is_refused_with_ref_541() {
             2,
             "undefined reference: KA-WST-66 has no revision 2",
         ),
-        ("KA-WST-04", 3, "KA-WST-04 rev 3 has no executable fixture"),
+        ("KA-WST-07", 1, "KA-WST-07 rev 1 has no executable fixture"),
+        ("KA-WST-04", 2, "KA-WST-04 rev 2 is stale: rev 3 is active"),
         ("KA-WST-01", 1, "KA-WST-01 rev 1 is stale: rev 2 is active"),
     ] {
         let r = reg.fixture(id, rev).unwrap_err();
@@ -991,6 +1004,8 @@ mod route;
 
 #[path = "ka_register/stream.rs"]
 mod stream;
+#[path = "ka_register/value.rs"]
+mod value;
 
 #[test]
 fn k5_keeps_the_full_appendix_separate_from_the_executable_subset() {
@@ -1101,10 +1116,10 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let inventory = reg.assignments_at(&root()).unwrap();
     assert_eq!(inventory["M1"]["base_numbers"], 76);
     assert_eq!(inventory["M1"]["cases"], 80);
-    assert_eq!(inventory["M1"]["declared"], 24);
+    assert_eq!(inventory["M1"]["declared"], 33);
     assert_eq!(
         inventory["M1"]["without_runner"].as_array().unwrap().len(),
-        56
+        47
     );
     assert_eq!(inventory["M1"]["without_module"], json!([]));
     assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");
@@ -1141,8 +1156,9 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     }
     assert_eq!(assigned("KA-WST-76")["revision"], 2);
     assert_eq!(assigned("KA-WST-76")["outstanding_provider"], json!(null));
+    assert_eq!(assigned("KA-WST-04")["outstanding_provider"], json!(null));
     assert_eq!(
-        assigned("KA-WST-04")["outstanding_provider"],
+        assigned("KA-WST-07")["outstanding_provider"],
         "fwaste-disposal::{airspace,cell}"
     );
     assert_eq!(assigned("KA-WST-04")["milestone_target"], "2027-05-31");

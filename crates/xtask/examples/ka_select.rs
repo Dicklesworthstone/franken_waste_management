@@ -1,4 +1,4 @@
-//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream, airspace and route cases.
+//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream, airspace, route and value cases.
 use fwaste_core::refusal::{RefCode, Refusal};
 use serde_json::json;
 use std::io::{self, Read};
@@ -22,7 +22,10 @@ fn select<'a>(register: &'a Register, args: &[String]) -> Result<Vec<Fixture<'a>
     register.twin_fixtures(request)
 }
 
-fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
+fn execute(
+    args: &[String],
+    measured: &mut Vec<serde_json::Value>,
+) -> Result<serde_json::Value, Refusal> {
     if let [option, id] = args
         && option == "--check-steps"
     {
@@ -46,7 +49,10 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
         return register.assignments_at(Path::new("."));
     }
     if let [option, rest @ ..] = args
-        && matches!(option.as_str(), "--stream" | "--airspace" | "--route")
+        && matches!(
+            option.as_str(),
+            "--stream" | "--airspace" | "--route" | "--value"
+        )
     {
         let usage = || {
             Refusal::new(
@@ -60,6 +66,10 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
             [id, rev] => Some((id.as_str(), Some(rev.parse().map_err(|_| usage())?))),
             _ => return Err(usage()),
         };
+        if option == "--value" {
+            register.check_value_answers(selected, |row| measured.push(row))?;
+            return Ok(serde_json::Value::Array(std::mem::take(measured)));
+        }
         let answers = match option.as_str() {
             "--route" => register.route_answers(selected),
             "--stream" => register.stream_answers(selected),
@@ -72,17 +82,19 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    match execute(&args) {
+    let mut measured = Vec::new();
+    match execute(&args, &mut measured) {
         Ok(fixtures) => {
             println!("{fixtures}");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            println!(
-                "{}",
-                json!({"refusals":[{"code":error.code.code(),"why":error.cause}],
-                                  "evidence":error.evidence,"next_actions":[error.next()]})
-            );
+            let mut failure = json!({"refusals":[{"code":error.code.code(),"why":error.cause}],
+                                     "evidence":error.evidence,"next_actions":[error.next()]});
+            if !measured.is_empty() {
+                failure["answers"] = serde_json::Value::Array(measured);
+            }
+            println!("{failure}");
             ExitCode::from(error.exit().code())
         }
     }

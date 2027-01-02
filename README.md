@@ -234,8 +234,8 @@ gaps and how to build and verify the current edition.
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 24 have a
->   runner declaration, including the unresolved case 76. The other 56 still need one.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 33 have a
+>   runner declaration, including the unresolved case 76. The other 47 still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -3198,6 +3198,8 @@ timeout -k 10 90 ka_select --airspace
 timeout -k 10 90 ka_select --airspace KA-WST-05 4
 timeout -k 10 90 ka_select --route
 timeout -k 10 90 ka_select --route KA-WST-24 1
+timeout -k 10 90 ka_select --value KA-WST-41 2
+timeout -k 10 90 ka_select --value KA-WST-86 1
 timeout -k 10 90 ka_select --assignments
 ```
 
@@ -3233,6 +3235,27 @@ The three route cases ask different questions about the same expense.
   For a load with a 0.72 st standard deviation the expected extra cost drops
   from $6.84 to $3.01 as the mean falls from 8.9 to 8.0 st. Dividing the dump
   cost across the full payload would assign $1.375 to each 0.15 st lift.
+
+The nine `--value` cases cover 04, 40–45, 58 and 86. **Case 41 revision 2
+returns exit 8 with FWASTE-REF-531.** The two printed present values differ by
+−$4,217,857. The net before rounding is about −$4,217,857.5452, or −$4,217,858
+to the nearest dollar. Inspect `answers` for both calculations. A change to a
+locked answer requires a new revision and its ruling.
+
+Case 86 limits the transfer path to 100,000 st/year. At demand of 165,000 st,
+adding one cubic yard to the operator’s capacity saves $13.975. Removing one
+raises cost by $20.80. Without any slack on the last available path, removing
+one can leave no feasible allocation. To check the allocations, prices and
+changes against SciPy’s HiGHS solver, run the following in an environment with
+SciPy installed.
+
+```bash
+timeout -k 10 90 ka_select --value KA-WST-86 1 |
+  python3 -I -B tests/e2e/gate-air-06/paths.py --check
+```
+
+This example holds demand and path costs fixed for one year. Pricing a real
+site over its lifetime also requires the timing and cost of future alternatives.
 
 `--assignments` reads the plan, active revisions and verb registry. Each entry gives the
 units, module, milestone target and either a runner declaration or the module that still

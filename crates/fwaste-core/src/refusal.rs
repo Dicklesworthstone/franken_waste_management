@@ -46,6 +46,10 @@ pub enum RefCode {
     Ref126,
     /// λ per ton without a measured density (ADR-AIR-05's per-ton form; BD-027).
     Ref170,
+    /// A book or depletion average offered as a scarcity price (KA-WST-45).
+    Ref171,
+    /// The new delivery does not fit the remaining or period capacity.
+    Ref302,
     /// A point decision asked for while the λ interval flips it: the answer is `Indeterminate` plus the
     /// discriminating test (ADR-AIR-05; BD-027).
     Ref400,
@@ -188,7 +192,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 85] = [
+    pub const ALL: [RefCode; 87] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -203,6 +207,8 @@ impl RefCode {
         RefCode::Ref124,
         RefCode::Ref126,
         RefCode::Ref170,
+        RefCode::Ref171,
+        RefCode::Ref302,
         RefCode::Ref400,
         RefCode::Ref122,
         RefCode::Ref174,
@@ -312,6 +318,8 @@ impl RefCode {
             RefCode::Ref841 => 841,
             RefCode::Ref126 => 126,
             RefCode::Ref170 => 170,
+            RefCode::Ref171 => 171,
+            RefCode::Ref302 => 302,
             RefCode::Ref400 => 400,
             RefCode::Ref141 => 141,
             RefCode::Ref173 => 173,
@@ -407,6 +415,8 @@ impl RefCode {
             RefCode::Ref841 => "FWASTE-REF-841",
             RefCode::Ref126 => "FWASTE-REF-126",
             RefCode::Ref170 => "FWASTE-REF-170",
+            RefCode::Ref171 => "FWASTE-REF-171",
+            RefCode::Ref302 => "FWASTE-REF-302",
             RefCode::Ref400 => "FWASTE-REF-400",
             RefCode::Ref141 => "FWASTE-REF-141",
             RefCode::Ref173 => "FWASTE-REF-173",
@@ -566,6 +576,8 @@ impl RefCode {
             // The thin trace's airspace codes (BD-027), owned by the M1 airspace beads (BD-083, BD-083b).
             | RefCode::Ref124
             | RefCode::Ref170
+            | RefCode::Ref171
+            | RefCode::Ref302
             | RefCode::Ref400
             // The E124 card's codes (BD-084a): 185 is its own; 122, 174 and 808 are raised at its boundary.
             | RefCode::Ref122

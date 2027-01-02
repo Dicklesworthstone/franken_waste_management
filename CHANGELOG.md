@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-024 · [Compare average and marginal disposal costs](README.md#inspect-the-active-known-answers) | Run nine valuation cases with dated payments and one-year path constraints. Retain the one-dollar difference in case 41 and the infeasible loss of capacity at the limit in case 86. |
 | Unreleased | 2026-12-30 UTC | BD-014 · [Pin the density used by a conversion](README.md#restore-the-w0-material-tables) | Check units, material state and installed evidence during a preview. Preserve the reviewed bundle and caller in the next command. Refuse an ambiguous tonnage or a changed pack before returning a volume. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Check which limit forces another dump](README.md#inspect-the-active-known-answers) | Execute cases 22–24. Separate paid minutes, body volume, legal payload and the chance of crossing the load threshold. |
 | Unreleased | 2026-12-30 UTC | BD-239 · [Dispatch the optional lift](README.md#does-a-38-lift-pay-for-the-extra-trip) | Compare the truck’s day with and without the extra pickup in Rust and in the browser. Keep the failed legs visible and check 471 changed schedules against the independent enumerator. |

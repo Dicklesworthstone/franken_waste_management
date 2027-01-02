@@ -97,6 +97,9 @@ text = [
   "**KA-WST-04 rev 3** (review P08). The mass basis is named: E124's \"500 kt\" is 500,000 st, as the units restatement reads it. The metric reading is kept as a negative fixture on the rev 1 gross basis: 500,000 t = 551,155.66 st → 1,377,889.14 cy; at $45/t and $32/cy the net is −$21,592,452, and break-even is 0.7838658 st/cy (0.7111 holds only for t/cy in that price convention). A bare \"kt\" is refused (FWASTE-REF-100).",
 ]
 units = "st, st/cy, cy, USD/st, USD/cy, USD"
+inputs = { amount = "500000", unit = "st", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", higher_auf = "0.55", displaced_per_cy = "32", metric_price_per_t = "45" }
+expected = { offer_cy = "1250000", contribution_usd = "20000000", displaced_usd = "40000000", net_usd = "-20000000", break_even_st_per_cy = "0.80", higher_net_million_usd = "-9.09", metric_st = "551155.66", metric_cy = "1377889.14", metric_gross_net_usd = "-21592452", metric_break_even_st_per_cy = "0.7838658", bare_kt = "FWASTE-REF-100" }
+runner = "fwaste-gaterun ka run KA-WST-04"
 
 [[ka]]
 id = "KA-WST-05"
@@ -627,6 +630,9 @@ text = [
   "**KA-WST-40 and KA-WST-60 rev 2** (ADR-AIR-08). As KA-04 rev 2: −$20,000,000 undiscounted.",
 ]
 units = "st, st/cy, cy, USD/st, USD/cy, USD"
+inputs = { amount_st = "500000", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_per_cy = "32" }
+expected = { offer_cy = "1250000", contribution_usd = "20000000", displaced_usd = "40000000", net_usd = "-20000000", gross_control_usd = "-17500000", gross_basis = "FWASTE-REF-122" }
+runner = "fwaste-gaterun ka run KA-WST-40"
 
 [[ka]]
 id = "KA-WST-41"
@@ -648,6 +654,9 @@ text = [
   "**KA-WST-41 rev 2** (ADR-AIR-08). $4.0M/yr net in yr 1–5 → 16,400,790 − 20,618,647 = **−$4,217,857**.",
 ]
 units = "cy, cy/yr, USD/yr, USD, yr, percent"
+inputs = { stock_cy = "10000000", incumbent_cy_per_year = "1000000", offer_st_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_per_cy = "32", rate = "0.07", valued_at = "2025-12-31" }
+expected = { first_lost_year = "9", first_lost_usd = "8000000", last_lost_year = "10", last_lost_usd = "32000000", offer_pv_usd = "16400790", displaced_pv_usd = "20618647", net_usd = "-4217857", gross_control_usd = "-2167759" }
+runner = "fwaste-gaterun ka run KA-WST-41"
 
 [[ka]]
 id = "KA-WST-42"
@@ -669,6 +678,9 @@ text = [
   "**KA-WST-42 rev 2** (ADR-AIR-08). Break-even r = 10.58% (at 10%: −$567,019).",
 ]
 units = "cy, cy/yr, USD/yr, USD, yr, percent"
+inputs = { stock_cy = "10000000", incumbent_cy_per_year = "1000000", offer_st_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", displaced_per_cy = "32", rate = "0.10", valued_at = "2025-12-31" }
+expected = { net_usd = "-567019", break_even_percent = "10.58", gross_control_usd = "1328374", gross_break_even_percent = "8.727" }
+runner = "fwaste-gaterun ka run KA-WST-42"
 
 [[ka]]
 id = "KA-WST-43"
@@ -689,6 +701,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
 units = "USD/cy, yr, percent"
+inputs = { contribution_per_cy = "32", rate = "0.07", short_years = "5", long_years = "40", valued_at = "2025-12-31" }
+expected = { short_average = "26.24", short_marginal = "22.82", long_average = "10.67", long_marginal = "2.14" }
+runner = "fwaste-gaterun ka run KA-WST-43"
 
 [[ka]]
 id = "KA-WST-44"
@@ -709,6 +724,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
 units = "USD/st, st/cy, USD/cy"
+inputs = { first_per_st = "50", first_st_per_cy = "0.65", second_per_st = "35", second_st_per_cy = "0.40" }
+expected = { first_per_cy = "32.50", second_per_cy = "14.00" }
+runner = "fwaste-gaterun ka run KA-WST-44"
 
 [[ka]]
 id = "KA-WST-45"
@@ -729,6 +747,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
 units = "cy, USD/cy, USD"
+inputs = { book_usd = "5083000000", book_cy = "5027000000", depletion_usd = "547000000", depleted_cy = "86000000", gross_usd = "22500000", offer_cy = "1250000" }
+expected = { book_per_cy = "1.0111", book_control_usd = "21236075", depletion_per_cy = "6.3605", depletion_control_usd = "14549419", book_as_price = "FWASTE-REF-171", depletion_as_price = "FWASTE-REF-171" }
+runner = "fwaste-gaterun ka run KA-WST-45"
 
 [[ka]]
 id = "KA-WST-46"
@@ -939,6 +960,9 @@ text = [
   "**KA-WST-58 rev 2** (ADR-AIR-08). Special waste on contribution: variable cost $5/st → +$2,531,250 (accept); B3's c_local $27/st → −$8,468,750 (reject). The sign depends on the site's variable cost per ton.",
 ]
 units = "USD/st, st/cy, USD/cy, USD"
+inputs = { transfer_per_st = "61.9167", haul_saving_per_st = "13.4167", incumbent_cost_per_st = "27", incumbent_st_per_cy = "0.65", offer_st_per_year = "100000", years = "5", price_per_st = "45", variable_cost_per_st = "5", auf_st_per_cy = "0.40", path_capacity = "sufficient_for_displacement" }
+expected = { cap_per_cy = "13.975", minimum_spare_st_per_year = "162500", low_cost_net_usd = "2531250", local_cost_net_usd = "-8468750", gross_control_usd = "5031250" }
+runner = "fwaste-gaterun ka run KA-WST-58"
 
 [[ka]]
 id = "KA-WST-59"
@@ -1412,6 +1436,9 @@ text = [
   "**KA-WST-86** (ADJ-12). Three-node LP (own site, rival, transfer → long-haul path capacity-limited at 100,000 st/yr). Below the limit the cap is $13.975/cy; above it λ rises to the next path's cost per cy. The ±1 cy check confirms both regimes.",
 ]
 units = "st/yr, cy, USD/cy"
+inputs = { transfer_limit_st = "100000", transfer_per_st = "61.9167", haul_saving_per_st = "13.4167", own_cost_per_st = "27", own_st_per_cy = "0.65", synthetic_own_cy = "100000", synthetic_rival_limit_st = "50000", synthetic_rival_per_st = "59" }
+expected = { below_per_cy = "13.975", above_per_cy = "20.800", kink_plus_one_usd = "-13.975", kink_minus_one_usd = "20.800", below_minus_one_usd = "13.975", above_plus_one_usd = "-20.800", gap_usd = "0" }
+runner = "fwaste-gaterun ka run KA-WST-86"
 
 [[ka]]
 id = "KA-WST-87"

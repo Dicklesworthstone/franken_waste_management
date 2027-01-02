@@ -40,9 +40,11 @@ mod airspace;
 mod assignments;
 mod route;
 mod stream;
+mod value;
 pub use airspace::AIRSPACE_IDS;
 pub use route::ROUTE_IDS;
 pub use stream::STREAM_IDS;
+pub use value::VALUE_IDS;
 
 pub const REGISTER: &str = "registries/ka.toml";
 pub const LOCK: &str = "registries/ka.lock";
@@ -183,10 +185,14 @@ fn shown(value: Ratio, scale: u8) -> CoreResult<String> {
 
 fn answer(f: Fixture<'_>, actual: Value, exact: Value) -> CoreResult<Value> {
     f.check_values("answer", f.expected, &actual)?;
-    Ok(json!({
+    Ok(measurement(f, actual, exact))
+}
+
+fn measurement(f: Fixture<'_>, actual: Value, exact: Value) -> Value {
+    json!({
         "id": f.id, "revision": f.revision, "inputs": f.inputs, "actual": actual, "exact": exact,
         "synthetic": true, "signed": false, "no_claim": NoClaimFlags::NONE
-    }))
+    })
 }
 
 /// A register that parsed, follows every rule, and matches its lock.
