@@ -3155,6 +3155,22 @@ Michigan's [FY2025 report](https://www.michigan.gov/egle/-/media/Project/Website
 gives disposal by origin in tons. Table 4 uses cubic yards for capacity.
 Never put the disposal totals in a volume column.
 
+Transcribe Table 4 with this header and a final `TOTAL` row. These two
+illustrative rows are synthetic.
+
+```csv
+facility_name,remaining_capacity_cy,capacity_used_cy,facility_years,egle_years
+North,1250,100,8,13
+South,10,101,0,0
+TOTAL,1260,201,,
+```
+
+Keep both year columns as printed. The reader checks the EGLE value against
+remaining capacity divided by capacity used, to the nearest whole year.
+A printed zero is a value. Facility names identify rows within this report
+only. The raw digest changes with CSV formatting. The digest of sorted cells
+changes with a different projection even if both totals stay the same.
+
 #### Check the market draws
 
 Add `--compare-pairs` to `fwaste-mirror twin-f3-eval --markets "$markets"`.

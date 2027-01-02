@@ -79,9 +79,16 @@ pub fn parse_delimited(text: &str, delim: char) -> IngestResult<Vec<Vec<String>>
     parse_fields(text, delim, Layout::General)
 }
 
+/// State holdout exports use ordinary CSV quoting. A number such as
+/// `"12"34` must never be joined into a different numeric value.
+pub(crate) fn parse_holdout_csv(text: &str) -> IngestResult<Vec<Vec<String>>> {
+    parse_fields(text, ',', Layout::Holdout)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
     General,
+    Holdout,
     Swis,
     JoinedZip(usize),
 }
@@ -91,6 +98,16 @@ fn swis_error(reason: &str) -> IngestError {
 }
 
 fn parse_fields(text: &str, delim: char, layout: Layout) -> IngestResult<Vec<Vec<String>>> {
+    let quote_error = |reason: &str| {
+        if layout == Layout::Holdout {
+            IngestError::from(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                format!("holdout CSV {reason}"),
+            ))
+        } else {
+            swis_error(reason)
+        }
+    };
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();
@@ -119,7 +136,7 @@ fn parse_fields(text: &str, delim: char, layout: Layout) -> IngestResult<Vec<Vec
                         && next != delim
                         && !matches!(next, '\r' | '\n')
                     {
-                        return Err(swis_error("unexpected character after a closing quote"));
+                        return Err(quote_error("unexpected character after a closing quote"));
                     }
                 }
             } else {
@@ -128,7 +145,7 @@ fn parse_fields(text: &str, delim: char, layout: Layout) -> IngestResult<Vec<Vec
         } else if c == '"' && field.is_empty() {
             in_quotes = true;
         } else if c == '"' && layout != Layout::General {
-            return Err(swis_error("quote in an unquoted field"));
+            return Err(quote_error("quote in an unquoted field"));
         } else if c == delim {
             if layout == Layout::JoinedZip(row.len()) {
                 return Err(swis_error("unquoted ZIP/reporting agency boundary"));

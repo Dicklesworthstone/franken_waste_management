@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-140a · [Read Michigan Table 4](README.md#read-one-year-of-holdout-data) | Read remaining and used cubic yards separately from the facility and EGLE projections. Check both printed totals and EGLE rounding. Track input bytes and sorted cells separately. Reject malformed quoting in holdout CSVs. |
 | Unreleased | 2027-01-01 UTC | BD-140a · [One visible fiscal year per capacity table](README.md#read-one-year-of-holdout-data) | Select the latest visible year and one revision per permit. Reject conflicting timestamps, stale members, duplicate headers, misplaced currency signs and broken numeric grouping. Keep fractional quantities and separate posted fees from capacity. |
 | Unreleased | 2027-01-01 UTC | BD-229 · [Replay the installed market comparison](README.md#replay-the-installed-market-comparison) | Check 58,000 triples across five synthetic families. Refuse a changed count even if neither bound moves. Require the 293 responses in order and a verified roster run. Name missing public steps without disclosing private commands. |
 | Unreleased | 2027-01-01 UTC | BD-229 · [Compare every resampled market pair](README.md#check-the-market-draws) | Compare the original copy loop and a cached market table for the same 200 draws. Keep the first divergence and the 250 ms budget visible. Use the direct decision until the native benchmark supports a change. |

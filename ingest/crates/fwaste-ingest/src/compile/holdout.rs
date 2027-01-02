@@ -13,13 +13,16 @@ use crate::compile::cumulative::{
 };
 use crate::compile::quantity_set::{LineageClass, SetInterpretation, SetMember, SetSemantics};
 use crate::compile::{check_staleness_clock, ratio_to_decimal, tx_time_rfc3339};
-use crate::dialects::parse_delimited;
+use crate::dialects::parse_holdout_csv;
 use crate::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::time::{Date, TxTime};
 use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+mod capacity;
+pub use capacity::{MiCapacityRow, MiCapacityTable, parse_mi_capacity_table};
 
 fn headers(row: &[String], source: &str) -> IngestResult<BTreeMap<String, usize>> {
     let mut names = BTreeMap::new();
@@ -153,7 +156,7 @@ fn parse_mi_egle_inner(
             "source_snapshot must not be empty".into(),
         ));
     }
-    let table = parse_delimited(csv_text, ',')?;
+    let table = parse_holdout_csv(csv_text)?;
     if table.len() < 2 {
         return Err(IngestError::Usage(
             "MI EGLE CSV requires a header row and at least one data row".into(),
@@ -564,7 +567,7 @@ pub fn parse_nc_deq_csv(
             "source_snapshot must not be empty".into(),
         ));
     }
-    let table = parse_delimited(csv_text, ',')?;
+    let table = parse_holdout_csv(csv_text)?;
     if table.len() < 2 {
         return Err(IngestError::Usage(
             "NC DEQ CSV requires header + at least one row".into(),
