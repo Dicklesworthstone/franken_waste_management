@@ -1005,6 +1005,17 @@ const JOBS: Record<string, () => Promise<void>> = {
       return gauge.getBoundingClientRect().width >= oneDigit + label.getBoundingClientRect().width;
     });
     assert.ok(reserved, "the diesel gauge would resize the wheel track at 10 gal/h");
+    // Changing the readouts during a drag must not move the day slider under the pointer.
+    const positions = await page.locator("#storm .stage-strip").evaluate((strip) => {
+      const day = strip.querySelector("input")!;
+      const labels = ["[data-date]", "[data-rain]", "[data-tank]"].map((s) => strip.querySelector(s)!);
+      return [["Jan 1", "0.0 mm", "0 m³"], ["May 30", "120.0 mm", "2,000 m³"]].map((values) => {
+        labels.forEach((label, i) => { label.textContent = values[i]!; });
+        const { left, width } = day.getBoundingClientRect();
+        return [left, width];
+      });
+    });
+    assert.deepEqual(positions[0], positions[1], "storm readings moved the day slider");
     // What the build wrote is the engine's answer already.
     assert.match(await text(page, "#storm [data-word]"), /m³ short/);
     assert.match(await text(page, "#space [data-word]"), /^\+/);

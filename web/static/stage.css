@@ -853,6 +853,13 @@
   .stage-strip .when {
     min-width: 19rem;
   }
+  /* Leave the day slider in place through a two-digit date or a full tank. */
+  #storm [data-date] {
+    min-width: 3.4em;
+  }
+  #storm .when dd {
+    min-width: 8ch;
+  }
   /* Keep the adjacent wheel track still as diesel crosses 10 gal/h. */
   #pack [data-fuel] {
     min-width: 10ch;

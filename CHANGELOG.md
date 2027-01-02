@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-240 · Keep the storm slider under the pointer | Reserve room for the date, rain and tank level on desktop. Check the actual slider position and width with a dry day and a full tank. |
 | Unreleased | 2027-01-01 UTC | BD-227 · [Replay the installed F3 mirror](README.md#replay-the-installed-f3-mirror) | Bind the installed executable, all 226 orderings and both directions of ten boundaries to the reviewed run. Check seven invalid rosters, the altered bound and recovery in the original captures and signed log. Keep the synthetic exercise independent of archive access and field qualification. |
 | Unreleased | 2027-01-01 UTC | BD-230 · [Run the bootstrap check in isolation](README.md#replay-the-exact-bootstrap-diagnostic) | Reproduce both graphs from the declared files alone. Check the response bytes against the general command and verify a signed run from a checkout containing just the approved inputs and the lockfile. |
 | Unreleased | 2027-01-01 UTC | BD-033 · BD-038 · Exercise missing and substituted site data | Compare authorized previews with reads before and after a wrong file arrives. Verify state-only changes leave the federal export identical and repeated activity rows prevent publication even with a fresh pin. |
