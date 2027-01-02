@@ -124,7 +124,10 @@ gaps and how to build and verify the current edition.
 >   timestamps ([`evidence/bootstrap/BD-000/`](evidence/bootstrap/BD-000/)).
 > - The ask set for franken_accounting (**BD-152**) is filed as
 >   [franken_accounting#19](https://github.com/Dicklesworthstone/franken_accounting/issues/19).
->   Its offline check still refuses the missing cross-reference on UA-FA-WM-03.
+>   Run `python3 -I tests/e2e/bd-152/check.py` offline. It checks the full dated
+>   record against the archived copy before reading the references. The original
+>   still exits 8 for the missing UA-FA-WM-03 cross-reference. Preserve it as filed.
+>   Keep any verified upstream reference or explicit §0.5 disposition separate.
 > - The Rust workspace has `xtask check-allowlist` (**BD-010**), `xtask check-agents-md` (**BD-010a**),
 >   `fwaste-wire` (**BD-011**: the `FMT-ENV-1` envelope, false-only no-claim flags, exact decimal strings and the
 >   canonical JSON codec) and `fwaste-core` (**BD-012**: exact custody mass in micrograms over the admitted input
