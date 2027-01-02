@@ -5,6 +5,7 @@
 
 use fwaste_ingest::gzip::compress_gzip_stored;
 use fwaste_ingest::warc::build_warc_response_record;
+use fwaste_wire::envelope::Envelope;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::fs::{self, OpenOptions};
@@ -308,6 +309,18 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
         )
     });
 
+    let reply = Envelope::<Value>::decode(stdout.as_bytes())
+        .unwrap_or_else(|error| panic!("{step}: invalid FMT-ENV-1 reply: {error}"));
+    let mut expected = reply.to_canonical_bytes().unwrap();
+    expected.push(b'\n');
+    assert_eq!(
+        stdout.as_bytes(),
+        expected,
+        "{step} must be canonical JSON plus one LF"
+    );
+    if reply.result.is_some() {
+        assert_eq!(env["result"]["kind"], "report", "missing report at {step}");
+    }
     assert_eq!(env["fmt"], "FMT-ENV-1", "step {step} must emit FMT-ENV-1");
     assert_eq!(
         env["exit"].as_i64(),
@@ -354,6 +367,72 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
     }
 
     (code, env)
+}
+
+#[test]
+fn mirror_errors_are_readable_even_when_the_input_is_not_a_verb() {
+    let run = |args: &[&str], code: i32| {
+        let out = Command::new(env!("CARGO_BIN_EXE_fwaste-mirror"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        let env = Envelope::<Value>::decode(&out.stdout).unwrap();
+        assert_eq!(i32::from(env.exit.code()), code);
+        env
+    };
+    let help = run(&["--help"], 0);
+    assert_eq!(help.verb, "mirror.help");
+    assert_eq!(help.as_of, "2026-12-02T00:00:00Z");
+    assert_eq!(help.result.unwrap()["kind"], "report");
+    for args in [&[][..], &["."], &["bad verb"], &["e\u{301}"]] {
+        let usage = run(args, 2);
+        assert_eq!(usage.verb, "mirror");
+        assert!(usage.next_actions[0].argv.is_empty());
+        assert!(usage.next_actions[0].why.contains("fwaste-mirror help"));
+        assert!(usage.result.unwrap()["error"].is_string());
+    }
+    let missing = run(&["read"], 2);
+    assert_eq!(missing.verb, "mirror.read");
+    assert!(!missing.next_actions.is_empty());
+}
+
+#[test]
+fn invalid_results_never_publish_a_success_status() {
+    let (_, mut env) = fwaste_mirror::dispatch(&["help".into()]);
+    for invalid in [
+        serde_json::json!(1_u64 << 53),
+        serde_json::json!("e\u{301}"),
+    ] {
+        env.result.as_mut().unwrap()["diagnostic"] = invalid;
+        let (exit, bytes) = fwaste_mirror::encode_envelope(&env);
+        let refused = Envelope::<Value>::decode(&bytes).unwrap();
+        assert_eq!(refused.exit, exit);
+        assert_eq!(exit.code(), 8);
+        assert_eq!(refused.refusals[0].code, "FWASTE-REF-531");
+        assert!(refused.result.is_none());
+        assert!(refused.next_actions[0].why.contains("before retrying"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_arguments_never_reach_the_store() {
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_fwaste-mirror"))
+        .args(["put", "--store"])
+        .arg(std::ffi::OsStr::from_bytes(&[0xff]))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let env = Envelope::<Value>::decode(&out.stdout).unwrap();
+    assert_eq!(env.verb, "mirror");
+    assert!(
+        env.result.unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("UTF-8")
+    );
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -484,6 +563,8 @@ fn cli_end_to_end_bd_001_exact_page_and_replay() {
     assert_eq!(empty["result"]["count"], 0);
     let (code, env) = run("import_pages", &import);
     assert_eq!(code, 0, "{env}");
+    assert_eq!(env["verb"], "mirror.import-warc");
+    assert_eq!(env["as_of"], "2026-12-01T00:00:00Z");
     assert_eq!(env["result"]["report"]["warc_sha256"], hash);
     let ids = env["result"]["report"]["snapshot_ids"].as_array().unwrap();
     assert_eq!(ids.len(), 2);
@@ -507,6 +588,9 @@ fn cli_end_to_end_bd_001_exact_page_and_replay() {
         ],
     );
     assert_eq!(code, 0);
+    assert_eq!(latest["verb"], "mirror.read");
+    assert_eq!(latest["as_of"], "2026-12-01T00:00:00Z");
+    assert_eq!(latest["result"]["as_known_at"], cut);
     assert_eq!(latest["result"]["snapshot"]["id"], ids[1]);
     let read = |step: &str, src: &str, at: &str, selected: &str, extra: &[&str]| {
         let mut args = vec![
@@ -1882,7 +1966,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(c_jr_230, 3);
-    assert_eq!(e_jr_230["as_of"], "2027-04-11");
+    assert_eq!(e_jr_230["as_of"], "2027-04-11T00:00:00Z");
     assert_eq!(e_jr_230["refusals"][0]["code"], "FWASTE-REF-230");
 
     // Boundary REF-445: causal lift under contrast_only design must exit 3 with FWASTE-REF-445!
@@ -1935,7 +2019,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(changed, 2);
-    assert_eq!(reply["as_of"], "2027-01-15");
+    assert_eq!(reply["as_of"], "2027-01-15T00:00:00Z");
     assert!(reply["result"].get("outcome").is_none());
     assert!(
         reply["result"]["error"]
@@ -1956,7 +2040,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(pending, 0);
-    assert_eq!(reply["as_of"], "2027-05-30");
+    assert_eq!(reply["as_of"], "2027-05-30T00:00:00Z");
     assert_eq!(reply["result"]["outcome"], "awaiting_sample");
     assert_eq!(reply["result"]["checkpoint_recorded"], false);
     assert!(reply["result"].get("kill_id").is_none());
@@ -1973,7 +2057,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(future, 5);
-    assert_eq!(reply["as_of"], "2027-04-07");
+    assert_eq!(reply["as_of"], "2027-04-07T00:00:00Z");
     assert_eq!(reply["refusals"][0]["code"], "FWASTE-REF-253");
 
     // A modeled no-sample disposition is available at the deadline.

@@ -233,6 +233,19 @@ class Integrity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "separation"):
             evaluate(rows)
 
+    def test_current_result_matches_the_archived_calculation_without_accepting_mixed_versions(self):
+        current = dict(ENVELOPE, verb="mirror.twin-f3-eval", as_of="2026-12-02T00:00:00Z",
+                       result=dict(ENVELOPE["result"], kind="report"))
+        archived = f3.check(MARKETS, REPORT)
+        self.assertEqual(archived["report_sha256"], sha256(REPORT).hexdigest())
+        raw = data(current)
+        self.assertEqual(f3.check(MARKETS, raw), dict(archived, report_sha256=sha256(raw).hexdigest()))
+        self.reject(MARKETS, REPORT + b" ")
+        for key in ("verb", "as_of", "result"):
+            self.reject(MARKETS, data(current | {key: ENVELOPE[key]}))
+        for change in (dict(kind="set"), dict(wrong_robust_ub95="0.0500"), dict(frozen_pair_denominator=189)):
+            self.reject(MARKETS, data(current | {"result": current["result"] | change}))
+
     def test_fields_are_checked_even_when_the_fallback_digest_is_unchanged(self):
         original = ENVELOPE
         for path, value in (

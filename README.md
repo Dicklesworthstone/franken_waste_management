@@ -1558,6 +1558,22 @@ inventory before opening the store. The offline stage checker refuses a native d
 
 ### Reconcile a native mirror with the public capture
 
+Use a mirror built from this checkout. Check the installed binary before
+opening any archives. Save its help response in a fresh private directory.
+
+```bash
+probe=$(mktemp -d)
+fwaste-mirror help > "$probe/help.json" &&
+  fwaste-verify envelope "$probe/help.json"
+```
+
+The verifier should report `mirror.help`. Older mirrors can emit a verb
+with a space, a date without a time and an untyped result. Keep the originals
+and repeat the run with the updated binary. Editing a response invalidates
+its digest. New reports use `result.kind = "report"` and a UTC `as_of`.
+For a date this is midnight UTC. On a read, `as_of` describes the snapshot's
+valid date. Use `result.as_known_at` to check the retrieval cut.
+
 Run the [BD-001 replay](tests/e2e/bd-001/admission.py) offline from the repository
 root with `fwaste-mirror` on `PATH` or pass `--binary PATH`. Choose a new private
 directory with at least 4 GiB free. The replay creates its own stage. For a small

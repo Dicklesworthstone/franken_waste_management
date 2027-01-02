@@ -6,6 +6,7 @@
 
 use fwaste_core::refusal::{RetryClass, registered_next};
 use fwaste_core::registry;
+use fwaste_wire::canonical::diagnostic_text;
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, WireRefusal, World,
 };
@@ -68,6 +69,12 @@ impl IngestRefusal {
                 *arg = val.clone();
             }
         }
+        if action.check().is_err() {
+            return NextAction::human(&format!(
+                "Resolve the missing or invalid input before running {}",
+                action.why
+            ));
+        }
         action
     }
 
@@ -85,8 +92,8 @@ impl IngestRefusal {
         WireRefusal {
             code: self.code_str(),
             exit: self.exit(),
-            cause: self.cause.clone(),
-            evidence: self.evidence.clone(),
+            cause: diagnostic_text(&self.cause),
+            evidence: self.evidence.iter().map(diagnostic_text).collect(),
             next: self.next(),
             retry: self.retry().as_str().to_string(),
         }

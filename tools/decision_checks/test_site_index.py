@@ -77,8 +77,8 @@ class Handoff(unittest.TestCase):
         cut = "2026-12-01T05:46:24Z"
         row = dict(id="snap:example", source="epa.lmop", byte_len=9, known_from=cut,
                    status="admitted", http_status=200)
-        result = dict(snapshot=row, byte_len=9, as_known_at=cut, written_to=None)
-        env = dict(fmt="FMT-ENV-1", world="sim", verb="mirror read", as_of="2026-12-01", ok=True, exit=0,
+        result = dict(kind="report", snapshot=row, byte_len=9, as_known_at=cut, written_to=None)
+        env = dict(fmt="FMT-ENV-1", world="sim", verb="mirror.read", as_of="2026-12-01T00:00:00Z", ok=True, exit=0,
                    mandate=None, principal=None, plan_digest=None, determinism="bitwise", receipts=[],
                    no_claim=dict.fromkeys(mirror.admission.FLAGS, False), refusals=[], next_actions=[], result=result)
 

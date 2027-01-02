@@ -55,7 +55,7 @@ use fwaste_ingest::sentinel::{
     SubmissionProvenance, check_independent_validation, evaluate_sentinel, gate_data_04_fixtures,
 };
 use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier};
-use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::canonical::diagnostic_text;
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
@@ -76,7 +76,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     };
     if cmd == "help" || cmd == "--help" || cmd == "-h" {
         return ok_envelope(
-            "mirror help",
+            "mirror.help",
             DEFAULT_AS_OF,
             json!({
                 "binary": "fwaste-mirror",
@@ -125,7 +125,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     }
 
     let rest = &args[1..];
-    let verb = format!("mirror {cmd}");
+    let verb = format!("mirror.{cmd}");
     let res = match cmd {
         "put" => cmd_put(rest),
         "import-warc" => cmd_import_warc(rest),
@@ -158,9 +158,12 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "field-ingest-drop" => cmd_field_ingest_drop(rest),
         "field-lint-readonly" => cmd_field_lint_readonly(rest),
         "field-join-report" => return cmd_field_join_report(&verb, rest),
-        other => Err(IngestError::Usage(format!(
-            "unknown subcommand {other:?}; run `fwaste-mirror help`"
-        ))),
+        other => {
+            return usage_envelope(
+                "mirror",
+                &format!("unknown subcommand {other:?}; run `fwaste-mirror help`"),
+            );
+        }
     };
 
     match res {
@@ -169,12 +172,46 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     }
 }
 
-/// Serialize an envelope to canonical JSON bytes (`FMT-ENV-1`).
-pub fn encode_envelope(env: &Envelope) -> Vec<u8> {
-    to_canonical_bytes(env).expect("FMT-ENV-1 envelope must serialize canonically")
+/// Reject non-UTF-8 arguments before opening a store or output file.
+pub fn invalid_arguments() -> (ExitCode, Envelope) {
+    usage_envelope("mirror", "supply UTF-8 arguments and paths")
 }
 
-fn ok_envelope(verb: &str, as_of: &str, result: Value) -> (ExitCode, Envelope) {
+/// Validate the actual response before releasing either its status or its bytes.
+/// A write may already have happened when encoding fails. Never retry it here.
+pub fn encode_envelope(env: &Envelope) -> (ExitCode, Vec<u8>) {
+    if let Ok(bytes) = env.to_canonical_bytes() {
+        return (env.exit, bytes);
+    }
+    let mut failure = IngestRefusal::new(531, "mirror response cannot be represented as FMT-ENV-1")
+        .envelope("mirror", &instant(DEFAULT_AS_OF));
+    let action = NextAction::human(
+        "Check the store and any output files before retrying. Inspect the input for invalid text or numbers.",
+    );
+    failure.refusals[0].next = action.clone();
+    failure.next_actions = vec![action];
+    (
+        failure.exit,
+        failure
+            .to_canonical_bytes()
+            .expect("constant verification failure"),
+    )
+}
+
+// A civil date denotes the start of that day in the simulation. Preserve
+// full transaction instants and the separate result.as_known_at retrieval cut.
+fn instant(as_of: &str) -> String {
+    if as_of.len() == 10 {
+        format!("{as_of}T00:00:00Z")
+    } else {
+        as_of.to_owned()
+    }
+}
+
+fn ok_envelope(verb: &str, as_of: &str, mut result: Value) -> (ExitCode, Envelope) {
+    if let Some(fields) = result.as_object_mut() {
+        fields.entry("kind").or_insert_with(|| json!("report"));
+    }
     (
         ExitCode::Ok,
         Envelope {
@@ -186,7 +223,7 @@ fn ok_envelope(verb: &str, as_of: &str, result: Value) -> (ExitCode, Envelope) {
             mandate: None,
             principal: None,
             plan_digest: None,
-            as_of: as_of.to_string(),
+            as_of: instant(as_of),
             determinism: Determinism::Bitwise,
             result: Some(result),
             refusals: Vec::new(),
@@ -204,29 +241,23 @@ fn usage_envelope(verb: &str, msg: &str) -> (ExitCode, Envelope) {
 fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelope) {
     let exit = err.exit();
     let (msg, next) = match err {
-        IngestError::Refused(r) => return (exit, r.envelope(verb, as_of)),
+        IngestError::Refused(r) => return (exit, r.envelope(verb, &instant(as_of))),
         IngestError::Usage(msg) => (
             msg,
-            NextAction::cmd(
-                &["fwaste-mirror", "help"],
-                "show valid fwaste-mirror flags and subcommands",
+            NextAction::human("Run fwaste-mirror help to check flags and subcommands."),
+        ),
+        IngestError::Missing(msg) => (
+            msg,
+            NextAction::human("Check the named file or store and supply its correct path."),
+        ),
+        IngestError::Io(msg) => (
+            msg,
+            NextAction::human(
+                "Check the disk, permissions and store for partial writes before retrying.",
             ),
         ),
-        IngestError::Missing(msg) => {
-            let next = NextAction::human(&format!(
-                "put the file or store where the call names it, or name where it is, then make the same call: {msg}"
-            ));
-            (msg, next)
-        }
-        IngestError::Io(msg) => {
-            let next = NextAction::human(&format!(
-                "nothing was confirmed as written: check the disk, its permissions and the store named here before \
-                 the same call: {msg}"
-            ));
-            (msg, next)
-        }
     };
-    let (_, mut env) = ok_envelope(verb, as_of, json!({ "error": msg }));
+    let (_, mut env) = ok_envelope(verb, as_of, json!({ "error": diagnostic_text(&msg) }));
     env.ok = false;
     env.exit = exit;
     env.next_actions.push(next);

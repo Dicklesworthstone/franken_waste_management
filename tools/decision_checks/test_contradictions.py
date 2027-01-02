@@ -69,9 +69,9 @@ class Queue(unittest.TestCase):
         # Independent expected order: input scores descend from 21 to 1.
         rows = [dict(rank=i+1, tier=0, ranking_score=f"{21-i}.0000", item=item)
                 for i, item in enumerate(self.items)]
-        return dict(fmt="FMT-ENV-1", ok=True, exit=0, verb="mirror twin-tasks", world="sim", mandate=None,
-                    principal=None, plan_digest=None, as_of="2026-12-02", determinism="bitwise",
-                    result=dict(task_count=len(rows), tasks=rows), refusals=[], next_actions=[], receipts=[],
+        return dict(fmt="FMT-ENV-1", ok=True, exit=0, verb="mirror.twin-tasks", world="sim", mandate=None,
+                    principal=None, plan_digest=None, as_of="2026-12-02T00:00:00Z", determinism="bitwise",
+                    result=dict(kind="report", task_count=len(rows), tasks=rows), refusals=[], next_actions=[], receipts=[],
                     # Pin the wire contract independently of the reader under test.
                     no_claim={
                         "execution_authorized": False,

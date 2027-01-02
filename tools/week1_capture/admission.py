@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -131,15 +132,28 @@ def locate(rows, page):
 
 
 def check_context(env):
+    """Check the outer wire type and return the report fields for domain comparisons."""
     fields = {"fmt", "ok", "exit", "verb", "world", "mandate", "principal", "plan_digest", "as_of",
               "determinism", "result", "refusals", "next_actions", "receipts", "no_claim"}
+    require(isinstance(env, dict), "expected a mirror envelope")
     flags = env.get("no_claim")
+    try:
+        clock = datetime.strptime(env.get("as_of"), "%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, TypeError) as error:
+        raise payload.Refusal(531, 8, "invalid mirror clock", "Use a mirror that emits UTC instants.") from error
     require(set(env) == fields and env["fmt"] == "FMT-ENV-1" and env["world"] == "sim"
-            and isinstance(env["as_of"], str) and env["as_of"].strip()
+            and clock.isoformat() + "Z" == env["as_of"] and isinstance(env["verb"], str)
+            and re.fullmatch(r"mirror(?:\.[a-z][a-z0-9-]*)?", env["verb"])
             and env.get("determinism") == "bitwise" and env.get("receipts") == []
             and all(env[k] is None for k in ("mandate", "principal", "plan_digest"))
             and isinstance(flags, dict) and set(flags) == FLAGS and all(v is False for v in flags.values()),
             "expected a simulation with all eight no-claim flags false")
+    result = env["result"]
+    if result is None:
+        require(env["ok"] is False, "missing successful mirror result")
+        return None
+    require(isinstance(result, dict) and result.get("kind") == "report", "expected a mirror report")
+    return {k: v for k, v in result.items() if k != "kind"}
 
 
 def check(stream, counts_only, page=None):
@@ -151,13 +165,12 @@ def check(stream, counts_only, page=None):
     except (ValueError, RecursionError) as error:
         raise payload.Refusal(531, 8, "invalid mirror envelope",
                               "Pipe the unmodified snapshots output into this check.") from error
-    check_context(env)
-    # The mirror's legacy top-level as_of is a date. The actual cut is result.as_known_at.
-    require(env.get("verb") == "mirror snapshots" and env.get("next_actions") == []
+    result = check_context(env)
+    require(env.get("verb") == "mirror.snapshots" and env.get("next_actions") == []
             and env.get("ok") is True and type(env.get("exit")) is int and env["exit"] == 0
             and env.get("refusals") == [], "expected a successful mirror snapshots read")
     rows = [row for name, source in archives(counts_only).items() for row in release(name, source)]
-    report = verify(env.get("result"), rows)
+    report = verify(result, rows)
     if page is not None:
         row = locate(rows, page)
         report["citation"] = dict(snapshot_id=row["id"], source=row["source"], known_from=row["known_from"],

@@ -37,8 +37,8 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
             f"{step} unexpected exit {code} or refusals {codes}")
     if not mirror:
         return env
-    admission.check_context(env)
-    verb = "mirror.export-catalog" if argv[1] == "export-catalog" else "mirror " + argv[1]
+    report = admission.check_context(env)
+    verb = "mirror." + argv[1]
     require(env["fmt"] == "FMT-ENV-1" and env["verb"] == verb and env["ok"] is (code == 0)
             and type(env["exit"]) is int and env["exit"] == code and out == canonical(env) + b"\n",
             f"{step} envelope disagrees with command")
@@ -56,7 +56,7 @@ def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None,
             require(cause in item["cause"], f"{step} wrong failure mechanism")
     else:
         require(not actions and env["refusals"] == [], f"{step} unexpected recovery request")
-    return env["result"]
+    return report
 
 
 def import_args(row, path, digest, count):

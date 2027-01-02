@@ -291,9 +291,14 @@ def check_report(report, expected):
             or not isinstance(actual["result"], dict)
         ):
             raise ValueError("unexpected F3 envelope")
-        if actual["result"].keys() != expected.keys():
+        # Only the archived pre-wire F3 example has a date-only clock. Its
+        # bytes are pinned and all its numerical fields still have to replay.
+        archived = actual["verb"] == "mirror twin-f3-eval"
+        if archived:
+            contract.update(verb="mirror twin-f3-eval", as_of=wire.MIRROR_DATE, result=expected)
+        if actual["result"].keys() != contract["result"].keys():
             raise ValueError("unexpected F3 fields")
-        for obj, target in ((actual, contract), (actual["result"], expected)):
+        for obj, target in ((actual, contract), (actual["result"], contract["result"])):
             for key, value in target.items():
                 if key != "result" and canonical(obj[key]) != canonical(value):
                     raise Refusal(
@@ -302,6 +307,8 @@ def check_report(report, expected):
                         f"F3 replay differs at {key}",
                         "Run fwaste-mirror twin-f3-eval on the original markets and compare the complete output.",
                     )
+        if archived and sha256(report).hexdigest() != "917fb41a92f0980a6db84516e6f4cc6d737cf3edcb455172bd4d91de8db782a5":
+            raise ValueError("only the original archived F3 response uses this framing")
     except Refusal:
         raise
     except ValueError as exc:

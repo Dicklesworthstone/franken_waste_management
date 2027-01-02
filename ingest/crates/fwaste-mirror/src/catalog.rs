@@ -88,7 +88,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> IngestResult<()> {
 
 pub(super) fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     let verb = "mirror.export-catalog";
-    let mut as_of = format!("{}T00:00:00Z", super::DEFAULT_AS_OF);
+    let mut as_of = super::instant(super::DEFAULT_AS_OF);
     let result =
         Flags::parse(args, &["store", "source", "as-known-at", "out"], &[]).and_then(|f| {
             let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
@@ -99,8 +99,7 @@ pub(super) fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         Ok(result) => ok_envelope(verb, &as_of, result),
         Err(error) => {
             let (code, mut env) = err_envelope(verb, &as_of, error);
-            if let Some(result) = &mut env.result {
-                result["kind"] = json!("report");
+            if env.result.is_some() {
                 env.next_actions = vec![NextAction::human(
                     "Check the mirror, UTC cut, source and new output directory with fwaste-mirror help.",
                 )];

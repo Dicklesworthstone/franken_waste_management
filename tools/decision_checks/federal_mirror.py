@@ -38,8 +38,8 @@ def mirror_result(raw, code, verb, source, cut, known):
             raise ValueError
     except (ValueError, RecursionError) as error:
         raise ghgrp.Refusal(531, 8, "malformed mirror response", "Check the mirror binary.") from error
-    admission.check_context(env)
-    admission.require(env["verb"] == "mirror " + verb and type(env["exit"]) is int
+    report = admission.check_context(env)
+    admission.require(env["verb"] == "mirror." + verb and type(env["exit"]) is int
                       and env["exit"] == code and env["ok"] is (code == 0), "wrong mirror operation or exit")
     if code:
         items = env["refusals"]
@@ -58,9 +58,9 @@ def mirror_result(raw, code, verb, source, cut, known):
         else:
             remedy += " Check the pinned archive and the mirror cut."
         raise ghgrp.Refusal(int(item["code"][-3:]), code, f"{source} unavailable at {cut}", remedy)
-    admission.require(env["refusals"] == [] and env["next_actions"] == [] and isinstance(env["result"], dict)
-                      and env["result"].get("as_known_at") == cut, "unexpected mirror result or cut")
-    return env["result"]
+    admission.require(env["refusals"] == [] and env["next_actions"] == [] and isinstance(report, dict)
+                      and report.get("as_known_at") == cut, "unexpected mirror result or cut")
+    return report
 
 
 def check_read(raw, code, row, cut, out=None):

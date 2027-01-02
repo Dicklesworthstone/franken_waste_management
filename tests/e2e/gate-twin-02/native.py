@@ -96,11 +96,10 @@ def run(work, store, binary, pages=None):
         env = step(name, argv, expected=2 if duplicate else 0,
                    ghgrp_sha256=hashlib.sha256(left.read_bytes()).hexdigest(),
                    lmop_sha256=hashlib.sha256(right.read_bytes()).hexdigest(), **details)
-        admission.check_context(env)
-        require(env["verb"] == "mirror twin-crosswalk" and env["ok"] is (not duplicate)
+        result = admission.check_context(env)
+        require(env["verb"] == "mirror.twin-crosswalk" and env["ok"] is (not duplicate)
                 and type(env["exit"]) is int and env["refusals"] == []
                 and env["exit"] == (2 if duplicate else 0), f"{name} wrong operation")
-        result = env["result"]
         if duplicate:
             require("duplicate GHGRP facility ID" in result["error"] and "edges" not in result
                     and env["next_actions"], "duplicate reporter accepted")

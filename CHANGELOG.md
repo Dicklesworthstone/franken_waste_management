@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-001 · [Check the installed mirror](README.md#reconcile-a-native-mirror-with-the-public-capture) | Check canonical responses before printing a status. Emit dotted verbs, UTC clocks, typed results and usable next actions. Reconcile the new reports with the original snapshots, field checkpoint, work queue and unchanged F3 example. |
 | Unreleased | 2026-12-30 UTC | BD-001 · [Reconcile a native mirror](README.md#reconcile-a-native-mirror-with-the-public-capture) | Replay all nine public archives in a fresh store using the retained day-one files. Separate the import and recovery check from later site analyses. Keep the detailed step log private. |
 | Unreleased | 2026-12-30 UTC | BD-022 · [Replay a calibration at a historical cut](README.md#replay-a-calibration-at-a-historical-cut) | Reconstruct ticket history, forecast evidence and outward mean bounds from the registered M0 inputs. Require that run for forecast recovery and keep the M1 exit separate. |
 | Unreleased | 2026-12-30 UTC | BD-028 · [Replay the day-one capture offline](README.md#replay-the-day-one-capture-offline) | Read retained WARC and CDX pairs outside the clean checkout. Check both manifests and every selected file before launch and again before signing. Keep the stored report independent of the backup location. |

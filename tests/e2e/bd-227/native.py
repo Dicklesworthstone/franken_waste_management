@@ -28,6 +28,9 @@ def invoke(binary, rows, *, usage=False):
         if (
             env["ok"] is not False
             or env["exit"] != 2
+            or env["verb"] != "mirror.twin-f3-eval"
+            or env["as_of"] != f3.wire.MIRROR_DATE + "T00:00:00Z"
+            or env["result"]["kind"] != "report"
             or not env["result"]["error"]
             or not env["next_actions"]
             or not all(harness.action_ok(a) for a in env["next_actions"])
@@ -93,7 +96,10 @@ def run(mirror):
     if not binary:
         raise ValueError("Set FWASTE_MIRROR to the installed fwaste-mirror")
     rows = f3.wire.parse((HERE / "markets.json").read_bytes())
-    original = (HERE / "mirror.json").read_bytes()
+    archived = (HERE / "mirror.json").read_bytes()
+    f3.check((HERE / "markets.json").read_bytes(), archived)
+    # Keep every recorded domain field fixed across the wire migration.
+    original = f3.canonical(f3.wire.success("twin-f3-eval", f3.wire.parse(archived)["result"])) + b"\n"
     before = sha256(Path(binary).read_bytes()).hexdigest()
     count = 0
     for count, order in enumerate(reorderings(rows), 1):

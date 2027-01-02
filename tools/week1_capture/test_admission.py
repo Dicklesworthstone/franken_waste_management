@@ -107,12 +107,17 @@ class Admission(unittest.TestCase):
     def test_rejects_elevated_claims_and_numeric_false(self):
         flags = dict.fromkeys(admission.FLAGS, False)
         context = dict(fmt="FMT-ENV-1", world="sim", determinism="bitwise", receipts=[],
-                       verb="mirror snapshots", ok=True, exit=0, as_of="2026-12-02", result={},
+                       verb="mirror.snapshots", ok=True, exit=0, as_of="2026-12-02T00:00:00Z",
+                       result={"kind": "report", "count": 3},
                        next_actions=[], refusals=[],
                        mandate=None, principal=None, plan_digest=None, no_claim=flags)
-        admission.check_context(context)
+        self.assertEqual(admission.check_context(context), {"count": 3})
+        self.assertEqual(context["result"]["kind"], "report")
         for changes in (dict(world="live"), dict(mandate="yes"), dict(receipts=["ok"]), dict(no_claim={}),
-                        dict(as_of=""), dict(export_authorized=True),
+                        dict(as_of=""), dict(export_authorized=True), dict(verb="mirror snapshots"),
+                        dict(as_of="2026-12-02"), dict(as_of="2026-02-29T00:00:00Z"),
+                        dict(as_of="2026-12-2T00:00:00Z"), dict(result=None), dict(result={}),
+                        dict(result={"kind": "value"}), dict(verb=42),
                         dict(no_claim=flags | {"capacity_disclosure_claim": True}),
                         dict(no_claim=flags | {"execution_authorized": 0})):
             with self.assertRaises(payload.Refusal):
