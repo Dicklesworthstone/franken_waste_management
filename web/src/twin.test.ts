@@ -3,7 +3,7 @@
  * tools/decision_checks for real sites; the compiled Rust has to give the same ones.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { elsewhere, find, GROUND, LEDGER } from "./client/sites";
 import { atlas, byId, drawn, fleet, flown, ground, place, plainById } from "./data";
@@ -16,7 +16,7 @@ import { flareFlow, heightOf, layers, MIDDLE, type Fill } from "./figures/mound"
 import { date, OPENING as WET, opens, PLAN as STORM, type Storm } from "./figures/storm";
 import { mapped } from "./geo";
 import { counts, matched } from "./stages";
-import { CELL, footing, GRID, pack, predict, restore, START, touching, TRACED, unpack, wettest, type Plain, type Site } from "./twin";
+import { apart, CELL, filedBetween, FINE, footing, gain, grewFrom, GRID, layered, measure, overlay, pack, predict, restore, RING, START, touching, traceHash, TRACED, unpack, wettest, when, type Gain, type Plain, type Site } from "./twin";
 
 const engine = new Engine(new WebAssembly.Module(readFileSync(resolve(import.meta.dir, "../engine/engine.wasm"))));
 interface Case {
@@ -136,8 +136,9 @@ describe("the storm twin gives the study's answers", () => {
     const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"] as const;
     expect(FROM.map((f) => fleet.plain.filter((s) => s.from === f).length)).toEqual([441, 968, 185, 27, 1815]);
     const ledger = new Set(fleet.sites.map((s) => s.id));
-    // What its record says, and what a look at its photograph found (`foot`, `unseen`; src/footprints.json).
-    const keys = ["at", "city", "foot", "from", "gauge", "grid", "id", "kind", "low", "name", "open", "state", "unseen"];
+    // What its record says, what a look at its photograph found (`foot`, `unseen`; src/footprints.json), what its
+    // traced footprint measures on its square (`measured`), and what it gained between two surveys (`grew`).
+    const keys = ["at", "city", "foot", "from", "grew", "gauge", "grid", "id", "kind", "low", "measured", "name", "open", "state", "unseen"];
     const ID = { hh: /^\d+$/, lmop: /^L\d+$/, tt: /^T\d+$/, rcra: /^R[A-Z0-9]+$/, ddrt: /^D\d+$/ };
     for (const s of fleet.plain) {
       expect(ledger.has(s.id)).toBe(false);
@@ -575,6 +576,232 @@ describe("a landfill's traced footprint", () => {
   }, 150_000);
 });
 
+describe("a traced landfill measured on its square", () => {
+  const n = FINE;
+  const square = (height: (x: number, y: number) => number) => Float64Array.from({ length: n * n }, (_, k) => height(k % n, Math.floor(k / n)));
+  // Rows 10 to 20 of the 50 m cells, columns 8 to 22, with a notch: well inside the square.
+  const foot = "10:8-22;11:8-22;12:8-22;13:8-22;14:8-15,19-22;15:8-22;16:8-22;17:8-22;18:8-22;19:8-22;20:8-22";
+  test("stands nothing above flat or evenly sloping ground, and a block's whole volume where a block stands", () => {
+    for (const z of [square(() => 120), square((x, y) => 300 + 0.04 * x - 0.025 * y)]) {
+      const m = measure(z, foot)!;
+      expect(m.above).toBeLessThan(5);
+      expect(m.below).toBeLessThan(5);
+      expect(m.edge).toBeUndefined();
+    }
+    // Ten metres more on every sample of the footprint: the ground around it stays at 120, so all of the block is above.
+    const on = footing(foot, n);
+    const block = measure(square((x, y) => (on[y * n + x] ? 130 : 120)), foot)!;
+    expect(block.area).toBe(Math.round(on.reduce((a, b) => a + b, 0) * (1600 / (n - 1)) ** 2));
+    expect(Math.abs(block.above - 10 * block.area)).toBeLessThan(block.area * 1e-4);
+    expect(block.below).toBe(0);
+    expect(block.top).toBe(10);
+    // A pit ten metres deep is all below.
+    const pit = measure(square((x, y) => (on[y * n + x] ? 110 : 120)), foot)!;
+    expect(pit.above).toBe(0);
+    expect(Math.abs(pit.below - 10 * pit.area)).toBeLessThan(pit.area * 1e-4);
+  });
+  test("knows a footprint that runs to the square's edge, and has nothing to say of one that is the whole square", () => {
+    expect(measure(square(() => 50), "1:5-9;2:5-9")!.edge).toBe(true);
+    const all = Array.from({ length: TRACED }, (_, r) => `${r + 1}:1-${TRACED}`).join(";");
+    expect(measure(square(() => 50), all)).toBeUndefined();
+  });
+  const seen = JSON.parse(readFileSync(join(import.meta.dir, "footprints.json"), "utf8")) as Record<string, { seen: string }>;
+  test("gives the reference answers at real landfills, and the extract carries what each landfill's ground gives", () => {
+    const reference: { id: string; area: number; above: number; below: number; top: number; edge: boolean }[] = JSON.parse(
+      readFileSync(join(import.meta.dir, "measured.reference.json"), "utf8"),
+    );
+    expect(reference.length).toBe(14);
+    const of = (id: string): Site | Plain => fleet.sites.find((s) => s.id === id) ?? plainById(id);
+    for (const r of reference) {
+      const t = of(r.id);
+      const m = t.measured!;
+      expect(m.area).toBe(r.area);
+      for (const k of ["above", "below"] as const) expect(Math.abs(m[k] - r[k])).toBeLessThan(Math.max(50, r[k] * 1e-3));
+      expect(Math.abs(m.top - r.top)).toBeLessThanOrEqual(0.15);
+      expect(m.edge ?? false).toBe(r.edge || seen[r.id]!.seen === "edge");
+      // Where the ground is at hand, what the extract wrote is what it gives.
+      const file = join(import.meta.dir, "../aerial", `${r.id}.ground`);
+      if (existsSync(file)) {
+        const again = measure(restore(unpack(new Uint8Array(readFileSync(file))), FINE).map((v) => v / 10), t.foot!)!;
+        const { lidar: _lidar, edge: _edge, ...shape } = m;
+        const { edge: _at, ...measured } = again;
+        expect(measured).toEqual(shape);
+      }
+    }
+    // Partly off its square wherever its footprint runs to the edge or the look at its photograph saw it run past.
+    expect([...fleet.sites, ...fleet.plain].filter((t) => t.measured && seen[t.id]!.seen === "edge" && !t.measured.edge).map((t) => t.id)).toEqual([]);
+    // Every traced landfill is measured, most on a lidar survey with a date, and no other landfill is.
+    const traced = [...fleet.sites, ...fleet.plain].filter((t) => t.foot);
+    expect(traced.filter((t) => !t.measured).map((t) => t.id)).toEqual([]);
+    expect(traced.filter((t) => t.measured!.lidar).length).toBeGreaterThan(traced.length * 0.9);
+    expect([...fleet.sites, ...fleet.plain].filter((t) => t.measured && !t.foot).map((t) => t.id)).toEqual([]);
+  }, 120_000);
+});
+
+describe("a traced landfill between two surveys of its square", () => {
+  const n = FINE;
+  const square = (height: (x: number, y: number) => number) => Float64Array.from({ length: n * n }, (_, k) => height(k % n, Math.floor(k / n)));
+  const foot = "10:8-22;11:8-22;12:8-22;13:8-22;14:8-15,19-22;15:8-22;16:8-22;17:8-22;18:8-22;19:8-22;20:8-22";
+  const on = footing(foot, n);
+  const area = on.reduce((a, b) => a + b, 0) * (1600 / (n - 1)) ** 2;
+  const earlier = square((x, y) => 200 + 0.03 * x - 0.02 * y + Math.sin(x / 9) * Math.cos(y / 13));
+  // The later survey stands 6 cm higher and tilts 4 cm across the square: nothing moved, the surveys differ.
+  const skew = (x: number, y: number) => 0.06 + 0.04 * (x / (n - 1) - 0.5) - 0.03 * (y / (n - 1) - 0.5);
+  test("measures from the footprint: a step of 1 along a row, √2 across", () => {
+    const d = apart(on, n);
+    for (let k = 0; k < n * n; k++) if (on[k]) expect(d[k]).toBe(0);
+    // The sample just west of the footprint's first column, and one diagonally off its north-west corner.
+    const west = footing("10:8", n).findIndex(Boolean) - 1;
+    expect(d[west]).toBe(1);
+    expect(d[west - n]).toBeCloseTo(Math.SQRT2, 6);
+    expect(RING).toEqual([8, 32]);
+  });
+  test("finds no change where the surveys differ by an offset and a tilt, and the whole of ten metres placed", () => {
+    const same = gain(earlier, earlier.map((z, k) => z + skew(k % n, Math.floor(k / n))), foot)!;
+    expect(Math.abs(same.gained)).toBeLessThan(5);
+    expect(same.rms).toBe(0);
+    // The plane under the footprint, in millimetres: the footprint lies a little north-west of the middle.
+    expect(same.bias).toBeGreaterThan(40);
+    expect(same.bias).toBeLessThan(80);
+    const placed = gain(earlier, earlier.map((z, k) => z + skew(k % n, Math.floor(k / n)) + (on[k] ? 10 : 0)), foot)!;
+    // To the cubic metre it is rounded to.
+    expect(Math.abs(placed.gained - 10 * area)).toBeLessThan(1);
+    expect(placed.fall).toBe(0);
+    // A pile moved and a pond filled in the ground around it change nothing.
+    const piles = gain(earlier, earlier.map((z, k) => z + skew(k % n, Math.floor(k / n)) + (!on[k] && k % 11 === 0 ? 3 : 0)), foot)!;
+    expect(Math.abs(piles.gained)).toBeLessThan(5);
+    expect(piles.ring).toBeLessThan(same.ring);
+  });
+  test("says nothing where a survey misses part of the footprint or the ground around it is too small", () => {
+    const later = earlier.map((z, k) => z + skew(k % n, Math.floor(k / n)));
+    expect(gain(earlier, later.map((z, k) => (on[k] && k % 20 === 0 ? NaN : z)), foot)).toBeUndefined();
+    expect(gain(earlier, later.map((z, k) => (on[k] && k % 80 === 0 ? NaN : z)), foot)).toBeDefined();
+    const all = Array.from({ length: TRACED }, (_, r) => `${r + 1}:1-${TRACED}`).join(";");
+    expect(gain(earlier, later, all)).toBeUndefined();
+  });
+  test("lays one surface from the newest survey down, each older one shifted onto what is there", () => {
+    const newest = earlier.map((z, k) => (k % n < n / 2 ? z + 5 : NaN));
+    // The older survey stands 30 cm lower than the newest where both have a height.
+    const older = earlier.map((z, k) => z + 5 - 0.3);
+    const under = earlier.map((z) => z + 1);
+    const { z, share, which } = layered([newest, older], under);
+    for (let k = 0; k < n * n; k++) {
+      const east = k % n >= n / 2;
+      expect(which[k]).toBe(east ? 1 : 0);
+      expect(z[k]).toBeCloseTo(east ? older[k]! + 0.3 : newest[k]!, 9);
+    }
+    expect(share[0]! + share[1]!).toBeCloseTo(1, 12);
+    expect(share[2]).toBe(0);
+    // Where no survey has a height, what was there before fills it, shifted too.
+    const hole = layered([newest], under);
+    for (let k = 0; k < n * n; k++) if (k % n >= n / 2) expect(hole.z[k]).toBeCloseTo(under[k]! + 4, 9);
+  });
+  test("lays one survey over a landfill, levelled on the ground further out", () => {
+    const n = 64;
+    const xy = (k: number) => [k % n, Math.floor(k / n)] as const;
+    const pile = (k: number) => { const [i, j] = xy(k); return i >= 24 && i < 40 && j >= 24 && j < 40; };
+    // The rest of the square: a slope, with the landfill 12 m up on its newer survey.
+    const z = Float64Array.from({ length: n * n }, (_, k) => 50 + 0.02 * xy(k)[0] + (pile(k) ? 12 : 0));
+    const which = new Uint8Array(n * n);
+    // The older survey: 0.3 m low everywhere, the landfill only 7 m up then, and no height in one corner of it.
+    const older = Float64Array.from({ length: n * n }, (_, k) => { const [i, j] = xy(k); return i === 24 && j === 24 ? NaN : 49.7 + 0.02 * i + (pile(k) ? 7 : 0); });
+    const inside = Uint8Array.from({ length: n * n }, (_, k) => { const [i, j] = xy(k); return +(i >= 20 && i < 44 && j >= 20 && j < 44); });
+    const level = Uint8Array.from(inside, (v) => 1 - v);
+    expect(overlay(z, which, older, 1, inside, level)).toBeCloseTo(0.3, 9);
+    for (let k = 0; k < n * n; k++) {
+      const [i, j] = xy(k);
+      if (i === 24 && j === 24) expect([z[k], which[k]]).toEqual([62 + 0.02 * 24, 0]);
+      else if (inside[k]) {
+        expect(z[k]).toBeCloseTo(50 + 0.02 * i + (pile(k) ? 7 : 0), 9);
+        expect(which[k]).toBe(1);
+      } else expect([z[k], which[k]]).toEqual([50 + 0.02 * i, 0]);
+    }
+    // With too little ground to level on, it is laid as it is.
+    const few = Uint8Array.from({ length: n * n }, (_, k) => +(k < 400));
+    expect(overlay(Float64Array.from(z), new Uint8Array(n * n), older, 1, inside, few)).toBe(0);
+  });
+  test("tells a day as a year and the share of it gone, and spreads a ledger's tonnes evenly through each year", () => {
+    expect(when("2019-07-02")).toBeCloseTo(2019 + 182 / 365, 12);
+    expect(when("2020-07-02")).toBeCloseTo(2020 + 183 / 366, 12);
+    expect(when("2019-01-01")).toBe(2019);
+    for (const partial of ["2019", "201907", "2019-07"]) expect(when(partial)).toBeUndefined();
+    expect(filedBetween(2010, [100, 200, 300], 2010.5, 2012.25)).toBe(50 + 200 + 75);
+    // Nothing is filed outside the ledger's years.
+    expect(filedBetween(2010, [100, 200, 300], 2009, 2014)).toBe(600);
+    expect(filedBetween(2010, [100, 200, 300], 2013, 2014)).toBe(0);
+  });
+  test("takes the surveys flown furthest apart, and for a ledger the furthest within its filings, with the tonnes filed between", () => {
+    const flights: Record<string, [string, string]> = {
+      a: ["2008", "2008"],
+      b: ["2012-03-01", "2012-04-15"],
+      c: ["2019-06-01", "2019-06-20"],
+      d: ["2021-11-01", "2022-01-10"],
+    };
+    const flown = (name: string) => flights[name]!;
+    const pair = (from: string, to: string, gained: number) => ({ from, to, gained, rise: gained, fall: 0, bias: 0, rms: 0, ring: 600 });
+    const pairs = [pair("a", "b", 1), pair("a", "c", 2), pair("a", "d", 3), pair("b", "c", 4), pair("b", "d", 5), pair("c", "d", 6)];
+    expect(grewFrom([], flown)).toBeUndefined();
+    expect(grewFrom(pairs, flown)).toEqual({ ...pair("a", "d", 3), flown: [flights.a!, flights.d!] });
+    // Two pairs as far apart, in either order: the later.
+    const ties = { a: ["2010-05-01", "2010-05-02"], b: ["2011-05-01", "2011-05-02"], c: ["2015-05-01", "2015-05-02"], d: ["2016-05-01", "2016-05-02"] } as Record<string, [string, string]>;
+    expect(grewFrom([pair("b", "d", 1), pair("a", "c", 2)], (n) => ties[n]!)!.from).toBe("b");
+    expect(grewFrom([pair("a", "c", 2), pair("b", "d", 1)], (n) => ties[n]!)!.from).toBe("b");
+    // Filed 2010 to 2021: the survey dated by its year alone and the one flown into 2022 are left out.
+    const ledger = { start: 2010, tons: Array.from({ length: 12 }, () => 1000) };
+    expect(grewFrom(pairs, flown, ledger)).toEqual({ ...pair("b", "c", 4), flown: [flights.b!, flights.c!], tonnes: [7127, 7302] });
+    // With no pair inside its filings, the furthest of all, and no tonnes.
+    expect(grewFrom(pairs, flown, { start: 2015, tons: [1000, 1000] })).toEqual({ ...pair("a", "d", 3), flown: [flights.a!, flights.d!] });
+    // A survey the catalog gives no days for (as "metadata; OID=139457" over 1007754) is in no pair taken, though it
+    // would seem flown in the year 0; alone it gives nothing.
+    const blank = (n: string) => (n === "x" ? (["", ""] as [string, string]) : flights[n]!);
+    expect(grewFrom([pair("x", "d", 9), pair("b", "c", 4)], blank)).toEqual({ ...pair("b", "c", 4), flown: [flights.b!, flights.c!] });
+    expect(grewFrom([pair("x", "d", 9)], blank)).toBeUndefined();
+    expect(grewFrom([pair("x", "d", 9)], blank, ledger)).toBeUndefined();
+  });
+  test("knows the footprint a survey was computed on", () => {
+    const rows = "10:8-22;11:8-22;12:8-15,19-22";
+    expect(traceHash(rows)).toMatch(/^[0-9a-f]{14}$/);
+    expect(traceHash(rows)).toBe(traceHash(rows.slice()));
+    expect(traceHash(rows)).not.toBe(traceHash(rows.replace("8-15", "8-16")));
+    expect(traceHash(rows)).not.toBe(traceHash(rows + ";13:9"));
+  });
+  test("gives the reference answers at real landfills, and the extract carries one of the pairs recorded", () => {
+    type Pair = { from: string; to: string } & Gain;
+    const reference: ({ id: string } & Pair)[] = JSON.parse(readFileSync(join(import.meta.dir, "surveyed.reference.json"), "utf8"));
+    type Listed = { survey: string; flown: [string, string] };
+    const surveyed = JSON.parse(readFileSync(join(import.meta.dir, "surveyed.json"), "utf8")) as Record<string, { pairs: Pair[]; traced?: string; surveys: Listed[] }>;
+    const rows = JSON.parse(readFileSync(join(import.meta.dir, "footprints.json"), "utf8")) as Record<string, { rows: string }>;
+    expect(new Set(reference.map((r) => r.id)).size).toBe(6);
+    for (const r of reference) {
+      const p = surveyed[r.id]!.pairs.find((q) => q.from === r.from && q.to === r.to)!;
+      // The same heights summed in another order, in another language.
+      for (const k of ["gained", "rise", "fall"] as const) expect(Math.abs(p[k] - r[k])).toBeLessThanOrEqual(2);
+      for (const k of ["bias", "rms"] as const) expect(Math.abs(p[k] - r[k])).toBeLessThanOrEqual(1);
+      expect(p.ring).toBe(r.ring);
+    }
+    const traced = [...fleet.sites, ...fleet.plain].filter((t) => t.measured);
+    for (const t of traced) {
+      const pairs = surveyed[t.id]!.pairs;
+      // Surveyed on the footprint the landfill is measured on.
+      expect([t.id, surveyed[t.id]!.traced]).toEqual([t.id, traceHash(rows[t.id]!.rows)]);
+      // A pair counts only where the catalog gives both surveys' days (grewFrom).
+      const days = (name: string) => surveyed[t.id]!.surveys.find((v) => v.survey === name)?.flown ?? ["", ""];
+      const dated = pairs.filter((p) => [...days(p.from), ...days(p.to)].every((d) => /^\d{4}/.test(d)));
+      expect([t.id, !!t.grew]).toEqual([t.id, dated.length > 0]);
+      if (!t.grew) continue;
+      const { flown, tonnes, ...pair } = t.grew;
+      expect(pairs).toContainEqual(pair);
+      expect(flown[0][1] < flown[1][0]).toBe(true);
+      expect(Math.abs(pair.gained - (pair.rise - pair.fall))).toBeLessThanOrEqual(1);
+      if (tonnes) {
+        expect("tons" in t).toBe(true);
+        expect(tonnes[0]).toBeLessThanOrEqual(tonnes[1]);
+      }
+    }
+    expect([...fleet.sites, ...fleet.plain].filter((t) => t.grew && !t.measured).map((t) => t.id)).toEqual([]);
+  });
+});
+
 test("the extract unpacks to what went into it", () => {
   const { z } = ground(place(byId(START)));
   expect(z.length).toBe(GRID * GRID);
@@ -589,4 +816,17 @@ test("only federal sources are in the extract", () => {
   const state = /\b(massdep|swis|tceq|georgia epd|foia)\b|licen[sc]ed/i;
   for (const named of ["CalRecycle SWIS", "MassDEP", "TCEQ permit", "Georgia EPD", "a FOIA release", "licensed data", "SWIS:19-AA-0001"]) expect(named).toMatch(state);
   expect(text).not.toMatch(state);
+});
+
+describe("the 3DEP catalog's rasters", () => {
+  test("a lidar survey's 1 m DEM is one under either title the catalog gives it", async () => {
+    const { kindOf } = await import("./surveyed");
+    // Real titles (December 2026). The catalog calls about a third of its 1 m DEMs "one meter"; read as "1 Meter" alone,
+    // their surveys were missed and the squares under them drawn on older ground.
+    expect(kindOf("USGS 1 Meter 16 x39y418 KY_2020Western_C22")).toBe("1 m");
+    expect(kindOf("USGS one meter x48y376 CA SoCal Wildfires B1 2018")).toBe("1 m");
+    expect(kindOf("USGS NED ned19_n43x00_w070x75_nh_lftne_lot5_2010 1/9 arc-second 2012 15 x 15 minute IMG")).toBe("1/9″");
+    expect(kindOf("USGS 1/3 Arc Second n34w118 20260915")).toBe("1/3″");
+    expect(kindOf("USGS 1 Arc Second n34w118 20260915")).toBe("1″");
+  });
 });

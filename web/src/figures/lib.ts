@@ -1,5 +1,6 @@
 /** Small shared pieces for the figures: a frame loop that sleeps off screen, canvases that fit, and controls. */
 import { calm } from "../models/slowly";
+import type { Grew, Measured } from "../twin";
 
 // The figures are also imported by tests and by the stills script, where there is no window.
 /** Resolves when the page has a moment to spare and isn't scrolling, or after a few seconds without one. */
@@ -45,6 +46,47 @@ export const amount = (v: number) => {
   if (a < 9_995_000) return `${fmt(v / 1e6, 2)}M`;
   return a < 999_950_000 ? `${fmt(v / 1e6, 1)}M` : `${fmt(v / 1e9, 2)}B`;
 };
+/**
+ * What a traced landfill stands above the ground around it, on its 6.25 m square (twin.ts `measure`), as a sentence
+ * for a source line with a space before it; nothing where it has not been measured.
+ */
+export function rises(m: Measured | undefined) {
+  if (!m) return "";
+  const years = [...new Set((m.lidar ?? []).map((l) => flew(l.flown)))].sort();
+  const on = years.length ? `On USGS lidar flown in ${listed(years)}` : "On USGS 3DEP ground";
+  const what = m.edge ? "the part of the landfill on this square" : "the landfill";
+  // A landfill in a pit shows mostly as a hollow below the ground around it.
+  const pit = m.below > m.above ? `, and below that ground lies a pit of ${amount(m.below)} m³` : "";
+  const top = fmt(m.top, m.top < 10 ? 1 : 0);
+  return ` ${on}, ${what} rises up to ${top} m above the ground around it, ${amount(m.above)} m³ in all${pit}.`;
+}
+/** "2021", "2021 and 2023", "2019, 2021 and 2023". */
+export const listed = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? ""));
+/** The years a survey flew in: "2017", or "2021–22" where it ran into a second year. */
+const flew = ([first, last]: [string, string]) => {
+  const [a, b] = [first.slice(0, 4), last.slice(0, 4)];
+  return a === b ? a : `${a}–${b.slice(2)}`;
+};
+/**
+ * What a traced landfill gained between two lidar surveys of its square, as its source line says it. With `filed`, a
+ * landfill with a ledger, wholly on its square, also gives the tonnes it filed between the two flights, and those tonnes
+ * for each cubic metre gained: at the least and the most the flights' days allow.
+ */
+export function grown(g: Grew | undefined, edge = false, filed = false) {
+  if (!g) return "";
+  const what = edge ? "the part of it on this square" : "it";
+  const change =
+    Math.abs(g.gained) < 10_000 ? `${what} changed by less than 10,000 m³` : g.gained > 0 ? `${what} gained ${amount(g.gained)} m³` : `${what} sank by ${amount(-g.gained)} m³`;
+  let tonnes = "";
+  // Past the square's edge only part of it is measured, and the tonnes are the whole landfill's.
+  if (filed && !edge && g.tonnes && g.gained >= 50_000) {
+    const [low, high] = g.tonnes;
+    const range = (a: string, b: string) => (a === b ? a : `${a} to ${b}`);
+    const per = range(fmt(low / g.gained, 2), fmt(high / g.gained, 2));
+    tonnes = `, while it filed ${range(amount(low), amount(high))} t: ${per} t for each m³ gained`;
+  }
+  return ` Between the lidar flown in ${flew(g.flown[0])} and in ${flew(g.flown[1])}, ${change}${tonnes}.`;
+}
 /** mulberry32: the figures that draw lots are repeatable from their seed. */
 export function rng(seed: number) {
   let a = seed >>> 0;

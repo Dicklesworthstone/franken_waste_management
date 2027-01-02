@@ -9,7 +9,7 @@ import { choose, chosen, follow, LEDGER, picker, place } from "../client/sites";
 import { farCompactor } from "../models/compactor";
 import { afterFrame, slowly } from "../models/slowly";
 import type { Filed } from "../twin";
-import { $, amount, clamp, fit, fmt, lastWaste, player, range, reduced, took } from "./lib";
+import { $, amount, clamp, fit, fmt, lastWaste, player, range, reduced, grown, rises, took } from "./lib";
 import { MIDDLE, mound, muster, type Fill, type Mound, type Packing } from "./mound";
 import type { View } from "./stage";
 
@@ -30,6 +30,23 @@ export const OPENING = { ...PLAN, density: 0.88 };
 /** What a run means, in the words beside it. */
 /** What the engine's timing says the scene has run, before the time it took (stages.ts builds the page with it). */
 export const worked = (f: Fill) => `${fmt(f.tons.length)} years of filling and settling`;
+/**
+ * The Space twin's source line. Where the landfill was traced and measured on a dated survey, the volume its filings
+ * make by that year at the middle case (`f` run at PLAN) stands beside the volume measured above the ground around it,
+ * and where two surveys flew over it, what it gained between them against the tonnes it filed in between.
+ */
+export function credit(p: Filed, f: Fill) {
+  const m = p.measured;
+  let model = "";
+  const main = m?.lidar?.[0];
+  if (m && main && main.share >= 0.9 && !m.edge) {
+    const y = Math.min(Number(main.flown[1].slice(0, 4)), f.start + f.known - 1);
+    const v = f.volume[y - f.start];
+    if (v !== undefined && y >= f.start)
+      model = ` The twin packs its filings to ${y} into ${amount(v)} m³: waste at ${fmt(PLAN.density, 1)} t/m³, ${PLAN.soil} % cover soil, settling.`;
+  }
+  return `Tonnages and design capacity: EPA Greenhouse Gas Reporting Program. The shape is a model mound on the filed footprint.${rises(m)}${model}${grown(p.grew, m?.edge, true)}`;
+}
 export function verdict(f: Fill, p: Pick<Filed, "open" | "start" | "tons">, plan: Packing) {
   const { closes, filed_closes: usual } = f;
   const extra = f.takes - f.filed_takes;
@@ -309,6 +326,7 @@ export default async function (root: HTMLElement) {
     p = next;
     box.show(p);
     base = engine.twin<Fill>("landfill", { site: { start: p.start, tons: p.tons, design: p.design, open: p.open }, plan: PLAN });
+    $(root, "[data-site]").textContent = credit(p, base);
     // Opens with half of it already in the ground.
     at = years.on ? p.tons.length * 0.5 : 1e9;
     if (m && built !== p.id) {

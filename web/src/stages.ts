@@ -9,7 +9,7 @@ import { STATES } from "./client/sites";
 import { aerial, atlas, byId, fleet, flown, ground, place, surveyed } from "./data";
 import type { Engine } from "./engine";
 import { closing, columns, LATEST, standing } from "./figures/atlas";
-import { OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack, worked as filled } from "./figures/fill";
+import { credit, OPENING, PLAN as FILL, pounds as tight, verdict as space, wonBack, worked as filled } from "./figures/fill";
 import { BOXES, cells, verdict as measured, worked as compared } from "./figures/flown";
 import { capture, verdict as gas, worked as decayed } from "./figures/gas";
 import { amount, fmt, took } from "./figures/lib";
@@ -158,7 +158,7 @@ ${range("density", "Next loads packed to", 0.6, 1.05, 0.01, OPENING.density, tig
     ...says,
     facts: [["more", "Extra waste it takes", says.more], ["worth", "Worth today", says.worth], ["settled", "Won back by settling", wonBack(f, OPENING, f.tons.length)]],
     strip: `<div class="when">${playButton("the years")}<p class="bigyear"><b data-year>${f.start + f.tons.length - 1}</b><span data-when>simulated</span></p><dl class="facts"><div><dt>In place</dt><dd data-mass>${amount(f.tons.reduce((a, b) => a + b, 0))} t</dd></div></dl></div>${strip("Year", 0, f.tons.length + 1, 0.1, f.tons.length)}<p class="keys"><i class="waste"></i>Tonnes a year<i class="line"></i>Volume used<i class="limit"></i>Permitted</p>`,
-    source: "Tonnages and design capacity: EPA Greenhouse Gas Reporting Program. The shape is a model mound on the filed footprint.",
+    source: credit(site, engine.twin<Fill>("landfill", { site: { start: site.start, tons: site.tons, design: site.design, open: site.open }, plan: FILL })),
     ms: filled(f),
     took: took(1),
   });

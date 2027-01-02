@@ -1,0 +1,101 @@
+[
+ {
+  "id": "1005253",
+  "from": "ned19_me_northcoast_2010",
+  "to": "ME_MidCoast_2021_B21",
+  "gained": 6734568,
+  "rise": 6821949,
+  "fall": 87381,
+  "bias": 21,
+  "rms": 133,
+  "ring": 12404
+ },
+ {
+  "id": "1004298",
+  "from": "ned19_la_statewide_east_2008",
+  "to": "LA_CPRA_2019_C20",
+  "gained": 658280,
+  "rise": 717256,
+  "fall": 58977,
+  "bias": 4,
+  "rms": 137,
+  "ring": 9497
+ },
+ {
+  "id": "1000010",
+  "from": "ned19_fl_santarosaco_2006",
+  "to": "FL_2017EscambiaSantaRosa_C22",
+  "gained": 2021258,
+  "rise": 2053904,
+  "fall": 32646,
+  "bias": -61,
+  "rms": 143,
+  "ring": 12187
+ },
+ {
+  "id": "1006758",
+  "from": "ned19_co_denvercity_2008",
+  "to": "CO_DRCOG_2020_B20",
+  "gained": 4072759,
+  "rise": 4676762,
+  "fall": 604002,
+  "bias": 106,
+  "rms": 178,
+  "ring": 8644
+ },
+ {
+  "id": "1006758",
+  "from": "CO_SoPlatteRiver_Lot5_2013",
+  "to": "CO_DRCOG_2020_B20",
+  "gained": 2370457,
+  "rise": 2610562,
+  "fall": 240105,
+  "bias": -5,
+  "rms": 109,
+  "ring": 8943
+ },
+ {
+  "id": "1013940",
+  "from": "ned19_tn_shelbyco_2012",
+  "to": "MS_Central_Delta_2018_D18",
+  "gained": 304993,
+  "rise": 334944,
+  "fall": 29951,
+  "bias": 13,
+  "rms": 98,
+  "ring": 12004
+ },
+ {
+  "id": "D112099",
+  "from": "ned19_pa_schuylkillco_2008",
+  "to": "PA_3_County_South_Central_2018_D18",
+  "gained": -2675,
+  "rise": 31425,
+  "fall": 34100,
+  "bias": 311,
+  "rms": 112,
+  "ring": 9680
+ },
+ {
+  "id": "D112099",
+  "from": "ned19_pa_schuylkillco_2008",
+  "to": "PA_17County_D24",
+  "gained": 1077796,
+  "rise": 1466999,
+  "fall": 389203,
+  "bias": 314,
+  "rms": 124,
+  "ring": 7934
+ },
+ {
+  "id": "D112099",
+  "from": "PA_3_County_South_Central_2018_D18",
+  "to": "PA_17County_D24",
+  "gained": 1081667,
+  "rise": 1467975,
+  "fall": 386308,
+  "bias": -2,
+  "rms": 95,
+  "ring": 8535
+ }
+]

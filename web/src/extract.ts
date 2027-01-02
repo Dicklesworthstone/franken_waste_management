@@ -22,12 +22,12 @@
  * (Alaska, Hawaii, Puerto Rico) and on its cells with no value, it replays 2025 in the 1 km Daymet cell under the middle
  * of the window: NASA's grid of North America, Hawaii and Puerto Rico, which src/daymet.ts fetches into <daymet.json>.
  */
-import { lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { brotliCompressSync, constants, inflateSync } from "node:zlib";
 import { mapped, project, SHEET } from "./geo";
 import { checkExtract, checkFederal, extractFiles, type ExtractFile } from "./release";
-import { pack, predict, type Fleet, type Plain, type Site } from "./twin";
+import { FINE, grewFrom, measure, pack, predict, restore, traceHash, unpack, type Fleet, type Gain, type Plain, type Site } from "./twin";
 
 const [dir, stormPath, gridPath, daymetPath, check, ...extra] = process.argv.slice(2);
 if (!dir || !stormPath || !gridPath || !daymetPath || (check !== undefined && check !== "--check") || extra.length)
@@ -340,6 +340,48 @@ for (const p of plain) {
 }
 for (const id of Object.keys(footprints))
   if (!sites.some((s) => s.id === id) && !plain.some((p) => p.id === id)) throw Error(`src/footprints.json: ${id} is not a landfill the extract draws. Check the entry.`);
+/**
+ * Each looked-at square's ground every 6.25 m is the newest USGS lidar over it, and over a traced landfill the newest
+ * survey that covers all of it (web/aerial, which src/surveyed.ts wrote with src/surveyed.json; docs/website-twins.md,
+ * steps 4 and 5). What each traced landfill holds above the ground around
+ * it is measured on that ground, with the surveys it comes from, and what it gained between the two surveys flown
+ * furthest apart: for a landfill with a ledger, within its filings where it can be, with the tonnes filed in between.
+ */
+type Surveyed = {
+  at: [number, number];
+  traced?: string;
+  surveys: { survey: string; kind: string; flown: [string, string] }[];
+  ground: { from: [string, number, number?][]; sha256: string };
+  pairs: ({ from: string; to: string } & Gain)[];
+};
+const surveyed = JSON.parse(readFileSync(join(import.meta.dir, "surveyed.json"), "utf8")) as Record<string, Surveyed>;
+const aerial = resolve(import.meta.dir, "../aerial");
+for (const t of [...sites, ...plain]) {
+  if (!footprints[t.id]) continue;
+  const s = surveyed[t.id];
+  if (!s?.ground) throw Error(`src/surveyed.json has no ${t.id} in its present form. Run bun src/surveyed.ts.`);
+  const rows = footprints[t.id]!.rows && !footprints[t.id]!.glance ? footprints[t.id]!.rows : "";
+  if ((s.traced ?? "") !== (rows && traceHash(rows)))
+    throw Error(`src/surveyed.json: ${t.id} was surveyed on another footprint than src/footprints.json now holds. Run bun src/surveyed.ts ${t.id}.`);
+  if (s.at[0] !== t.at[0] || s.at[1] !== t.at[1]) throw Error(`src/surveyed.json: ${t.id} was surveyed around ${s.at}, and now stands at ${t.at}. Run bun src/surveyed.ts again.`);
+  const file = join(aerial, `${t.id}.ground`);
+  if (!existsSync(file)) throw Error(`${file} is missing. Copy it from the folder src/surveyed.ts wrote.`);
+  const raw = new Uint8Array(readFileSync(file));
+  if (Bun.SHA256.hash(raw, "hex") !== s.ground.sha256) throw Error(`${file} is not the ground src/surveyed.json records for ${t.id}. Copy it from the folder src/surveyed.ts wrote, or run it again.`);
+  if (!t.foot) continue;
+  const measured = measure(restore(unpack(raw), FINE).map((v) => v / 10), t.foot);
+  if (!measured) continue;
+  const flown = (name: string) => s.surveys.find((v) => v.survey === name)?.flown ?? (() => { throw Error(`src/surveyed.json: ${t.id} names ${name} and has no such survey.`); })();
+  const parts = s.ground.from.filter(([, , foot]) => (foot ?? 0) > 0).sort(([, , a], [, , b]) => b! - a!);
+  // Named only where lidar gives the footprint: 3DEP's seamless ground under 2 % of it at most.
+  const lidar = parts.some(([name, , foot]) => name === "earlier" && foot! >= 0.02)
+    ? undefined
+    : parts.filter(([name]) => name !== "earlier").map(([name, , foot]) => ({ survey: name, flown: flown(name), share: foot! }));
+  // The look at the photograph may have seen it run past the square where the trace stops short of the edge.
+  t.measured = { ...measured, ...(footprints[t.id]!.seen === "edge" && { edge: true as const }), ...(lidar && { lidar }) };
+  const grew = grewFrom(s.pairs, flown, "tons" in t ? t : undefined);
+  if (grew) t.grew = grew;
+}
 const FROM = ["hh", "lmop", "tt", "rcra", "ddrt"];
 plain.sort((a, b) => (a.from === b.from ? a.id.localeCompare(b.id, "en", { numeric: true }) : FROM.indexOf(a.from) - FROM.indexOf(b.from)));
 /** The studies deflate some grids and not others. */
@@ -441,5 +483,5 @@ for (const name of extractFiles) {
   }
   console.log(name, `${(raw.length / 1024).toFixed(0)} KB`);
 }
-console.log(`${sites.length} landfills with a ledger, ${sites.filter((s) => s.gas).length} with gas, ${sites.filter((s) => s.foot).length} traced; ${plain.length} drawn by ground and rain alone, ${plain.filter((p) => p.foot).length} traced and ${plain.filter((p) => p.unseen).length} not seen on their photograph (${plain.filter((p) => p.from === "hh").length} filing under HH, ${plain.filter((p) => p.from === "lmop").length} from LMOP, ${["tt", "rcra", "ddrt"].map((f) => `${plain.filter((p) => p.from === f).length} from ${f}`).join(", ")}; by kind ${["msw", "cd", "industrial", "hazardous"].map((k) => `${plain.filter((p) => p.kind === k).length} ${k}`).join(", ")}); ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
+console.log(`${sites.length} landfills with a ledger, ${sites.filter((s) => s.gas).length} with gas, ${sites.filter((s) => s.foot).length} traced; ${plain.length} drawn by ground and rain alone, ${plain.filter((p) => p.foot).length} traced and ${plain.filter((p) => p.unseen).length} not seen on their photograph; ${[...sites, ...plain].filter((t) => t.measured).length} measured on their square, ${[...sites, ...plain].filter((t) => t.measured?.lidar).length} of them wholly on dated lidar, ${[...sites, ...plain].filter((t) => t.grew).length} with two surveys, ${sites.filter((t) => t.grew?.tonnes).length} of those with the tonnes filed between them (${plain.filter((p) => p.from === "hh").length} filing under HH, ${plain.filter((p) => p.from === "lmop").length} from LMOP, ${["tt", "rcra", "ddrt"].map((f) => `${plain.filter((p) => p.from === f).length} from ${f}`).join(", ")}; by kind ${["msw", "cd", "industrial", "hazardous"].map((k) => `${plain.filter((p) => p.kind === k).length} ${k}`).join(", ")}); ${grids.length} with terrain and rain, ${rain.length} gauges, ${dots.length} other places`);
 console.log("left out:", skipped);

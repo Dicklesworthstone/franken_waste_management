@@ -27,7 +27,7 @@ const PIXELS = 1024;
  */
 export const FLOWN = { name: "flown", epsg: "26919", box: [521205, 4980415, 522195, 4981405] } as const;
 const NAIP = "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage";
-const DEM = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage";
+export const DEM = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage";
 
 /** Degrees across for a distance at a point: the same radii the terrain capture used (tools/decision_checks/relief.py). */
 export function degrees(lat: number, metres: number): [lon: number, lat: number] {
@@ -43,7 +43,7 @@ export function degrees(lat: number, metres: number): [lon: number, lat: number]
  * What a map service has of a box. Left to itself, it adds ground to the north and south of a box that isn't as wide in
  * degrees as it is tall, so it is told not to, and then asked what it gave.
  */
-async function get(url: string, params: { bbox: string; size: string } & Record<string, string>, tries = 4): Promise<Uint8Array> {
+export async function get(url: string, params: { bbox: string; size: string } & Record<string, string>, tries = 4): Promise<Uint8Array> {
   const query = (f: string) => `${url}?${new URLSearchParams({ bboxSR: "4326", imageSR: "4326", adjustAspectRatio: "false", f, ...params })}`;
   const asked = params.bbox.split(",").map(Number);
   for (let n = 1; ; n++) {
@@ -64,7 +64,7 @@ async function get(url: string, params: { bbox: string; size: string } & Record<
     }
   }
 }
-const box = ([lon, lat]: [number, number], half: number) => {
+export const box = ([lon, lat]: [number, number], half: number) => {
   const [x, y] = degrees(lat, half);
   return [lon - x, lat - y, lon + x, lat + y].join(",");
 };

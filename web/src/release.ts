@@ -32,9 +32,10 @@ export const assetHash = (data: string | Uint8Array) => Bun.hash(data).toString(
 // drawn since. Those of 14 now left out as the same landfills were set aside. Then the squares of the 92 landfills
 // with a ledger moved next were fetched at their new points, with the surveyed trees of 83 of them; their old
 // squares and trees, and those of 43 landfills now left out as the same landfills, were set aside: 9,767 files
-// in all.
+// in all. On December 30 src/surveyed.ts drew each square's ground again from the newest USGS lidar over it, and
+// 1,770 of the 4,310 grounds changed; src/surveyed.json records each one's SHA-256.
 // Hash the sorted public names and digests, independent of filesystem enumeration order.
-const illustrated = "aba64bb7ffd74f35f03a6facd5007f29f015eb9eb0db945afd85f3b101d72ec0";
+const illustrated = "018ebfd2334b986126c17c4daebd7a121dd5968b982eded651e2a6f1dab3f113";
 
 /** Take only names returned by aerialFiles. Check bytes again when copying so
  * that a long render does not mix two editions or hold all the photos in RAM. */
@@ -209,13 +210,14 @@ export function fontAssets(root: string) {
   return files;
 }
 
-/** The reviewed output of src/extract.ts, last changed when the landfills drawn by their ground alone took what a look
- * at the photograph of each square found, from src/footprints.json (docs/website-twins.md, step 3): 1,243 of the 3,436
- * gained the footprint traced on their photograph, and 1,081 whose square shows no landfill gained `unseen`. Compared
- * field by field with the cut before it, nothing else changed; terrain, rain and the lidar pair are byte for byte the
- * same. Changing the federal cut requires reviewing all four public outputs together. */
+/** The reviewed output of src/extract.ts, last changed when every traced landfill was measured on its 6.25 m square,
+ * drawn from the newest USGS lidar over it (docs/website-twins.md, steps 4 and 5): 809 landfills with a
+ * ledger and 1,243 drawn by their ground alone gained `measured`, what stands above the ground around their
+ * footprint, with the lidar surveys under it at 2,000, and 1,062 of them `grew`, what they gained between
+ * two surveys. Compared field by field with the cut before it, nothing else changed; terrain, rain and the lidar pair
+ * are byte for byte the same. Changing the federal cut requires reviewing all four public outputs together. */
 export const federal = {
-  "fleet.json.br": "bb4776fd3e4cf65ed35301a3bba53fc9f5a46f0e9f298f66f4c16241a5487735",
+  "fleet.json.br": "819618a368a1106b6e9e48e664be6be27bbb2feb5d1422446a3ee0fbe1a8f4c4",
   "flown.json.br": "925e5b977c655e643cfe76cc19ffcd47d929eab959ffb534696f260c45357a57",
   "rain.bin.br": "35c2ec351af2e595433378755e0e2a6dea9453990e6873fffaee1b125cc03eb1",
   "terrain.bin.br": "0994d146edfbf886c31d219a1b05bc2ff69d0af0f7855f4e0978289400725ba6",

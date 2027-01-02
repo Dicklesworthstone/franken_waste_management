@@ -32,6 +32,10 @@ export interface Site {
    * footing reads them. From src/footprints.json.
    */
   foot?: string;
+  /** What the traced landfill holds above the ground around it, on its 6.25 m square (`measure`). */
+  measured?: Measured;
+  /** What it gained between the two USGS lidar surveys of its square flown furthest apart, within its filings where two are; with the tonnes filed in between (`gain`). */
+  grew?: Grew;
   gas?: Gas;
   /** Terrain: which grid, and the elevation its lowest sample stands at, in decimetres. */
   grid?: number;
@@ -87,6 +91,10 @@ export interface Plain {
   foot?: string;
   /** Set where a look at the photograph found no landfill on its square: the record's point is likely off it. */
   unseen?: true;
+  /** What the traced landfill holds above the ground around it, as for a landfill with a ledger. */
+  measured?: Measured;
+  /** What it gained between the two USGS lidar surveys of its square flown furthest apart (`gain`). */
+  grew?: Grew;
   grid: number;
   low: number;
   gauge: [index: number, km: number];
@@ -284,12 +292,13 @@ export function wettest(z: number[], below: number[], reach = 16, on?: Uint8Arra
 /** Cells along a side of the grid a footprint is traced on, 50 m each. */
 export const TRACED = 32;
 /**
- * How much of a landfill's traced footprint each sample of its window touches. `foot` lists the 50 m cells marked on
+ * How much of a landfill's traced footprint each sample of its window touches, on a grid of `size` samples a side over
+ * the 1.6 km square (the 25 m window, or the 6.25 m square with FINE). `foot` lists the 50 m cells marked on
  * its photograph as "row:cols;row:cols", rows 1 to 32 from the north edge and columns 1 to 32 from the west, with
  * ranges such as 3-9. A sample sits in the middle of one cell, on the edge between two or on the corner of four; this
  * is the share of those cells that are marked, so that the footprint's edge runs where it is one half.
  */
-export function touching(foot: string): Float32Array {
+export function touching(foot: string, size = GRID): Float32Array {
   const marked = new Uint8Array(TRACED * TRACED);
   const cell = (s: string) => {
     const v = Number(s);
@@ -308,18 +317,383 @@ export function touching(foot: string): Float32Array {
       for (let c = from; c <= to; c++) marked[r * TRACED + c] = 1;
     }
   }
-  const per = (GRID - 1) / TRACED;
+  const per = (size - 1) / TRACED;
   // The cells a sample touches along one axis: its own where it sits inside one, both where it sits on an edge.
   const touched = (k: number) => (k % per ? [Math.floor(k / per)] : [k / per - 1, k / per].filter((c) => c >= 0 && c < TRACED));
-  const share = new Float32Array(GRID * GRID);
-  for (let j = 0; j < GRID; j++)
-    for (let i = 0; i < GRID; i++) {
+  const share = new Float32Array(size * size);
+  for (let j = 0; j < size; j++)
+    for (let i = 0; i < size; i++) {
       let [all, hit] = [0, 0];
       for (const r of touched(j)) for (const c of touched(i)) [all, hit] = [all + 1, hit + marked[r * TRACED + c]!];
-      share[j * GRID + i] = hit / all;
+      share[j * size + i] = hit / all;
     }
   return share;
 }
 /** The samples of a landfill's window that lie on its traced footprint: those at least half of whose cells are marked. */
-export const footing = (foot: string) => Uint8Array.from(touching(foot), (v) => (v >= 0.5 ? 1 : 0));
+export const footing = (foot: string, size = GRID) => Uint8Array.from(touching(foot, size), (v) => (v >= 0.5 ? 1 : 0));
+
+/**
+ * The harmonic surface over the samples marked `on` in an n by n grid, held at `z` on every other sample, with the
+ * grid's own edge free: Laplace's equation, solved by conjugate gradients from `guess` (else the mean of the samples
+ * held around it). Answers the whole grid, `z` where it was held.
+ */
+export function harmonic(z: ArrayLike<number>, on: Uint8Array, n: number, guess?: ArrayLike<number>): Float64Array {
+  const id = new Int32Array(n * n).fill(-1);
+  const at: number[] = [];
+  for (let k = 0; k < n * n; k++) if (on[k]) id[k] = at.push(k) - 1;
+  const count = at.length;
+  const out = Float64Array.from({ length: n * n }, (_, k) => z[k]!);
+  if (!count) return out;
+  // Each unknown's row: its neighbours on the grid, the ones held moved to the right side.
+  const degree = new Float64Array(count);
+  const next = new Int32Array(count * 4).fill(-1);
+  const b = new Float64Array(count);
+  let [ring, rings] = [0, 0];
+  for (let u = 0; u < count; u++) {
+    const k = at[u]!;
+    const [i, j] = [k % n, Math.floor(k / n)];
+    let m = 0;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const [x, y] = [i + di, j + dj];
+      if (x < 0 || y < 0 || x >= n || y >= n) continue;
+      degree[u]!++;
+      const o = y * n + x;
+      if (on[o]) next[u * 4 + m++] = id[o]!;
+      else ((b[u]! += z[o]!), (ring += z[o]!), rings++);
+    }
+  }
+  if (!rings) throw Error("Nothing holds the surface: every sample is marked.");
+  const x = guess ? Float64Array.from(at, (k) => guess[k]!) : new Float64Array(count).fill(ring / rings);
+  const times = (v: Float64Array, to: Float64Array) => {
+    for (let u = 0; u < count; u++) {
+      let sum = degree[u]! * v[u]!;
+      for (let m = u * 4; m < u * 4 + 4; m++) {
+        const w = next[m]!;
+        if (w < 0) break;
+        sum -= v[w]!;
+      }
+      to[u] = sum;
+    }
+  };
+  const r = new Float64Array(count);
+  const q = new Float64Array(count);
+  times(x, q);
+  let rr = 0;
+  for (let u = 0; u < count; u++) ((r[u] = b[u]! - q[u]!), (rr += r[u]! * r[u]!));
+  const d = Float64Array.from(r);
+  // Done when the residual is a hundred-thousandth of a metre on average: the base is then right to about a centimetre.
+  for (let step = 0; rr / count > 1e-10; step++) {
+    if (step > 8 * n) throw Error("The surface did not settle.");
+    times(d, q);
+    let dq = 0;
+    for (let u = 0; u < count; u++) dq += d[u]! * q[u]!;
+    const alpha = rr / dq;
+    let fresh = 0;
+    for (let u = 0; u < count; u++) {
+      x[u]! += alpha * d[u]!;
+      r[u]! -= alpha * q[u]!;
+      fresh += r[u]! * r[u]!;
+    }
+    const beta = fresh / rr;
+    rr = fresh;
+    for (let u = 0; u < count; u++) d[u] = r[u]! + beta * d[u]!;
+  }
+  for (let u = 0; u < count; u++) out[at[u]!] = x[u]!;
+  return out;
+}
+/** What a traced landfill holds above the ground around it, on its square of the ground every 6.25 m. */
+export interface Measured {
+  /** The footprint's area on the square, in m². */
+  area: number;
+  /** m³ above the base, and below it where the ground is dug out. */
+  above: number;
+  below: number;
+  /** The highest point above the base, in metres. */
+  top: number;
+  /**
+   * Set where the footprint runs to the square's edge, or where the look at its photograph saw the landfill run past it
+   * (src/footprints.json): part of the landfill lies beyond the square, and is not counted.
+   */
+  edge?: true;
+  /**
+   * The USGS lidar surveys the footprint's ground comes from (src/surveyed.ts), the one that gave most of it first: its
+   * name in the 3DEP catalog, the first and last days it flew, and the share of the footprint it gave. Absent where 2 %
+   * of the footprint or more is 3DEP's seamless ground.
+   */
+  lidar?: { survey: string; flown: [string, string]; share: number }[];
+}
+/** What a traced landfill gained between two USGS lidar surveys of its square (src/surveyed.json). */
+export interface Grew extends Gain {
+  /** The two surveys, earlier first, and the first and last days each flew. */
+  from: string;
+  to: string;
+  flown: [[string, string], [string, string]];
+  /**
+   * Tonnes filed between the two flights, at the least and the most their days allow: from the last day of the first
+   * to the first of the second, and from its first to the second's last. Only where the filings cover both.
+   */
+  tonnes?: [number, number];
+}
+/**
+ * The base under a traced landfill is the smoothest surface through the ground just outside it: Laplace's equation over
+ * the footprint, each sample outside held at its height and the square's own edge left free. What stands above the base
+ * is the landfill above the ground around it. Waste below that ground, as in a dug and lined cell, does not show. `z`
+ * is the square's ground in metres, FINE samples a side from the north-west corner.
+ */
+export function measure(z: ArrayLike<number>, foot: string): Measured | undefined {
+  const n = FINE;
+  const on = footing(foot, n);
+  let count = 0;
+  for (let k = 0; k < n * n; k++) count += on[k]!;
+  if (!count || count === n * n) return undefined;
+  // First on every fourth sample, the 25 m window's own, then on all of them from there: the coarse answer has the
+  // base's broad shape already, so the fine one only has the detail near the edge left to find.
+  const c = (n - 1) / 4 + 1;
+  const thin = Uint8Array.from({ length: c * c }, (_, k) => on[(Math.floor(k / c) * n + (k % c)) * 4]!);
+  // Where every fourth sample is marked, nothing holds the coarse surface, and the fine one starts from the ring's mean.
+  if (thin.every(Boolean)) return finish(z, on, count, harmonic(z, on, n));
+  const coarse = harmonic(Float64Array.from({ length: c * c }, (_, k) => z[(Math.floor(k / c) * n + (k % c)) * 4]!), thin, c);
+  const guess = new Float64Array(n * n);
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const [x, y] = [Math.min(Math.floor(i / 4), c - 2), Math.min(Math.floor(j / 4), c - 2)];
+      const [fx, fy] = [i / 4 - x, j / 4 - y];
+      const g = (a: number, b: number) => coarse[(y + b) * c + x + a]!;
+      guess[j * n + i] = (g(0, 0) * (1 - fx) + g(1, 0) * fx) * (1 - fy) + (g(0, 1) * (1 - fx) + g(1, 1) * fx) * fy;
+    }
+  return finish(z, on, count, harmonic(z, on, n, guess));
+}
+function finish(z: ArrayLike<number>, on: Uint8Array, count: number, base: Float64Array): Measured {
+  const n = FINE;
+  const cell = (ACROSS / (n - 1)) ** 2;
+  let [above, below, top] = [0, 0, -Infinity];
+  for (let k = 0; k < n * n; k++) {
+    if (!on[k]) continue;
+    const h = z[k]! - base[k]!;
+    if (h > 0) above += h;
+    else below -= h;
+    top = Math.max(top, h);
+  }
+  let edge = false;
+  for (let k = 0; k < n && !edge; k++) edge = !!(on[k] || on[(n - 1) * n + k] || on[k * n] || on[k * n + n - 1]);
+  return { area: Math.round(count * cell), above: Math.round(above * cell), below: Math.round(below * cell), top: Math.round(top * 10) / 10, ...(edge && { edge: true as const }) };
+}
+/** What a traced landfill gained on its square between two USGS lidar surveys (`gain`). */
+export interface Gain {
+  /** m³ more on the footprint in the later survey than in the earlier, and the parts of that which rose and fell. */
+  gained: number;
+  rise: number;
+  fall: number;
+  /**
+   * Millimetres the later survey stands above the earlier on the ground around the footprint, as the plane fitted there
+   * gives it under the footprint, and how far that ground departs from the plane (root mean square).
+   */
+  bias: number;
+  rms: number;
+  /** How many samples of that ground the plane was fitted to. */
+  ring: number;
+}
+/** The ground the two surveys are levelled on: 8 to 32 samples (50 to 200 m) outside the footprint. */
+export const RING = [8, 32] as const;
+/**
+ * How far each sample of an n by n grid lies from the nearest one marked `on`, in samples: 0 on it, a step of 1 along a
+ * row or column and √2 across a diagonal (two passes, from the north-west and back from the south-east).
+ */
+export function apart(on: Uint8Array, n: number): Float32Array {
+  const d = Float32Array.from(on, (v) => (v ? 0 : Infinity));
+  const S = Math.SQRT2;
+  const step = (k: number, i: number, j: number, di: number, dj: number, w: number) => {
+    const [x, y] = [i + di, j + dj];
+    if (x >= 0 && x < n && y >= 0 && y < n) d[k] = Math.min(d[k]!, d[y * n + x]! + w);
+  };
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      step(k, i, j, -1, 0, 1), step(k, i, j, 0, -1, 1), step(k, i, j, -1, -1, S), step(k, i, j, 1, -1, S);
+    }
+  for (let j = n - 1; j >= 0; j--)
+    for (let i = n - 1; i >= 0; i--) {
+      const k = j * n + i;
+      step(k, i, j, 1, 0, 1), step(k, i, j, 0, 1, 1), step(k, i, j, 1, 1, S), step(k, i, j, -1, 1, S);
+    }
+  return d;
+}
+/**
+ * The change on a traced landfill between two surveys of its 6.25 m square, `a` the earlier and `b` the later, each FINE
+ * samples a side from the north-west corner in metres, NaN where a survey has no height. Two surveys disagree by a few
+ * centimetres even where nothing moved, and the disagreement can tilt across a square, so the plane that best fits the
+ * change on the ground 50 to 200 m outside the footprint is taken off it first. Changes there more than half a metre from
+ * their median are left out of that fit: a pond filled, a pile moved, a road built. Undefined where either survey misses
+ * more than 2 % of the footprint, or fewer than 500 samples of the ground around it have both.
+ */
+export function gain(a: ArrayLike<number>, b: ArrayLike<number>, foot: string): Gain | undefined {
+  const n = FINE;
+  const on = footing(foot, n);
+  const far = apart(on, n);
+  const both = (k: number) => Number.isFinite(a[k]!) && Number.isFinite(b[k]!);
+  const around: number[] = [];
+  let [count, valid] = [0, 0];
+  for (let k = 0; k < n * n; k++) {
+    if (on[k]) [count, valid] = [count + 1, valid + (both(k) ? 1 : 0)];
+    else if (far[k]! >= RING[0] && far[k]! <= RING[1] && both(k)) around.push(k);
+  }
+  if (!count || valid < 0.98 * count) return undefined;
+  const change = (k: number) => b[k]! - a[k]!;
+  const sorted = around.map(change).sort((p, q) => p - q);
+  const middle = sorted[sorted.length >> 1]!;
+  const kept = around.filter((k) => Math.abs(change(k) - middle) <= 0.5);
+  if (kept.length < 500) return undefined;
+  // Least squares for change ≈ p + q·x + r·y, x and y the sample's place from the middle of the square in squares across.
+  const at = (k: number) => [(k % n) / (n - 1) - 0.5, Math.floor(k / n) / (n - 1) - 0.5] as const;
+  const m = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const v = [0, 0, 0];
+  for (const k of kept) {
+    const [x, y] = at(k);
+    const row = [1, x, y];
+    for (let i = 0; i < 3; i++) {
+      v[i]! += row[i]! * change(k);
+      for (let j = 0; j < 3; j++) m[i * 3 + j]! += row[i]! * row[j]!;
+    }
+  }
+  const [p, q, r] = solve3(m, v);
+  const plane = (k: number) => {
+    const [x, y] = at(k);
+    return p + q * x + r * y;
+  };
+  let squares = 0;
+  for (const k of kept) squares += (change(k) - plane(k)) ** 2;
+  const cell = (ACROSS / (n - 1)) ** 2;
+  let [rise, fall, level] = [0, 0, 0];
+  for (let k = 0; k < n * n; k++) {
+    if (!on[k] || !both(k)) continue;
+    const h = change(k) - plane(k);
+    if (h > 0) rise += h;
+    else fall -= h;
+    level += plane(k);
+  }
+  return {
+    gained: Math.round((rise - fall) * cell) || 0,
+    rise: Math.round(rise * cell),
+    fall: Math.round(fall * cell),
+    bias: Math.round((level / valid) * 1000),
+    rms: Math.round(Math.sqrt(squares / kept.length) * 1000),
+    ring: kept.length,
+  };
+}
+/**
+ * One surface from several surveys of the same samples, newest first, NaN where a survey has no height: the first where it
+ * has one, then each next where none before it has, raised or lowered by the median of how far it stands from what is
+ * there already where both have a height (if 500 samples or more do), so that no step shows where one ends. `under`
+ * fills what none of them has. Answers the surface, how much of it each layer gave (`under`'s last), and which layer
+ * gave each sample.
+ */
+export function layered(surveys: ArrayLike<number>[], under: ArrayLike<number>): { z: Float64Array; share: number[]; which: Uint8Array } {
+  const n = under.length;
+  const z = new Float64Array(n).fill(NaN);
+  const which = new Uint8Array(n);
+  const given: number[] = [];
+  for (const [layer, s] of [...surveys, under].entries()) {
+    const off: number[] = [];
+    for (let k = 0; k < n; k++) if (Number.isFinite(z[k]!) && Number.isFinite(s[k]!)) off.push(s[k]! - z[k]!);
+    off.sort((a, b) => a - b);
+    const shift = off.length >= 500 ? off[off.length >> 1]! : 0;
+    let count = 0;
+    for (let k = 0; k < n; k++)
+      if (!Number.isFinite(z[k]!) && Number.isFinite(s[k]!)) {
+        z[k] = s[k]! - shift;
+        which[k] = layer;
+        count++;
+      }
+    given.push(count / n);
+  }
+  if (!z.every(Number.isFinite)) throw Error("No layer has a height for every sample.");
+  return { z, share: given, which };
+}
+/**
+ * One survey `s` laid over `z` on the samples marked `inside`, where it has a height, raised or lowered by the median of
+ * how far `z` stands from it on the samples marked `level` (if 500 or more have both; otherwise not moved), so that it
+ * meets `z` without a step on ground that did not change. Marks the samples it gave as `layer` in `which`. Answers the
+ * shift, in metres.
+ */
+export function overlay(z: Float64Array, which: Uint8Array, s: ArrayLike<number>, layer: number, inside: ArrayLike<number>, level: ArrayLike<number>) {
+  const off: number[] = [];
+  for (let k = 0; k < z.length; k++) if (level[k] && Number.isFinite(s[k]!) && Number.isFinite(z[k]!)) off.push(z[k]! - s[k]!);
+  off.sort((a, b) => a - b);
+  const shift = off.length >= 500 ? off[off.length >> 1]! : 0;
+  for (let k = 0; k < z.length; k++)
+    if (inside[k] && Number.isFinite(s[k]!)) {
+      z[k] = s[k]! + shift;
+      which[k] = layer;
+    }
+  return shift;
+}
+/**
+ * A short fingerprint of a footprint's rows (cyrb53, 53 bits), which src/surveyed.json keeps with each traced square so
+ * that the extract can tell a survey computed on another footprint than src/footprints.json now holds.
+ */
+export function traceHash(rows: string) {
+  let [h1, h2] = [0xdeadbeef, 0x41c6ce57];
+  for (let i = 0; i < rows.length; i++) {
+    const c = rows.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
+}
+/** A whole day as a year and the share of it gone (2019-07-02 is 2019 + 182/365); a day given by its year or month alone gives none. */
+export function when(day: string): number | undefined {
+  const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(day);
+  if (!m) return undefined;
+  const y = Number(m[1]);
+  const [from, to] = [Date.UTC(y, 0, 1), Date.UTC(y + 1, 0, 1)];
+  return y + (Date.UTC(y, Number(m[2]) - 1, Number(m[3])) - from) / (to - from);
+}
+/** Tonnes a ledger that starts in `start` files from moment `a` to moment `b`, each year's tonnes spread evenly through it. */
+export function filedBetween(start: number, tons: readonly number[], a: number, b: number) {
+  let t = 0;
+  for (let i = 0; i < tons.length; i++) t += tons[i]! * Math.max(0, Math.min(b, start + i + 1) - Math.max(a, start + i));
+  return Math.round(t);
+}
+/**
+ * What a traced landfill gained, from the pairs of surveys over it (src/surveyed.json, earlier survey first), with
+ * `flown` giving each survey's first and last days: the two flown furthest apart by year, and of two as far apart the
+ * later. Only a pair whose two surveys both give their days counts: the catalog lists a few rasters with none, and
+ * such a pair can be neither ordered nor dated. For a landfill with a ledger, the pairs whose four days are known and lie within its filings come first, and
+ * with one of them the tonnes filed between its flights: at the least, from the last day of the first to the first day
+ * of the second; at the most, from the first day of the first to the last day of the second.
+ */
+export function grewFrom(
+  pairs: readonly ({ from: string; to: string } & Gain)[],
+  flown: (survey: string) => [string, string],
+  ledger?: { start: number; tons: readonly number[] },
+): Grew | undefined {
+  const year = (day: string) => Number(day.slice(0, 4));
+  const known = (p: (typeof pairs)[number]) => [...flown(p.from), ...flown(p.to)].every((d) => /^\d{4}/.test(d));
+  pairs = pairs.filter(known);
+  if (!pairs.length) return undefined;
+  const apart = (p: (typeof pairs)[number]) => year(flown(p.to)[1]) - year(flown(p.from)[1]);
+  const furthest = (ps: readonly (typeof pairs)[number][]) =>
+    ps.reduce((a, b) => (apart(b) > apart(a) || (apart(b) === apart(a) && flown(b.to)[1] > flown(a.to)[1]) ? b : a));
+  const days = (p: (typeof pairs)[number]) => [...flown(p.from), ...flown(p.to)].map(when);
+  const inside = ledger
+    ? pairs.filter((p) => {
+        const d = days(p);
+        return d.every((v) => v !== undefined) && d[0]! >= ledger.start && d[3]! <= ledger.start + ledger.tons.length;
+      })
+    : [];
+  const p = furthest(inside.length ? inside : pairs);
+  const [f, g] = [flown(p.from), flown(p.to)];
+  const d = days(p);
+  const tonnes = ledger && inside.includes(p) ? ([filedBetween(ledger.start, ledger.tons, d[1]!, d[2]!), filedBetween(ledger.start, ledger.tons, d[0]!, d[3]!)] as [number, number]) : undefined;
+  return { ...p, flown: [f, g], ...(tonnes && { tonnes }) };
+}
+/** Three equations in three unknowns, by Cramer's rule: `m` row by row. */
+function solve3(m: number[], v: number[]): [number, number, number] {
+  const det = (c: number[]) => c[0]! * (c[4]! * c[8]! - c[5]! * c[7]!) - c[1]! * (c[3]! * c[8]! - c[5]! * c[6]!) + c[2]! * (c[3]! * c[7]! - c[4]! * c[6]!);
+  const d = det(m);
+  const swap = (i: number) => m.map((x, k) => (k % 3 === i ? v[Math.floor(k / 3)]! : x));
+  return [det(swap(0)) / d, det(swap(1)) / d, det(swap(2)) / d];
+}
 export const bytes = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
