@@ -84,6 +84,26 @@ fn investigate_and_reopen() {
         ),
         (
             "contradictions",
+            "response/result/contradictions/0/comparison/federal_st",
+            json!(["0", "1"]),
+        ),
+        (
+            "new-contradictions",
+            "response/result/contradictions/1/comparison/state_st/1",
+            json!("1077"),
+        ),
+        (
+            "new-contradictions",
+            "response/result/contradictions/0/comparison/design_error_to_reconcile_bps",
+            json!("4778"),
+        ),
+        (
+            "queue",
+            "response/result/tasks/2/state_measured_on",
+            json!("2024-09-01"),
+        ),
+        (
+            "contradictions",
             "response/result/contradictions/1/comparison/gap_st",
             json!("0"),
         ),

@@ -71,25 +71,22 @@ fn bench(name: &str, r: &Value) -> Checked<()> {
 fn queue(tasks: bool, cut: &str, r: &Value) -> Checked<()> {
     let key = if tasks { "tasks" } else { "contradictions" };
     let rows = r[key].as_array().ok_or("no task or contradiction array")?;
+    // The queue is ordered by priority, then decreasing whole-short-ton gap.
+    // In the CA overfill both bounds are negative. TX permit 12 is excluded.
+    // The second filing settles only 2000004, so the other two dated
+    // comparisons have to survive both the replacement and its interruption.
+    let overfill = json!({"contradiction":"capacity_below_cumulative","design_error_to_reconcile_bps":"4779",
+        "federal_st":["-66","-65"],"state_st":["40","90"],"gap_st":"105","higher":"state","measured_on":"2023-06-30"});
+    let expansion = json!({"contradiction":"empty_intersection","design_error_to_reconcile_bps":"3072",
+        "federal_st":["661","662"],"state_st":["1000","1000"],"gap_st":"338","higher":"state","measured_on":"2024-08-31"});
     let mut cases = vec![
-        (
-            "2000005",
-            "capacity_below_cumulative",
-            "current_design_capacity",
-            "105",
-        ),
-        ("2000001", "empty_intersection", "expansion_record", "338"),
+        ("2000005", "CA", "current_design_capacity", overfill),
+        ("2000001", "TX", "expansion_record", expansion),
     ];
     if cut == EARLY {
-        cases.insert(
-            1,
-            (
-                "2000004",
-                "empty_intersection",
-                "newer_state_measurement",
-                "856",
-            ),
-        );
+        let older = json!({"contradiction":"empty_intersection","design_error_to_reconcile_bps":"7769",
+            "federal_st":["946","947"],"state_st":["40","90"],"gap_st":"856","higher":"federal","measured_on":"2022-06-01"});
+        cases.insert(1, ("2000004", "CA", "newer_state_measurement", older));
     }
     let total = cases.len();
     require(
@@ -101,10 +98,12 @@ fn queue(tasks: bool, cut: &str, r: &Value) -> Checked<()> {
         "order":"disposal above design capacity first, then the gap in short tons"}),
         "changed conflict population or sensitivity",
     )?;
-    for (row, (id, kind, resolver, gap)) in rows.iter().zip(cases) {
+    for (row, (id, state, resolver, comparison)) in rows.iter().zip(cases) {
         let set = format!("remaining:hh:{id}");
+        let site = json!({"county":"Test","id":format!("hh:{id}"),
+            "name":format!("Example {id}"),"state":state});
         require(
-            row["set_id"] == set && row["site"]["id"] == format!("hh:{id}"),
+            row["set_id"] == set && row["site"] == site,
             "different task queue member",
         )?;
         if tasks {
@@ -112,8 +111,9 @@ fn queue(tasks: bool, cut: &str, r: &Value) -> Checked<()> {
                 row["id"] == format!("task:{set}")
                     && row["priced"] == false
                     && row["resolver"] == resolver
-                    && row["kind"] == kind
-                    && row["gap_st"] == gap
+                    && row["kind"] == comparison["contradiction"]
+                    && row["gap_st"] == comparison["gap_st"]
+                    && row["state_measured_on"] == comparison["measured_on"]
                     && row["next"]
                         == json!({"kind":"cmd","why":"inspect the dated filings without an age limit",
                     "argv":["fwaste","twin","conflict","show",set,"--index","index.json","--pin",INDEX,
@@ -122,8 +122,8 @@ fn queue(tasks: bool, cut: &str, r: &Value) -> Checked<()> {
             )?;
         } else {
             require(
-                row["comparison"]["contradiction"] == kind && row["comparison"]["gap_st"] == gap,
-                "different contradiction or gap",
+                row["comparison"] == comparison,
+                "different filed interval, measurement date, design margin or gap",
             )?;
         }
     }
@@ -313,10 +313,7 @@ impl Visit {
                     && state["earlier"] == json!([])
                     && r["task"] == self.prior("queue")?["tasks"][1]
                     && state["comparison"]
-                        == self.prior("contradictions")?["contradictions"][1]["comparison"]
-                    && state["comparison"]
-                        == json!({"contradiction":"empty_intersection","design_error_to_reconcile_bps":"7769",
-                    "federal_st":["946","947"],"state_st":["40","90"],"gap_st":"856","higher":"federal","measured_on":"2022-06-01"}),
+                        == self.prior("contradictions")?["contradictions"][1]["comparison"],
                 "the earlier measurements must disagree",
             )
         } else {

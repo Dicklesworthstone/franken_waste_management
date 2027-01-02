@@ -1,7 +1,9 @@
 """Run the installed pilot in an empty directory or recheck its original responses on the host."""
 import argparse
 import datetime
+from fractions import Fraction
 import json
+from math import ceil, floor
 import os
 from pathlib import Path
 import resource
@@ -118,6 +120,34 @@ def installed(binary, root):
     return run
 
 
+def comparison(reporter, cut):
+    """Recompute both dated pilot intervals before comparing the published short tons."""
+    card = max((c for c in p.CARDS["sites"][reporter] if c["known_from"] <= cut),
+               key=lambda c: c["known_from"])
+    waste = card["disposed"]
+    rows = [r for r in card["records"] if r["excluded_for"] is None]
+    require(rows and all(r["measured_on"] == waste["on"] for r in rows), "missing dated state rows")
+    unit, = {r["unit"] for r in rows}
+    require(unit in ("st", "cy"), "unknown state capacity unit")
+    amount = sum(Fraction(r["amount"]) for r in rows)
+    lo, hi = map(Fraction, p.CARDS["auf_st_per_cy"]) if unit == "cy" else (1, 1)
+    state = amount * lo, amount * hi
+    per_ton = Fraction("0.90718474")
+    design = Fraction(p.INDEX["hh"][reporter]["capacity_t"]) / per_ton
+    federal = [design - Fraction(waste[k]) / per_ton for k in ("hi_t", "lo_t")]
+    deficit = max(0, federal[0] - state[1], state[0] - federal[1])
+    # The design adjustment uses the unrounded distance. Published gaps
+    # compare bounds widened outwards to the nearest whole short ton.
+    adjustment = ceil(10000 * deficit / design)
+    f = floor(federal[0]), ceil(federal[1])
+    s = floor(state[0]), ceil(state[1])
+    gap = max(0, f[0] - s[1], s[0] - f[1])
+    return dict(measured_on=waste["on"], federal_st=list(map(str, f)), state_st=list(map(str, s)),
+                gap_st=str(gap), design_error_to_reconcile_bps=str(adjustment),
+                higher=("federal" if f[0] > s[1] else "state") if gap else None,
+                contradiction=("capacity_below_cumulative" if f[1] < 0 else "empty_intersection") if gap else None)
+
+
 def check_sites(name, verb, report, cut, seen):
     """One CA filing catches up. The TX discrepancy and the overfilled site stay in both queues."""
     early = cut == p.EARLY
@@ -147,13 +177,23 @@ def check_sites(name, verb, report, cut, seen):
         rows = report[verb.split(".")[-1]]
         same([row["set_id"] for row in rows], ids, "wrong queue members or order")
         require(report["population"]["conflicts"] == len(ids), "wrong conflict count")
-        if verb == "twin.tasks":
-            require(all(row["priced"] is False for row in rows), "priced an unresolved task")
-            for row in rows:
+        for row in rows:
+            reporter = row["set_id"].split(":")[-1]
+            place = p.INDEX["hh"][reporter]["place"]
+            same(row["site"], dict(id="hh:" + reporter, county=place["county"], state=place["state"],
+                                   name=place["name"]), "wrong filing or geography")
+            filed = comparison(reporter, cut)
+            if verb == "twin.tasks":
+                require(row["priced"] is False, "priced an unresolved task")
+                same([row["kind"], row["gap_st"], row["state_measured_on"]],
+                     [filed["contradiction"], filed["gap_st"], filed["measured_on"]], "wrong task or date")
                 expected = ["fwaste", "twin", "conflict", "show", row["set_id"], *p.BASE, *p.LOCAL, "--as-of", cut]
                 same(row["next"]["argv"], expected, "unfollowable task action")
+            else:
+                same(row["comparison"], filed, "comparison does not follow from the two filings")
     elif verb == "twin.conflict.show":
         evidence = report["state_evidence"]
+        same(evidence["comparison"], comparison("2000004", cut), "incorrect inspection at this cut")
         require(report["site"]["id"] == p.SITE and evidence["set_id"] == p.SET, "wrong member")
         if early:
             same(report["task"], seen["queue"]["tasks"][1], "inspection lost the task")
