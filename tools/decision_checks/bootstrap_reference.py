@@ -5,23 +5,27 @@ counts, swapping endpoints, or exchanging whole error pairs preserves both
 statistics, so one representative and its multiplicity suffice.
 """
 from collections import Counter
-from math import comb, factorial, isfinite, prod
+from math import comb, factorial, isfinite
 from time import monotonic
 
 
-def labelings(items):
-    """Ways to assign a multiset to distinguishable labels, including zeros."""
-    return factorial(len(items)) // prod(factorial(k) for k in Counter(items).values())
+def occupancies(n, size):
+    """Count lengths, sums of squares and ordered words for labeled markets.
 
+    List only positive occupancies in descending order. The unchosen labels
+    have count zero. With r equal parts the last choice has r equivalent
+    positions, so divide by r to preserve one labeling per assignment.
+    The remaining factor is the multinomial coefficient for those labels.
+    """
+    def visit(used, left, largest, repeat, square, labels, divisor):
+        yield used, square, labels * factorial(used) // divisor
+        if left:
+            for count in range(1, min(largest, n - used) + 1):
+                r = repeat + 1 if count == largest else 1
+                yield from visit(used + count, left - 1, count, r, square + count*count,
+                                 labels * left // r, divisor * factorial(count))
 
-def partitions(budget, size, maximum):
-    """Nonincreasing occupancies of exactly size labels, using at most budget draws."""
-    if not size:
-        yield ()
-        return
-    for first in range(min(maximum, budget) + 1):
-        for rest in partitions(budget - first, size - 1, first):
-            yield (first, *rest)
+    yield from visit(0, size, n, 0, 0, 1, 1)
 
 
 def matching_slots(n, size):
@@ -33,34 +37,36 @@ def matching_slots(n, size):
     identical pair divide by r, since exchanging those labels changes nothing.
     The accumulated label factor is size! / (left! * product(repetitions!)).
     """
-    def visit(free, left, previous, repeat, square, wrong, ways):
-        if not left:
-            yield free, square, wrong, ways
-            return
-        for a in range(min(previous[0], free) + 1):
+    choices = [[] for _ in range(n + 1)]
+    for free, pool in enumerate(choices):
+        for a in range(1, free + 1):
             for b in range(min(a, free - a) + 1):
-                pair = (a, b)
+                slots = comb(free, a) * comb(free - a, b)
+                pool.append(((a, b), free - a - b, a*a + b*b, a*b, slots * (1 if a == b else 2)))
+
+    stack = [(n, size, (n, n), 0, 0, 0, 1)]
+    while stack:
+        free, left, previous, repeat, square, wrong, ways = stack.pop()
+        # Unused error pairs have two zeros. Count them once here.
+        yield free, square, wrong, ways
+        if left:
+            for pair, remaining, extra, errors, slots in choices[free]:
                 if pair > previous:
                     break
                 r = repeat + 1 if pair == previous else 1
-                slots = comb(free, a) * comb(free - a, b)
-                weight = ways * left * slots * (1 if a == b else 2) // r
-                yield from visit(free - a - b, left - 1, pair, r, square + a*a + b*b, wrong + a*b, weight)
-
-    yield from visit(n, size, (n, n), 0, 0, 0, 1)
+                weight = ways * left * slots // r
+                stack.append((remaining, left - 1, pair, r, square + extra, wrong + errors, weight))
 
 
 def affected(n, shape, errors):
     if shape == "matching":
         yield from matching_slots(n, errors)
         return
-    for hub in range(n + 1):
-        for leaves in partitions(n - hub, errors, n):
-            counts = (hub, *leaves)
-            used = sum(counts)
-            orders = factorial(used) // prod(map(factorial, counts))
-            ways = labelings(leaves) * comb(n, used) * orders
-            yield n - used, sum(c*c for c in counts), hub * sum(leaves), ways
+    for used, square, orders in occupancies(n, errors):
+        ways = orders * comb(n, used)
+        free = n - used
+        for hub in range(free + 1):
+            yield free - hub, square + hub*hub, hub * used, ways * comb(free, hub)
 
 
 def histogram(n, shape, errors, *, deadline):
@@ -76,22 +82,30 @@ def histogram(n, shape, errors, *, deadline):
     # Group assignments of unaffected IDs by draw count and sum of squares.
     # Each multiset of c copies has m! / product(c!) distinct draw orders.
     other = [Counter() for _ in range(n + 1)]
-    for counts in partitions(n, isolates, n):
+    for m, square, orders in occupancies(n, isolates):
         if monotonic() >= deadline:
             raise TimeoutError("occupancy enumeration exceeded time budget")
-        m = sum(counts)
-        orders = factorial(m) // prod(map(factorial, counts))
-        other[m][sum(c*c for c in counts)] += labelings(counts) * orders
+        other[m][square] += orders
 
-    hist = Counter()
+    # Both error graphs are bipartite. Wrong pairs cross a cut, so even
+    # counting every cross pair gives at most floor(n*n/4). A dense table
+    # holds at most 101 * 191 cells, including the empty denominator.
+    width = comb(n, 2) + 1
+    height = n*n // 4 + 1
+    if width * height > 25_000:
+        raise TimeoutError("occupancy enumeration exceeded state budget")
+    bins = [[0] * width for _ in range(height)]
     for free, square, wrong, ways in affected(n, shape, errors):
         if monotonic() >= deadline:
             raise TimeoutError("occupancy enumeration exceeded time budget")
+        row = bins[wrong]
+        remaining = n*n - square
         for rest, mass in other[free].items():
-            denominator = (n*n - square - rest) // 2
-            hist[denominator, wrong] += ways * mass
-            if len(hist) > 25_000:
-                raise TimeoutError("occupancy enumeration exceeded state budget")
+            row[(remaining - rest) // 2] += ways * mass
+    hist = Counter({(den, wrong): mass for wrong, row in enumerate(bins)
+                    for den, mass in enumerate(row) if mass})
+    if monotonic() >= deadline:
+        raise TimeoutError("occupancy enumeration exceeded time budget")
     if sum(hist.values()) != n**n:
         raise ArithmeticError("occupancy enumeration lost bootstrap mass")
     return hist
@@ -99,6 +113,8 @@ def histogram(n, shape, errors, *, deadline):
 
 def check(observed, n, shape, errors, *, deadline):
     expected = histogram(n, shape, errors, deadline=deadline)
+    if dict(expected) == dict(observed):
+        return
     for key in sorted(expected.keys() | observed.keys()):
-        if observed.get(key) != expected.get(key):
+        if key not in observed or key not in expected or observed[key] != expected[key]:
             raise ArithmeticError(f"{shape} bin {key}: observed {observed.get(key)}, expected {expected.get(key)}")

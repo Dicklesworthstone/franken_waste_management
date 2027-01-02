@@ -3330,6 +3330,12 @@ pairs, about 4.90% of the draws exceed that limit. With a shared market, about 1
 do. The reader checks both integer counts and the first error rate that reaches 95%
 of the draws.
 
+The first calculation inserts market copies into the draw. It groups duplicate
+counts that allow the same next insertions. Every occupied count still uses one
+state, even for a partial draw or a pair with just one endpoint inserted.
+The independent reader enumerates how often each market occurs and checks
+every count, including the draws in which only one market appears.
+
 ```bash
 bash tests/e2e/bd-230/run.sh --registration
 bash tests/e2e/bd-230/run.sh --registered
