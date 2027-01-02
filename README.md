@@ -197,10 +197,11 @@ gaps and how to build and verify the current edition.
 >   `result.scenario_commands` lists the assignments.
 >   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
 >   [BD-039](docs/haul-paths.md#check-it), [BD-200](#verify-the-december-outage-drill), BD-202,
->   BD-203, [BD-227](#replay-the-installed-f3-mirror), [BD-229](#replay-the-installed-market-comparison),
+>   BD-203, [BD-227](#replay-the-installed-f3-mirror), [BD-228](#check-the-installed-regional-review),
+>   [BD-229](#replay-the-installed-market-comparison),
 >   [BD-230](#replay-the-exact-bootstrap-diagnostic) and BD-238 through BD-241 have compiled
 >   step inventories. Run `fwaste-verify plan check | jq '.result.scenarios_without_steps'`
->   to see the 33 remaining scenarios.
+>   to see the 32 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
@@ -3107,7 +3108,7 @@ Run `bash tests/e2e/bd-227/run.sh` to check all 12 Rust tests through the Cargo 
 `bash tests/e2e/gate-twin-01/bd-047.sh` also checks the seven individual steps, including the
 three refusals and their recovery actions. These digests identify the test fixtures. Checking a fallback
 offline verifies the v1 output lists and a partition of 20 distinct market IDs. Verifying the markets
-against a predeclared roster still requires BD-228.
+against a predeclared roster requires the [dated review](#replay-the-regional-decision).
 
 **Check an F3 verdict against its markets.** From the repository root, pipe the installed mirror's
 output to the Python reader. Both inputs are limited to 2 MiB each. The example uses synthetic
@@ -3249,6 +3250,38 @@ unknowns and all decisions. A failed comparison against the scientific
 thresholds retains the catalogue and state evidence. Rankings remain
 available only for publishing states. A successful protocol check alone
 provides no publication authority.
+
+#### Check the installed regional review
+
+This 27-step exercise uses only synthetic markets. Install the reviewed
+`fwaste-mirror` in the runner home. Inspect the proposal, approve it separately
+and use the digest of the selected plan.
+
+```bash
+bash tests/e2e/bd-228/run.sh --registration
+fwaste-gaterun e2e bd-228 --plan
+fwaste-gaterun e2e bd-228 --candidate "$pin"
+```
+
+To check the same replies locally, set `FWASTE_MIRROR` to the absolute path
+of the installed binary. Set `FWASTE_E2E_CAPTURE` to a fresh, private directory
+with an absolute path. Keep the original files together.
+
+```bash
+export FWASTE_MIRROR FWASTE_E2E_CAPTURE
+export FWASTE_E2E_RUN_ID="regional-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+bash tests/e2e/bd-228/run.sh --registered > "$FWASTE_E2E_CAPTURE.steps"
+fwaste-verify steps "$FWASTE_E2E_CAPTURE.steps" --run-id "$FWASTE_E2E_RUN_ID" \
+  --captures "$FWASTE_E2E_CAPTURE" --scenario e2e:bd-228
+```
+
+`python3 -I -B tests/e2e/bd-228/expected.py` recomputes the expected digests
+offline. It uses the market positions for the original 190 pairs and the
+200 draws. The Michigan case retains an empty interval. North Carolina
+exceeds the wrong-order limit, so removing a withdrawal fails verification.
+Both recoveries reproduce the original response. The auditor checks each
+digest even when it has only the signed log. Closure also needs BD-227,
+BD-018, the M1 rights check in BD-040b and the separate state bench in BD-140a.
 
 #### Check the dated state table
 

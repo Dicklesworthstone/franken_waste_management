@@ -331,6 +331,7 @@ fn outage_approval_requires_the_installed_binary_and_original_count_pair() {
 #[test]
 fn f3_approval_needs_the_installed_binary_and_no_capture() {
     check_installed_mirror("bd-227");
+    check_installed_mirror("bd-228");
     check_installed_mirror("bd-229");
 }
 
@@ -339,10 +340,11 @@ fn check_installed_mirror(task: &str) {
     let d = scratch(&format!("mirror-input-{task}"));
     let repo = d.join("source");
     let hd = d.join("home");
-    let driver = if task == "bd-229" {
-        "pair_replay.py"
-    } else {
-        "registered.py"
+    let (driver, synthetic_steps) = match task {
+        "bd-227" => ("registered.py", Some(257)),
+        "bd-228" => ("replay.py", Some(27)),
+        "bd-229" => ("pair_replay.py", Some(293)),
+        _ => ("registered.py", None),
     };
     let spec = proposal(&format!("tests/e2e/{task}/{driver}"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -393,12 +395,12 @@ fn check_installed_mirror(task: &str) {
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o400)).unwrap();
     select(7, "FWASTE-REF-539");
     std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o500)).unwrap();
-    if matches!(task, "bd-227" | "bd-229") {
+    if let Some(expected) = synthetic_steps {
         let (env, exit) = call(&["--plan"]);
         assert_eq!(exit, 0, "{env}");
         let result = &env["result"];
         assert_eq!(result["executed"], false);
-        assert_eq!(result["steps"], if task == "bd-227" { 257 } else { 293 });
+        assert_eq!(result["steps"], expected);
         assert!(result.get("retained_capture").is_none());
         assert!(result.get("scenario_mismatch").is_none());
         let reviewed = fwaste_verify::digest(INPUT_KIND, &std::fs::read(&binary).unwrap());
@@ -492,6 +494,7 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
         "tests/e2e/bd-039/pilot.py",
         "tests/e2e/bd-200/registered.py",
         "tests/e2e/bd-227/registered.py",
+        "tests/e2e/bd-228/replay.py",
         "tests/e2e/bd-229/pair_replay.py",
         "tests/e2e/bd-239/replay.py",
         "tests/e2e/bd-238/replay.py",

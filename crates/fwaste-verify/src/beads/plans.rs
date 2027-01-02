@@ -406,6 +406,40 @@ mod tests {
     }
 
     #[test]
+    fn regional_review_needs_calibration_state_rights_and_the_original_score() {
+        assert_eq!(requirements_for("BD-228"), ["e2e:bd-228"]);
+        let key = ("BD-228".to_owned(), "e2e:bd-228".to_owned());
+        let mut proofs = vec![key.clone()];
+        for (task, check) in [
+            ("BD-227", "e2e:bd-227"),
+            ("BD-011", "GATE-CORE-03"),
+            ("BD-012", "GATE-CORE-01"),
+            ("BD-018", "e2e:bd-018"),
+            ("BD-015", "GATE-LEDGER-01"),
+            ("BD-001", "e2e:bd-001"),
+            ("BD-000", "GATE-DATA-01"),
+            ("BD-040b", "GATE-TWIN-09 (M1 arm)"),
+            ("BD-140a", "e2e:bd-140a"),
+        ] {
+            proofs.push((task.to_owned(), check.to_owned()));
+        }
+        for _ in 0..2 {
+            assert!(supported(proofs.clone(), REVIEWED).contains(&key));
+            for i in 0..proofs.len() {
+                let mut partial = proofs.clone();
+                let missing = partial.remove(i);
+                partial.push(("BD-040b".into(), "GATE-TWIN-09 (M0 arm)".into()));
+                partial.push(("BD-140a".into(), "GATE-TWIN-01".into()));
+                assert!(
+                    !supported(partial, REVIEWED).contains(&key),
+                    "accepted without {missing:?}"
+                );
+            }
+            proofs.reverse();
+        }
+    }
+
+    #[test]
     fn restore_needs_both_the_original_inventory_and_a_separate_weekly_run() {
         assert_eq!(requirements_for("BD-200"), ["e2e:bd-200"]);
         let key = ("BD-200".to_owned(), "e2e:bd-200".to_owned());

@@ -62,7 +62,9 @@ impl Case {
             "BD-018" => &[("BD-015", "GATE-LEDGER-01"), ("BD-000", "GATE-DATA-01")],
             "BD-240" => &[("BD-030", "GATE-SURF-01")],
             "BD-241" => &[("BD-011", "GATE-CORE-03")],
-            "BD-227" | "BD-229" => &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")],
+            "BD-227" | "BD-228" | "BD-229" => {
+                &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")]
+            }
             "BD-230" => &[("BD-012", "GATE-CORE-01")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
             "BD-239" => &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
@@ -317,6 +319,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),
         ("BD-227", "e2e:bd-227"),
+        ("BD-228", "e2e:bd-228"),
         ("BD-229", "e2e:bd-229"),
         ("BD-230", "e2e:bd-230"),
         ("BD-238", "e2e:bd-238"),
@@ -582,9 +585,13 @@ fn f3_case(pairs: bool) -> Case {
             257,
         )
     };
+    computed_case(driver, reference, count)
+}
+
+fn computed_case(driver: &str, reference: &str, count: usize) -> Case {
     let mut c = Case::new(driver);
     // Test signatures only. Compute expectations from the Python evaluator.
-    // The separate ingest test runs every actual mirror invocation.
+    // The installed mirror must be exercised separately by the runner.
     let out = Command::new("timeout")
         .args(["-k", "10", "125", "python3", "-I", "-B", reference])
         .current_dir(root())
@@ -656,6 +663,74 @@ fn f3_needs_the_complete_roster_exercise_and_both_core_records() {
     refused(
         c.run("twice-f3", &c.log(&duplicate), &c.prerequisites, true),
         "step 2",
+    );
+}
+
+#[test]
+fn regional_record_binds_the_archive_both_states_and_recovery_but_cannot_stand_alone() {
+    let c = computed_case(
+        "tests/e2e/bd-228/replay.py",
+        "tests/e2e/bd-228/expected.py",
+        27,
+    );
+    // The signature and every original response agree. The two core
+    // records alone still establish none of the four direct prerequisites.
+    let log = c.log(&c.steps);
+    let (exit, outcome) = c.run("regional", &log, &c.prerequisites, true);
+    assert_eq!(exit, 8, "{outcome:?}");
+    let why = outcome.refusals[0].evidence.join(" ");
+    for task in ["BD-227", "BD-018", "BD-040b", "BD-140a"] {
+        assert!(why.contains(task), "{why}");
+    }
+    assert_eq!(c.inspect_record("regional").0, 0);
+    assert_eq!(c.check_record("regional").0, 0);
+
+    // Sign the changed logs again. Whole-record authentication alone
+    // cannot detect a substituted answer or an omitted recovery.
+    for (i, other) in [
+        (0, 21),
+        (2, 4),
+        (11, 10),
+        (15, 22),
+        (16, 23),
+        (18, 19),
+        (20, 24),
+        (25, 18),
+        (26, 17),
+    ] {
+        let mut changed = c.steps.clone();
+        let digest = &c.steps[other]["envelope_digest"];
+        assert_ne!(changed[i]["envelope_digest"], *digest);
+        changed[i]["envelope_digest"] = digest.clone();
+        let name = format!("wrong-region-{i}");
+        refused(
+            c.run(&name, &c.log(&changed), &c.prerequisites, true),
+            &format!("step {} (", i + 1),
+        );
+        for (status, env) in [c.inspect_record(&name), c.check_record(&name)] {
+            assert_eq!(status, 8, "{env:?}");
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+        }
+    }
+    refused(
+        c.run(
+            "no-restoration",
+            &c.log(&c.steps[..26]),
+            &c.prerequisites,
+            true,
+        ),
+        "restore-cap",
+    );
+    let mut changed = c.steps.clone();
+    let command = changed[15]["command"]
+        .as_str()
+        .unwrap()
+        .replace("2026-01-04", "2026-03-11");
+    assert_ne!(changed[15]["command"], command);
+    changed[15]["command"] = json!(command);
+    refused(
+        c.run("later-cut", &c.log(&changed), &c.prerequisites, true),
+        "step 16",
     );
 }
 
