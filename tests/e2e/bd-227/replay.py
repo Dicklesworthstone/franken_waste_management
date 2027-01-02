@@ -14,6 +14,7 @@ EXPECTED = (
     "an_abstaining_baseline_is_not_a_defeated_baseline",
     "an_unrepresentable_margin_cannot_become_a_spurious_tie",
     "bd_047_refusals_402_440_910_and_ka_wst_87_exact",
+    "both_policies_preserve_a_pass_and_a_severe_failure",
     "f3_pair_conservation_and_correlated_shortfall_dominance",
     "fallback_requires_a_complete_partition_and_the_registered_outputs",
     "gate_twin_01_f3_pass_and_both_cap_failure_paths",
@@ -21,6 +22,7 @@ EXPECTED = (
     "malformed_inputs_cannot_pass_the_cap",
     "margin_thresholds_never_split_a_tie_using_the_answers",
     "permutation_preserves_empty_and_tied_markets",
+    "policy_replay_retains_the_failure_and_resolves_access_by_market_id",
     "serialization_cannot_choose_the_cap_or_fallback_digest",
     "zero_capacity_cannot_change_the_shortfall_decision",
 )

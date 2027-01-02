@@ -33,7 +33,10 @@ use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::is_nfc;
 
+mod policy;
 mod resampling;
+
+pub use policy::{F3PolicyReplay, replay_f3_policies};
 
 /// Frozen F3 market count (`N = 20` predeclared top disposal markets -> `C(20, 2) = 190` pairs).
 pub const F3_PREDECLARED_MARKETS: usize = 20;
@@ -383,6 +386,10 @@ impl KillTwinCapFallback {
         market_is_publishing_state: bool,
     ) -> IngestResult<()> {
         self.verify_offline()?;
+        self.check_kind(output_kind, market_is_publishing_state)
+    }
+
+    fn check_kind(&self, output_kind: &str, market_is_publishing_state: bool) -> IngestResult<()> {
         if self.withdrawn_outputs.iter().any(|w| w == output_kind) {
             return Err(IngestRefusal::new(
                 codes::REF_AGGREGATE_FIT_CLAIM,

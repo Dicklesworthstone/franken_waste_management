@@ -1023,6 +1023,78 @@ fn compare_pairs_reports_the_original_verdict_and_200_integer_triples() {
 }
 
 #[test]
+fn compare_policies_preserves_the_registered_outcome_under_input_permutation() {
+    let tmp = TempDir::new("f3-policies");
+    let bytes = include_bytes!("../../../../tests/e2e/bd-227/markets.json");
+    let mut markets: Vec<Value> = serde_json::from_slice(bytes).unwrap();
+    let call = |step: &str, file: &str, options: &[&str]| {
+        let mut args = vec!["twin-f3-eval", "--markets", file];
+        args.extend_from_slice(options);
+        run_mirror_in("GATE-TWIN-01", "BD-233", step, &args, Some(tmp.path()))
+    };
+    fs::write(tmp.path().join("markets.json"), bytes).unwrap();
+    let mode = ["--compare-policies"];
+    let (status, original) = call("both", "markets.json", &mode);
+    assert_eq!(status, 0, "{original}");
+    let result = &original["result"];
+    assert_eq!(result["publication_authorized"], false);
+    assert_eq!(result["diagnostic_only"], true);
+    assert_eq!(
+        result["markets_sha256"],
+        format!("sha256:{:x}", Sha256::digest(bytes))
+    );
+    let v = &result["comparison"];
+    assert_eq!(
+        v["report"]["gate_outcome"]["outcome"],
+        "kill_twin_cap_triggered"
+    );
+    assert_eq!(v["sensitivity_outcome"]["outcome"], "failed_cap_no_kill");
+    assert_eq!(
+        v["supported_outputs"]["01"],
+        serde_json::json!(["catalogue", "state_one_method_sets", "scarcity_ranking"])
+    );
+    assert_eq!(
+        v["supported_outputs"]["11"],
+        serde_json::json!(["catalogue", "state_one_method_sets"])
+    );
+    let (status, prior) = call("pair-evidence", "markets.json", &["--compare-pairs"]);
+    assert_eq!(status, 0);
+    for key in ["draws", "report"] {
+        assert_eq!(prior["result"][key], v[key]);
+    }
+    markets.reverse();
+    let reordered = serde_json::to_vec(&markets).unwrap();
+    fs::write(tmp.path().join("reversed.json"), &reordered).unwrap();
+    let (status, other) = call("permutation", "reversed.json", &mode);
+    assert_eq!(status, 0);
+    assert_eq!(other["result"]["comparison"], *v);
+    assert_eq!(
+        other["result"]["markets_sha256"],
+        format!("sha256:{:x}", Sha256::digest(&reordered))
+    );
+    assert_ne!(other["result"]["markets_sha256"], result["markets_sha256"]);
+    for (name, extra, exit) in [
+        (
+            "two-modes",
+            &["--compare-policies", "--compare-pairs"][..],
+            2,
+        ),
+        (
+            "duplicate",
+            &["--compare-policies", "--compare-policies"][..],
+            2,
+        ),
+        ("missing", &mode[..], 5),
+    ] {
+        let (status, err) = call(name, "absent.json", extra);
+        assert_eq!(status, exit);
+        assert!(!err["next_actions"].as_array().unwrap().is_empty());
+        assert!(err["result"].get("comparison").is_none());
+    }
+    assert_eq!(call("restored", "markets.json", &mode), (0, original));
+}
+
+#[test]
 fn cli_end_to_end_bd_227_registered_roster() {
     registered_f3_run(false);
 }

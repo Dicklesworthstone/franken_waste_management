@@ -3105,11 +3105,30 @@ other row unmarked. Use NFC text for market IDs and states, trim state names and
 flag for every market in a state. Both life intervals require nonnegative years (`yr`), with
 `regional_life` for the twin and `ghgrp_c_minus_w` for the baseline. Keep signed capacity balances separate.
 A baseline without any comparable pairs cannot establish improvement.
-Run `bash tests/e2e/bd-227/run.sh` to check all 12 Rust tests through the Cargo shim.
+Run `bash tests/e2e/bd-227/run.sh` to check all 14 Rust tests through the Cargo shim.
 `bash tests/e2e/gate-twin-01/bd-047.sh` also checks the seven individual steps, including the
 three refusals and their recovery actions. These digests identify the test fixtures. Checking a fallback
 offline verifies the v1 output lists and a partition of 20 distinct market IDs. Verifying the markets
 against a predeclared roster requires the [dated review](#replay-the-regional-decision).
+
+#### Compare the two cap policies
+
+```bash
+fwaste-mirror twin-f3-eval --markets tests/e2e/bd-227/markets.json --compare-policies |
+  jq '.result.comparison | {registered: .report.gate_outcome.outcome,
+       sensitivity: .sensitivity_outcome.outcome, allowed: .supported_outputs["11"]}'
+```
+
+The original upper bound is 3/58. It exceeds the 5% pass line. The registered trigger
+therefore limits rankings to publishing states. Market `11` keeps the catalogue and
+state one-method sets. The narrower trigger tests agreement below 40% or a wrong-order
+bound above 20%. It records this miss without invoking the fallback. It cannot turn
+the miss into a pass or change which outputs survive.
+
+`--compare-policies` includes the 200 draw checks from `--compare-pairs`. Use one mode at
+a time. The mirror returns a digest of the input bytes separately from the comparison,
+so reordering a file changes its identity while retaining the same decision. The
+diagnostic supplies no permission to publish.
 
 **Check an F3 verdict against its markets.** From the repository root, pipe the installed mirror's
 output to the Python reader. Both inputs are limited to 2 MiB each. The example uses synthetic

@@ -15,7 +15,7 @@ use fwaste_ingest::compile::cumulative::{
     AnnualTableInput, FacilityYearTotal, compile_cumulative_disposal,
 };
 use fwaste_ingest::compile::f3_eval::{
-    F3Market, KillTriggerPolicy, evaluate_f3_gate_twin_01, replay_f3_pairs,
+    F3Market, KillTriggerPolicy, evaluate_f3_gate_twin_01, replay_f3_pairs, replay_f3_policies,
 };
 use fwaste_ingest::compile::forecast_tape::{
     ForecastTapeCandidate, register_forecast_tape_n, verify_forecast_tape_offline,
@@ -95,7 +95,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                 "disposal": "twin-cumulative --site ID --hist FILE (--annual FILE [--require-through YEAR] [--rows-sha256 HEX] | --closed-before YEAR)",
                 "michigan": "twin-parse-mi (--mi-egle CSV | --mi-table CSV --fiscal-year YYYY [--rows-sha256 HEX]) --source-snapshot ID --valid-from DATE --known-from UTC [--as-of DATE --max-age-days N]",
                 "north_carolina": "twin-parse-nc --nc-deq CSV --source-snapshot ID --valid-from DATE --known-from UTC [--as-of DATE --max-age-days N]",
-                "market_draws": "twin-f3-eval --markets FILE [--compare-pairs]",
+                "market_draws": "twin-f3-eval --markets FILE [--compare-pairs | --compare-policies]",
                 "subcommands": [
                     "put",
                     "import-warc",
@@ -1647,12 +1647,25 @@ fn cmd_twin_forecast_tape(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_twin_f3_eval(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["markets"], &["compare-pairs"])?;
+    let f = Flags::parse(args, &["markets"], &["compare-pairs", "compare-policies"])?;
+    if f.has("compare-policies") && f.has("compare-pairs") {
+        return Err(IngestError::Usage(
+            "--compare-policies already includes the draw comparison. Select one mode.".into(),
+        ));
+    }
     let markets_path = Path::new(f.req("markets")?);
     let raw = fs::read(markets_path)
         .map_err(|e| IngestError::Missing(format!("{}: {e}", markets_path.display())))?;
     let markets: Vec<F3Market> = serde_json::from_slice(&raw)
         .map_err(|e| IngestError::Usage(format!("invalid --markets JSON: {e}")))?;
+    if f.has("compare-policies") {
+        let replay = replay_f3_policies(&markets)?;
+        return Ok((
+            DEFAULT_AS_OF.to_string(),
+            json!({"diagnostic_only":true,"publication_authorized":false,
+                "markets_sha256":format!("sha256:{:x}",Sha256::digest(&raw)), "comparison":replay}),
+        ));
+    }
     let policy = KillTriggerPolicy::AnyGateFailureTriggersKill;
     if f.has("compare-pairs") {
         let (report, draws) = replay_f3_pairs(&markets, policy)?;
