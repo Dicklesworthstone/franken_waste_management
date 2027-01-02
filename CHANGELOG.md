@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-028 · [Select a gate run in advance](README.md#select-a-gate-run-in-advance) | Check the requested gate arm before launch and report the approved row. Keep the M0 rights and M1 identity checks separate in the closure audit. |
 | Unreleased | 2026-12-30 UTC | BD-003 · [Check a release before use](README.md#check-a-release-before-use) | Match a grant to its source before use, store lint and publication. Refuse conflicting registrations. Verify the cut before and after a crossed grant, the two Overture routes and recovery from a denied export. Reject altered decisions even with new digests. |
 | Unreleased | 2026-12-30 UTC | BD-022 · [Prove the public import before calibration](README.md#prove-the-public-import-before-calibration) | Bind the selected mirror executable and 18 public files. Check the admitted release, two native readbacks and three failed imports. Require the original capture and mirror records in the forecast audit. |
 | Unreleased | 2026-12-30 UTC | BD-001 · [Check the installed mirror](README.md#reconcile-a-native-mirror-with-the-public-capture) | Check canonical responses before printing a status. Emit dotted verbs, UTC clocks, typed results and usable next actions. Reconcile the new reports with the original snapshots, field checkpoint, work queue and unchanged F3 example. |

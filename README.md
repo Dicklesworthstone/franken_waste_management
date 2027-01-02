@@ -3278,6 +3278,22 @@ commit=$(git rev-parse HEAD)
 fwaste-gaterun gate "$gate" --home "$runner_home" --commit "$commit" --plan
 ```
 
+For a gate with several rows, use the arm named in the task. For example, a runner
+registered for the M0 source-rights checks accepts the following pair.
+
+```bash
+fwaste-gaterun gate GATE-TWIN-09 --arm m0-arm --home "$runner_home" --commit "$commit" --plan
+# Review the returned plan and set approved to its plan_digest.
+fwaste-gaterun gate GATE-TWIN-09 --arm m0-arm --home "$runner_home" --commit "$commit" \
+  --candidate "${approved:?}" --out "${record_dir:?}"
+```
+
+The runner keeps one command per ID. It reports `result.arm` for a named row even if
+you omit the selector. `--arm` checks the registered class, rung and milestone before
+launch. It never changes the approved arguments or the candidate digest. A different arm,
+a duplicate selector or a selector on a gate without arms returns exit 2. The M1 identity
+check needs its own registration and approval. Its record cannot close the M0 rights task.
+
 Check the toolchain and `result.dependency_locks` before approving the candidate. The runner
 always reads `Cargo.lock`. It also reads the Cargo locks for `ingest/`, `mcp/` and `oracle/`,
 the qualification matrix `franken-stack.lock` and the site's `web/bun.lock` when present.

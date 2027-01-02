@@ -22,7 +22,7 @@
 //! - `fwaste-gaterun init --runner <id> [--home <dir>]`: create the home (0700) and its key (0600). An existing key
 //!   is never replaced.
 //! - `fwaste-gaterun key [--home <dir>]`: the runner id and public key, for the operator's trust file.
-//! - `fwaste-gaterun gate <gate id>`, `ka run <KA id>`, `e2e <name>` and `monitor <name>`, each taking
+//! - `fwaste-gaterun gate <gate id> [--arm <name>]`, `ka run <KA id>`, `e2e <name>` and `monitor <name>`, each taking
 //!   `[--repo <path>] [--commit <sha>] [--out <dir>] [--home <dir>] [--plan | --candidate <digest>]`:
 //!   - `--plan` returns the candidate digest without launching the registered program or signing.
 //!     With `--candidate`, match it before starting. The offline verifier checks the same digest.
@@ -475,7 +475,7 @@ impl Home {
         &self.commands
     }
 
-    fn command(&self, id: &str) -> Result<(&Registered, Command), RunError> {
+    fn registered(&self, id: &str) -> Result<&Registered, RunError> {
         let Some(cmd) = self.commands().iter().find(|c| c.id == id) else {
             return Err(RunError::Usage(format!(
                 "{id} is not registered in {}; the runner runs registered commands only, never one a checkout supplies",
@@ -487,6 +487,11 @@ impl Home {
                 "{id} has no registered steps. Register the ordered ADR-VER-04 expectations in the runner home."
             )));
         }
+        Ok(cmd)
+    }
+
+    fn command(&self, id: &str) -> Result<(&Registered, Command), RunError> {
+        let cmd = self.registered(id)?;
         let approved = registered_argv(&cmd.argv)
             .map_err(|why| RunError::Usage(format!("{}: {why}", cmd.id)))?;
         let mut command = Command::new(approved.executable);
@@ -1004,7 +1009,7 @@ fn envelope(
 }
 
 pub const USAGE: &str = "usage: fwaste-gaterun init --runner <id> [--home <dir>] | key [--home <dir>] | \
-                         gate <gate id> | ka run <KA id> | e2e <name> | monitor <name>, each with [--repo <path>] \
+                         gate <gate id> [--arm <name>] | ka run <KA id> | e2e <name> | monitor <name>, each with [--repo <path>] \
                          [--commit <sha>] [--plan | --candidate <digest>] [--out <dir>] [--home <dir>] | \
                          ka run --matrix <milestone> [--repo <path>] [--commit <sha>] [--home <dir>]";
 
@@ -1068,12 +1073,14 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         } else {
             false
         };
-        let allowed: &[&str] = if plan {
-            &["--repo", "--commit", "--home"]
-        } else {
-            &["--repo", "--commit", "--out", "--home", "--candidate"]
-        };
-        match flags(&args, allowed) {
+        let mut allowed = vec!["--repo", "--commit", "--home"];
+        if !plan {
+            allowed.extend(["--out", "--candidate"]);
+        }
+        if id.starts_with("gate:") {
+            allowed.push("--arm");
+        }
+        match flags(&args, &allowed) {
             Ok(f) => run_cli(verb, &id, &f, plan).unwrap_or_else(|e| fail(verb, e)),
             Err(e) => fail(verb, RunError::Usage(e)),
         }
@@ -1190,6 +1197,39 @@ fn summary(o: &Outcome) -> Value {
     v
 }
 
+/// The runner owns one registration per id. The selector confirms the row
+/// already bound by the signed class, rung and milestone. It never enters argv.
+fn checked_arm(cmd: &Registered, requested: Option<&str>) -> Result<Option<String>, RunError> {
+    if cmd.kind != Kind::Gate {
+        return Ok(None);
+    }
+    let mut rows = gates::record_rows(&cmd.gate, &cmd.id).filter(|row| {
+        row.class == cmd.class && row.rung == cmd.rung && row.milestone == cmd.milestone
+    });
+    let (Some(row), None) = (rows.next(), rows.next()) else {
+        return Err(RunError::Usage(format!(
+            "{} must identify one registered gate row",
+            cmd.id
+        )));
+    };
+    let arm = row
+        .arm
+        .map(|name| name.to_ascii_lowercase().replace([' ', '.'], "-"));
+    if let Some(wanted) = requested
+        && arm.as_deref() != Some(wanted)
+    {
+        let remedy = match &arm {
+            Some(a) => format!("this registration requires --arm {a}"),
+            None => "this gate has no arm, omit --arm".to_owned(),
+        };
+        return Err(RunError::Usage(format!(
+            "{} cannot run arm {wanted:?}, {remedy}",
+            cmd.gate
+        )));
+    }
+    Ok(arm)
+}
+
 fn run_cli(
     verb: &str,
     id: &str,
@@ -1197,9 +1237,10 @@ fn run_cli(
     plan: bool,
 ) -> Result<(Envelope, i32), RunError> {
     let home = open_home(&home_dir(f)?)?;
+    let cmd = home.registered(id)?;
+    let arm = checked_arm(cmd, f.get("--arm").copied())?;
     let repo = PathBuf::from(f.get("--repo").copied().unwrap_or("."));
     if plan {
-        let (cmd, _) = home.command(id)?;
         let commit = resolve_commit(&repo, f.get("--commit").copied())?;
         let selection = with_checkout(&home, &repo, &commit, id, |work| {
             candidate(&home, cmd, &repo, work, &commit, true)
@@ -1211,6 +1252,9 @@ fn run_cli(
             "dependency_locks":selection.dependency_locks,
             "steps":cmd.steps.len(), "executed":false
         });
+        if let Some(arm) = arm {
+            result["arm"] = json!(arm);
+        }
         if let Some(capture) = selection.capture {
             result["retained_capture"] = capture.summary;
         }
@@ -1240,7 +1284,10 @@ fn run_cli(
         f.get("--out").map(Path::new),
         expected,
     )?;
-    let result = summary(&o);
+    let mut result = summary(&o);
+    if let Some(arm) = arm {
+        result["arm"] = json!(arm);
+    }
     let (exit, next) = if o.passed {
         (ExitCode::Ok, Vec::new())
     } else {
@@ -1353,4 +1400,52 @@ fn matrix_cli(
         ),
         i32::from(exit.code()),
     ))
+}
+
+#[test]
+fn documented_gate_selectors_belong_to_exactly_one_registered_row() {
+    use fwaste_core::gates::GATES;
+    let selectors = [
+        ("GATE-DECIDE-01", "M0", "m0-arm"),
+        ("GATE-DECIDE-01", "M1", "m1-arm"),
+        ("GATE-TWIN-09", "M0", "m0-arm"),
+        ("GATE-TWIN-09", "M1", "m1-arm"),
+        ("GATE-MKT-01", "M1", "m1-arm"),
+        ("GATE-MKT-01", "M2", "m2-arm"),
+        ("GATE-TWIN-03", "M1.5", "registration"),
+        ("GATE-TWIN-03", "M2", "m2-scoring"),
+        ("GATE-GYM-04", "M1", "m1-arm"),
+        ("GATE-GYM-04", "M1.5", "m1-5-arm"),
+        ("GATE-AGENT-01", "M1", "dry-run"),
+        ("GATE-AGENT-01", "M2", "exit"),
+        ("GATE-FIELD-02", "standing", "checkpoints-1-and-2"),
+        ("GATE-FIELD-02", "M1", "m1-checkpoint"),
+    ];
+    assert_eq!(
+        GATES.iter().filter(|g| g.arm.is_some()).count(),
+        selectors.len()
+    );
+    for row in GATES {
+        let spec = json!({"format": COMMANDS_FORMAT, "commands":[{
+            "id":format!("gate:{}", row.id), "gate":row.id, "class":row.class,
+            "rung":row.rung, "milestone":row.milestone, "argv":["cmp","a","b"]
+        }]});
+        let entries = parse_commands(spec.to_string().as_bytes()).unwrap();
+        let cmd = &entries[0];
+        let expected = selectors
+            .iter()
+            .find(|(id, milestone, _)| row.id == *id && row.milestone == *milestone)
+            .map(|(_, _, arm)| *arm);
+        assert_eq!(expected.is_some(), row.arm.is_some(), "{}", row.id);
+        assert_eq!(checked_arm(cmd, None).unwrap().as_deref(), expected);
+        for (_, _, arm) in selectors {
+            assert_eq!(
+                checked_arm(cmd, Some(arm)).is_ok(),
+                expected == Some(arm),
+                "{} {} {arm}",
+                row.id,
+                row.milestone
+            );
+        }
+    }
 }

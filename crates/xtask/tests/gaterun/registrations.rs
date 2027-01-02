@@ -28,6 +28,118 @@ fn proposal(script: &str) -> Value {
 }
 
 #[test]
+fn an_arm_selects_the_approved_row_and_never_changes_the_program_arguments() {
+    let d = scratch("rights-arm");
+    let (repo, home, out) = (d.join("repo"), d.join("home"), d.join("out"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rights = proposal("tests/e2e/gate-twin-09-m0-arm/check.py");
+    let files: Vec<_> = rights["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| {
+            let path = path.as_str().unwrap();
+            (path, std::fs::read_to_string(root.join(path)).unwrap())
+        })
+        .collect();
+    let mut inputs: Vec<_> = files.iter().map(|(p, text)| (*p, text.as_str())).collect();
+    inputs.extend([("left", "same\n"), ("right", "same\n")]);
+    let commit = repo_with(&repo, &inputs);
+    let key = home_with(&home, vec![rights.clone()]);
+    let call = |extra: &[&str]| {
+        let mut args = vec![
+            "gate",
+            "GATE-TWIN-09",
+            "--commit",
+            &commit,
+            "--repo",
+            repo.to_str().unwrap(),
+            "--home",
+            home.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        cli_run(&args)
+    };
+    let (m0, status) = call(&["--arm", "m0-arm", "--plan"]);
+    assert_eq!(status, 0, "{m0}");
+    assert_eq!(m0["result"]["arm"], "m0-arm");
+    assert_eq!(m0["result"]["candidate"]["milestone"], "M0");
+    assert_eq!(
+        m0["result"]["input_files"].as_array().unwrap().len(),
+        files.len()
+    );
+    assert_eq!(call(&["--plan"]).0["plan_digest"], m0["plan_digest"]);
+    let m0_pin = m0["plan_digest"].as_str().unwrap();
+    for flags in [
+        &["--plan", "--arm", "m1-arm"][..],
+        &["--arm", "M0 arm", "--plan"],
+        &["--arm", ""],
+        &["--arm"],
+        &["--arm", "m0-arm", "--arm", "m0-arm"],
+        &["--candidate", m0_pin, "--arm", "m1-arm"],
+    ] {
+        let (env, status) = call(flags);
+        assert_eq!(status, 2, "{flags:?} {env}");
+        assert!(!env["next_actions"].as_array().unwrap().is_empty());
+    }
+    for args in [
+        &["e2e", "bd-018", "--arm", "m0-arm"][..],
+        &["ka", "run", "KA-WST-61", "--arm", "m0-arm"],
+        &["monitor", "checkpoint", "--arm", "m0-arm"],
+    ] {
+        let (env, status) = cli_run(args);
+        assert_eq!(status, 2, "{args:?} {env}");
+        assert!(
+            env["next_actions"]
+                .to_string()
+                .contains("unknown flag --arm")
+        );
+    }
+    // This test-only registration compares two files from the checkout.
+    // It will fail if the runner forwards any selector to the approved program.
+    let mut second = entry(
+        "gate:GATE-TWIN-09",
+        "exit",
+        "KA",
+        "M1",
+        &["cmp", "left", "right"],
+    );
+    second["gate"] = json!("GATE-TWIN-09");
+    let replace = |rows: Vec<Value>| {
+        let data = json!({"format":xtask::gaterun::COMMANDS_FORMAT, "commands":rows});
+        std::fs::write(home.join(COMMANDS), data.to_string()).unwrap();
+    };
+    replace(vec![rights, second.clone()]);
+    assert_eq!(call(&["--arm", "m0-arm", "--plan"]).1, 2);
+    replace(vec![second]);
+    let (m1, status) = call(&["--plan", "--arm", "m1-arm"]);
+    assert_eq!(status, 0, "{m1}");
+    assert_eq!(m1["result"]["candidate"]["milestone"], "M1");
+    let m1_pin = m1["plan_digest"].as_str().unwrap();
+    assert_ne!(m0_pin, m1_pin);
+    let (denial, status) = call(&["--arm", "m1-arm", "--candidate", m0_pin]);
+    assert_eq!(status, 7, "{denial}");
+    assert_eq!(denial["refusals"][0]["code"], "FWASTE-REF-539");
+    assert_eq!(call(&["--candidate", m1_pin, "--arm", "m0-arm"]).1, 2);
+    assert!(!home.join("records").exists());
+    let (run, status) = call(&[
+        "--candidate",
+        m1_pin,
+        "--arm",
+        "m1-arm",
+        "--out",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(status, 0, "{run}");
+    assert_eq!(run["result"]["arm"], "m1-arm");
+    assert_eq!(run["plan_digest"], m1_pin);
+    let trust = trust_for(&key, &["gate:GATE-TWIN-09"]);
+    let report = verify_record(&out, "GATE-TWIN-09", &commit, &trust).unwrap();
+    assert!(report.counts);
+    assert_eq!(run["result"]["record"], report.record);
+}
+
+#[test]
 fn a_plan_shows_each_registered_step_and_approval_cannot_survive_a_shorter_run() {
     let specs = [
         (

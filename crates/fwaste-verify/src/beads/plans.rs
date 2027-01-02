@@ -40,6 +40,8 @@ pub(super) fn requirements(bead: &Bead, selected: bool) -> Result<Vec<Check>, St
             gate("GATE-SUB-QUAL-01", None)?,
             gate("GATE-SUB-SAFE-01", None)?,
         ]),
+        "BD-003" => Ok(vec![gate("GATE-TWIN-09", Some("M0 arm"))?]),
+        "BD-040b" => Ok(vec![gate("GATE-TWIN-09", Some("M1 arm"))?]),
         "BD-084" => Ok(vec![gate("GATE-DECIDE-01", Some("M1 arm"))?]),
         "BD-084a" => Ok(vec![gate("GATE-DECIDE-01", Some("M0 arm"))?]),
         "BD-024" => Ok(known_answers("KA-01/02/03, 60–66, 76 and 92")?
@@ -238,6 +240,12 @@ mod tests {
             .iter()
             .map(Check::name)
             .collect()
+    }
+
+    #[test]
+    fn release_rights_and_identity_are_separate_checks_even_in_a_short_export() {
+        assert_eq!(requirements_for("BD-003"), ["GATE-TWIN-09 (M0 arm)"]);
+        assert_eq!(requirements_for("BD-040b"), ["GATE-TWIN-09 (M1 arm)"]);
     }
 
     #[test]
