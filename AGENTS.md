@@ -31,7 +31,12 @@ needs. Read the bead before the plan. Look up a section with `grep -n '^## 45' C
 - **Never delete a file without the user's written permission.** That includes files you created. Never run
   `git reset --hard`, `git clean`, `git stash` or `rm -rf`, or anything else that discards work, yours or another
   agent's.
-- **Work on `main`.** No branches, no worktrees, no pull requests.
+- **Work on `main`, in this checkout.** No branches and no pull requests. After a push, mirror `main` to `master`
+  (`git push origin main main:master`).
+- **Never use a worktree, for any reason.** That means no `git worktree add`, no agent or harness worktree isolation,
+  and no second clone or staging copy of this repository under another name. By January 2027 about 250 staging
+  clones held 104 finished changes that had never reached `main`. To test a fixed snapshot while the tree keeps
+  changing, give rch a commit: `rch exec --base COMMIT --clean-overlay --no-overlay -- cargo ...`.
 - **Signal only processes you started.**
   - Keep the child handle or the recorded PID (`$!`), or the process group you created.
   - Bound every run with a timeout (`timeout -k 10 <secs> ...`).
