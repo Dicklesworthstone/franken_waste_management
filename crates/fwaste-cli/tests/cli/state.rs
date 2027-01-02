@@ -488,6 +488,130 @@ fn publication_and_start_are_independent_and_both_inclusive() {
 }
 
 #[test]
+fn a_shared_permit_has_three_alternatives_and_no_joint_double_credit() {
+    let summary = read(
+        "shared-summary",
+        &["site", "show", "hh:2000002", "--set"],
+        FIRST,
+        0,
+    );
+    let action = summary
+        .next_actions
+        .iter()
+        .find(|a| a.argv.get(1).is_some_and(|v| v == "set"))
+        .unwrap();
+    let (exit, env) = fwaste("shared-members", &argv_of(&action.argv));
+    assert_eq!(exit, 0);
+    let report = env.result.unwrap();
+    assert!(check_result(&report).is_empty());
+    let shared = &report["state_evidence"];
+    assert_eq!(shared["status"], "not_comparable");
+    assert!(shared.get("set").is_none());
+    let cases = &shared["permit_cases"];
+    assert_eq!(
+        cases["permits"],
+        json!({
+        "permit 20":{"row":4,"amount_st":"500","candidates":["2000002","2000003"]}})
+    );
+    assert_eq!(cases["fixed_st"], json!({"2000002":"0","2000003":"0"}));
+    assert_eq!(
+        cases["attributed_bounds_st"],
+        json!({"2000002":["0","500"],"2000003":["0","500"]})
+    );
+    assert_eq!(
+        cases["assignments"],
+        json!([
+            {"assigned_to":{"permit 20":null},"attributed_st":{"2000002":"0","2000003":"0"}},
+            {"assigned_to":{"permit 20":"2000002"},"attributed_st":{"2000002":"500","2000003":"0"}},
+            {"assigned_to":{"permit 20":"2000003"},"attributed_st":{"2000002":"0","2000003":"500"}}
+        ])
+    );
+    let peer = evidence(
+        "other-reporter",
+        "remaining:hh:2000003",
+        &["--members"],
+        FIRST,
+    );
+    assert_eq!(cases, &peer["permit_cases"]);
+    assert!(
+        summary.result.unwrap()["site"]["remaining"]["state_evidence"]
+            .get("permit_cases")
+            .is_none()
+    );
+}
+
+#[test]
+fn permit_membership_uses_the_current_rows_across_the_entire_component() {
+    let dir = fresh("permit-history");
+    let mut cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    // A second dispute links the pair to a third reporter at LATER. Only
+    // the third reporter has a fixed contribution. Permit 12 stays excluded.
+    let mut addition = cards["sites"]["2000002"][0]["records"][0].clone();
+    addition["row"] = json!(5);
+    addition["record"] = json!("permit 21");
+    addition["amount"] = json!("500.25");
+    let mut left = cards["sites"]["2000001"][0].clone();
+    left["known_from"] = json!(LATER);
+    left["disposed"] = Value::Null;
+    left["excluded_for"] = json!(["shared_permit"]);
+    left["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(addition.clone());
+    cards["sites"]["2000001"].as_array_mut().unwrap().push(left);
+    let mut middle = cards["sites"]["2000002"][0].clone();
+    middle["known_from"] = json!(LATER);
+    middle["records"].as_array_mut().unwrap().push(addition);
+    cards["sites"]["2000002"]
+        .as_array_mut()
+        .unwrap()
+        .push(middle);
+    let file = dir.0.join("chain.json");
+    std::fs::write(&file, to_canonical_bytes(&cards).unwrap()).unwrap();
+    let read_cases = |cut: &str| {
+        let opts = files(file.to_str().unwrap(), cut);
+        let mut args = vec!["set", "show", "remaining:hh:2000003", "--members"];
+        args.extend(opts.iter().map(String::as_str));
+        let (code, env) = fwaste("chain", &args);
+        assert_eq!(code, 0, "{}", why(&env));
+        env.result.unwrap()["state_evidence"]["permit_cases"].take()
+    };
+    let before = read_cases("2026-12-20T20:36:24Z");
+    assert_eq!(before["assignments"].as_array().unwrap().len(), 3);
+    assert!(!before.to_string().contains("2000001"));
+    let at = read_cases(LATER);
+    assert_eq!(at["source"], "tx.as187@fy2024");
+    assert_eq!(at["measured_on"], "2024-08-31");
+    assert_eq!(
+        at["attributed_bounds_st"],
+        json!({
+        "2000001":["1000","1500.25"],"2000002":["0","1000.25"],"2000003":["0","500"]})
+    );
+    assert!(!at.to_string().contains("permit 12"));
+    let rows = at["assignments"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    let ids = ["2000001", "2000002", "2000003"];
+    let mut found = std::collections::BTreeSet::new();
+    for choice in rows {
+        let a = choice["assigned_to"]["permit 20"].as_str();
+        let b = choice["assigned_to"]["permit 21"].as_str();
+        assert!(a.is_none_or(|s| ids[1..].contains(&s)));
+        assert!(b.is_none_or(|s| ids[..2].contains(&s)));
+        assert!(found.insert((a, b)));
+        for id in ids {
+            let whole = if id == ids[0] { 1000 } else { 0 } + if a == Some(id) { 500 } else { 0 };
+            let expected = if b == Some(id) {
+                format!("{}.25", whole + 500)
+            } else {
+                whole.to_string()
+            };
+            assert_eq!(choice["attributed_st"][id], expected);
+        }
+    }
+    assert_eq!(read_cases("2026-12-20T20:36:24Z"), before);
+}
+
+#[test]
 fn sites_without_a_comparable_figure_say_why() {
     let shared = evidence("shared", "remaining:hh:2000002", &["--members"], FIRST);
     assert_eq!(shared["status"], "not_comparable");
@@ -546,6 +670,60 @@ fn a_changed_incomplete_or_disallowed_state_file_is_never_read() {
         ("scope", "/scope", json!("bd-000"), corrupt),
         ("release", "/hh_sha256", json!("9".repeat(64)), corrupt),
         ("empty", "/sites/2000001", json!([]), corrupt),
+        (
+            "permit-header",
+            "/sites/2000001/0/records/1/row",
+            json!(1),
+            corrupt,
+        ),
+        (
+            "same-row",
+            "/sites/2000001/0/records/1/row",
+            json!(2),
+            corrupt,
+        ),
+        (
+            "same-permit",
+            "/sites/2000001/0/records/1/record",
+            json!("permit 11"),
+            corrupt,
+        ),
+        (
+            "split-amount",
+            "/sites/2000002/0/records/0/amount",
+            json!("499"),
+            corrupt,
+        ),
+        (
+            "split-date",
+            "/sites/2000002/0/records/0/measured_on",
+            json!("2024-08-30"),
+            corrupt,
+        ),
+        (
+            "split-permit",
+            "/sites/2000002/0/records/0/record",
+            json!("permit 21"),
+            corrupt,
+        ),
+        (
+            "split-unit",
+            "/sites/2000002/0/records/0/unit",
+            json!("cy"),
+            corrupt,
+        ),
+        (
+            "hidden-shared",
+            "/sites/2000003/0/excluded_for",
+            json!(["closed"]),
+            corrupt,
+        ),
+        (
+            "activity-reuse",
+            &format!("{last}/records/1/row"),
+            json!(3),
+            corrupt,
+        ),
         (
             "no-role-row",
             &format!("{last}/roles/0/row"),

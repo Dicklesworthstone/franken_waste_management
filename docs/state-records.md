@@ -106,6 +106,21 @@ source key, row number and reason for exclusion. Look up that key in
 is excluded, `records` contains all its rows and `excluded_for` says why
 there is no comparison.
 
+For a Texas site marked `shared_permit`, open the detailed set. The
+`permit_cases` field appears when two or more reporters could receive
+the same amount after applying the permit type filter. The site stays
+out of the benchmark. To inspect a case, start with each reporter's
+`fixed_st`, then credit each disputed permit once to the reporter under
+`assigned_to`. A null recipient leaves the permit unassigned. The
+reporter keys are HH numbers.
+
+`attributed_bounds_st` gives each reporter's range across those choices.
+Adding the upper ends can count the same permit twice. Use the joint
+totals in a single assignment instead. For large groups, `assignments`
+is null. The full choices still appear in `permits`. Keep each single
+match fixed and choose one of the listed candidates or none for every
+other permit. Each row cites the same release and measurement date.
+
 The separate `owner show` action uses the exact listing and its source files. It leaves out the
 capacity assumptions. `owner show` takes a site or a name. A name must match a printed name in full, apart from
 case, periods, commas, spacing and a final `Co` or `Company`. Longer names that contain it are listed

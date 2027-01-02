@@ -25,6 +25,8 @@ use fwaste_wire::site::{Card, Cards, Index, Listing, Place, Reporter, StateRecor
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod permits;
+
 /// Both sources are annual filings. A figure older than one reporting year is marked stale. Only `--max-age-days`
 /// turns that mark into a refusal.
 const REPORTING_YEAR_DAYS: i64 = 366;
@@ -101,6 +103,9 @@ pub(crate) fn load(bytes: &[u8], index: &Index) -> Result<Cards, RefCode> {
                 }
             }
         }
+    }
+    if !permits::valid_rows(&cards, index) {
+        return Err(bad);
     }
     Ok(cards)
 }
@@ -524,6 +529,13 @@ impl Study<'_> {
             });
             v["excluded_for"] = json!(card.excluded_for);
             v["records"] = json!(card.records);
+            if detail
+                && reporter.place.state == "TX"
+                && permits::shared(card)
+                && let Some(cases) = permits::cases(self, key, card)?
+            {
+                v["permit_cases"] = cases;
+            }
             return Ok((v, None));
         }
         let c = self.compare(key, reporter, card)?;
@@ -630,6 +642,16 @@ impl Study<'_> {
     ) -> Result<(Value, Option<Envelope>), CoreError> {
         let (v, comparison) = self.site(key, call.has("--members"))?;
         let Some(c) = comparison else {
+            if !call.has("--members")
+                && self.index.hh[key].place.state == "TX"
+                && self.known(key).last().is_some_and(permits::shared)
+            {
+                let id = format!("remaining:hh:{key}");
+                actions.push(self.inspect(
+                    &["set", "show", &id, "--members"],
+                    "Inspect the linked permits and check who could receive each reported amount.",
+                ));
+            }
             return Ok((v, None));
         };
         let id = format!("hh:{key}");
