@@ -186,3 +186,109 @@ def freeze(raw):
         raise
     except (ValueError, ArithmeticError, KeyError, TypeError, RecursionError) as exc:
         raise Refusal(531, 8, "Malformed pre-label markets or life intervals.", REBUILD) from exc
+
+
+def require_pin(raw, expected, role):
+    # The expected digest comes from the reviewer's archive, never from the file being opened.
+    if digest(raw) != expected:
+        raise Refusal(530, 8, role + " differs from the externally supplied pin.", REPLAY)
+
+
+def authorize(request, raw, receipt_pin, registered_by, as_of):
+    """Check the pre-release witness against the reviewer's earlier archive, without reading ranks."""
+    if not raw or not receipt_pin or not registered_by:
+        raise Refusal(216, 4, "The pre-label registration has no independent archive cut.", WITNESS)
+    require_pin(raw, receipt_pin, "Receipt")
+    receipt = wire.parse(raw)
+    fields(receipt, "format scope commitment predictions_sha256 author witness strength use authorized_at "
+           "witnessed_at valid_until", "the original receipt")
+    check(receipt["format"] == "fwaste.f3_receipt.v1" and pin(receipt["commitment"]) == request["commitment"],
+          "The frozen prediction commitment differs from the receipt.", REPLAY)
+    pin(receipt["predictions_sha256"])
+    if receipt["scope"] != request["scope"] or receipt["use"] != "regional_capacity_review":
+        raise Refusal(250, 7, "The receipt does not authorize this review and evidence class.",
+                      "Obtain the dated authorization for this release, class and review use.")
+    required = "synthetic" if request["scope"] == "synthetic" else "independently_witnessed_before"
+    witness = identifier(receipt["witness"])
+    if witness == identifier(receipt["author"]) or receipt["strength"] != required:
+        raise Refusal(216, 4, "The registration lacks the required separate witness.", WITNESS)
+    seen = instant(receipt["witnessed_at"])
+    if not request["cut"] <= seen <= instant(registered_by) <= instant(as_of):
+        raise Refusal(216, 4, "The witness is outside the trusted registration cut.", WITNESS)
+    if not instant(receipt["authorized_at"]) <= seen or instant(receipt["valid_until"]) < as_of:
+        raise Refusal(250, 7, "Authorization was late or expired.",
+                      "Supply authorization already in force at registration and still valid at review.")
+    return receipt
+
+
+def open_release(raw, expected, doc, receipt_pin, registered_by, as_of):
+    if not expected:
+        raise Refusal(253, 5, "No independent digest for the state release.",
+                      "Obtain the dated label file and its original digest from the release custodian.")
+    require_pin(raw, expected, "Label release")
+    release = wire.parse(raw)
+    fields(release, "format scope holdout receipt_sha256 source_snapshot lineage released_at "
+           "known_from fresh_until ranks", "the label release")
+    check(release["format"] == "fwaste.f3_labels.v1" and release["scope"] == doc["scope"]
+          and release["holdout"] == doc["holdout"] and release["receipt_sha256"] == receipt_pin,
+          "Labels belong to a different receipt, holdout or evidence class.", REPLAY)
+    published = instant(release["released_at"])
+    if published <= registered_by:
+        raise Refusal(216, 4, "Labels were already available by the trusted registration cut.", WITNESS)
+    if not (doc["holdout"]["period_end"] <= published[:10] and published <= instant(release["known_from"]) <= as_of):
+        raise Refusal(215, 3, "The state release was unavailable at the declared cut.", CLOCK)
+    if instant(release["fresh_until"]) < as_of:
+        raise Refusal(231, 4, "The label release was stale at review.",
+                      "Use a review cut covered by the authorized original release.")
+    source, root = pin(release["source_snapshot"]), pin(release["lineage"])
+    origins = [doc["eligibility_cell"]]
+    for row in doc["markets"]:
+        origins.extend(row["cells"].values())
+    if any(cell["snapshot"] == source or cell["lineage"] == root for cell in origins):
+        raise Refusal(251, 3, "Prediction and release share a snapshot or submission lineage.",
+                      "Use independent holdout evidence and retain all shared-source exclusions.")
+    check(isinstance(release["ranks"], list) and len(release["ranks"]) == f3.SIZE,
+          "Expected exactly 20 dated ranks.", REPLAY)
+    ranks = {}
+    for row in release["ranks"]:
+        fields(row, "market_id rank locator", "a capacity rank")
+        key = identifier(row["market_id"])
+        identifier(row["locator"])
+        rank = row["rank"]
+        check(key not in ranks and type(rank) is int and 0 <= rank < 2**32,
+              "Duplicate market or invalid state rank.", REPLAY)
+        ranks[key] = rank
+    check(sorted(ranks) == [row["market_id"] for row in doc["markets"]],
+          "The state release and prediction IDs do not match exactly.", REPLAY)
+    return release, ranks
+
+
+def join(predictions, receipt, read_labels, *, receipt_pin, registered_by, labels_pin, as_of):
+    """Open the separately retained release only after validating the trusted receipt."""
+    doc, request = freeze(predictions)
+    try:
+        authority = authorize(request, receipt, receipt_pin, registered_by, as_of)
+        release, ranks = open_release(read_labels(), labels_pin, doc, receipt_pin, registered_by, as_of)
+        normalized = dict(release, ranks=sorted(release["ranks"], key=lambda row: row["market_id"]))
+        markets = []
+        for row in doc["markets"]:
+            market_row = {k: row[k] for k in f3.FIELDS | {"twin_life"} if k != "holdout_scarcity_rank"}
+            market_row["holdout_scarcity_rank"] = ranks[row["market_id"]]
+            markets.append(market_row)
+        # Require the same basis, units, case rules and flag agreement as the independent reader.
+        f3.roster(canonical(markets))
+        binding = dict(format="fwaste.f3_join.v1", scope=doc["scope"], commitment=request["commitment"],
+                       predictions_sha256=request["predictions_sha256"], receipt_sha256=receipt_pin,
+                       original_prediction_bytes=request["predictions_sha256"] == authority["predictions_sha256"],
+                       registered_by=registered_by, witnessed_at=authority["witnessed_at"],
+                       witness_strength=authority["strength"], authorized_at=authority["authorized_at"],
+                       authority_expires=authority["valid_until"], holdout=doc["holdout"], cut=doc["cut"],
+                       released_at=release["released_at"], known_from=release["known_from"], as_of=as_of,
+                       labels_sha256=labels_pin, label_commitment=commitment("labels", normalized),
+                       joined_sha256=digest(canonical(markets)), markets=markets,
+                       publication_authorized=False, execution_authorized=False)
+        return doc, request, binding
+    except Refusal:
+        raise
+    except (ValueError, ArithmeticError, KeyError, TypeError, RecursionError) as exc:
+        raise Refusal(531, 8, "Malformed receipt or state release.", REPLAY) from exc

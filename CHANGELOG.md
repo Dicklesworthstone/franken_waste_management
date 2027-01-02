@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-228 · [Join the independently dated release](README.md#join-the-state-ranks) | Check the original receipt and its trusted cut before opening the labels. Match 20 exact IDs. Reject late permission, shared source lineage and swapped ranks even if the resulting scores would agree. |
 | Unreleased | 2027-01-01 UTC | BD-228 · [Freeze the regional predictions](README.md#freeze-the-regional-predictions) | Select the top 20 markets by exact tons before admitting ranks. Bind the source cells, geometry, intervals, typed empties, unmatched IDs and draw schedule independently of input order. Keep the local request separate from its witness. |
 | Unreleased | 2027-01-01 UTC | BD-230 · [Count every draw within the original budgets](README.md#replay-the-exact-bootstrap-diagnostic) | Group equal insertion choices, keep every occupied state in the count and verify each histogram against a separate enumeration. Check the limit between the two endpoints of a pair, even when their combined table is smaller. |
 | Unreleased | 2027-01-01 UTC | BD-140a · [Check both state adapters](README.md#check-the-dated-state-table) | Expose Michigan Table 4 and North Carolina survey inputs in the mirror. Check all 14 synthetic responses including a changed projection and a stale permit. Compare an isolated FY2025 transcription and mirror reply against independently reviewed cells. |

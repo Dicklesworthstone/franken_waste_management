@@ -3193,6 +3193,35 @@ intervals in years. An empty interval requires a reason. Use the exact site IDs
 for unmatched members. Neither missing support nor an unmatched site is zero
 capacity. The request cannot establish when an independent observer saw it.
 
+#### Join the state ranks
+
+The reviewer supplies two pins and two UTC cuts. Get `receipt_pin` and
+`registered_by` from an archive observed before the state release. Get
+`labels_pin` separately from the release custodian. Use the original
+`sha256:` digests, including any final newline in each file. Never compute
+the expected pins from the files under review.
+
+```bash
+set -o pipefail
+python3 -I -B tools/decision_checks/f3_review.py join "$predictions" \
+  --receipt "$receipt" --receipt-pin "$receipt_pin" --registered-by "$registered_by" \
+  --labels "$labels" --labels-pin "$labels_pin" --as-of "$review_cut" |
+  jq -ce '.result.result.markets' |
+  fwaste-mirror twin-f3-eval --markets /dev/stdin --compare-pairs
+```
+
+The receipt binds the pre-label commitment and the original input hash.
+Reordering the same predictions changes the file hash but preserves the
+commitment. The release must cite that receipt and supply a rank and source
+locator for each market. It must come after the trusted cut and be known and
+fresh at review. The reader compares evidence against the supplied archive.
+It cannot authenticate a custodian, timestamp its own registration or
+authorize publication.
+
+For synthetic examples of both file formats run
+`python3 -I -B tests/e2e/bd-228/archives.py MI receipt` and repeat with
+`labels`. Those records are for the generated example only.
+
 #### Check the dated state table
 
 Keep the state files and replies in a local T3 directory outside the checkout.
