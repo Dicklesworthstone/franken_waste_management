@@ -61,15 +61,21 @@ def distribution(n, errors, *, max_states=25_000, seconds=5):
 def _insert(n, operations, max_states, deadline):
     # (slots filled, same-ID pairs, errors, open endpoint copies) -> string count
     layer = {(0, 0, 0, 0): 1}
+    # All states with the same number of used slots have the same choices
+    # of positions for the next ID. Only the open endpoint affects errors.
+    choices = [
+        [(c, used + c, comb(c, 2), comb(used + c, c)) for c in range(n - used + 1)]
+        for used in range(n + 1)
+    ]
     for op in operations:
         following = Counter()
         for (used, duplicates, wrong, active), mass in layer.items():
             if monotonic() > deadline:
                 raise TimeoutError("exact tail unavailable within time budget")
-            for c in range(n - used + 1):
+            for c, total, extra, ways in choices[used]:
                 copies = c if op == "open" else active if op == "keep" else 0
-                key = used + c, duplicates + comb(c, 2), wrong + active * c, copies
-                following[key] += mass * comb(used + c, c)
+                key = total, duplicates + extra, wrong + active * c, copies
+                following[key] += mass * ways
                 if len(following) > max_states:
                     raise TimeoutError("exact tail unavailable within state budget")
         layer = following

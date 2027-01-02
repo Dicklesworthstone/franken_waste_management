@@ -6,6 +6,7 @@ from collections import Counter
 from itertools import combinations_with_replacement
 from math import comb, factorial, prod
 from pathlib import Path
+from time import monotonic
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap
@@ -37,6 +38,18 @@ def counted_layers(n, edges):
 
 
 class InsertionLimits(unittest.TestCase):
+    def test_twenty_slot_insertions_keep_every_shorter_draw_and_endpoint(self):
+        # Two IDs, one still open. A string with c copies of the open ID
+        # has exactly C(used, c) orders, even if all slots are the same ID.
+        layer = bootstrap._insert(20, ["single", "open"], 231, monotonic() + 5)
+        self.assertEqual(len(layer), 231)
+        for used in range(21):
+            for c in range(used + 1):
+                duplicates = comb(used - c, 2) + comb(c, 2)
+                self.assertEqual(layer[used, duplicates, 0, c], comb(used, c))
+        with self.assertRaisesRegex(TimeoutError, "state budget"):
+            bootstrap._insert(20, ["single", "open"], 230, monotonic() + 5)
+
     def test_four_matching_edges_with_equal_pairs_and_free_slots(self):
         # A ninth symbol stands for an unassigned slot. Enumerate labeled
         # counts directly, including four equal (1,1) and four (0,0) pairs.
