@@ -15,9 +15,8 @@
 //!   - beads by the §57 table ([`beads`]).
 //!
 //! A gate row without one of ADR-VER-08's classes, or blocking a milestone it cannot, is FWASTE-REF-540; every other
-//! finding is FWASTE-REF-541. Not checked here yet: more than one active revision per id, a conflicting duplicate
-//! formula, and a bead that depends on a later milestone's bead (the bead generator derives bead milestones;
-//! `planning/beads_gen/gen.py`).
+//! finding is FWASTE-REF-541, including multiple active revisions in Appendix K, conflicting duplicate Appendix D
+//! formulas, and §57 self-dependencies, cycles, or dependencies on a strictly later milestone (GATE-REG-01).
 //!
 //! The §51 rules: a row is `| Gate | § | Class | Rung | Pass | Fail → |`; a gate evaluated in parts has one row per
 //! arm (`GATE-DECIDE-01 (M0 arm)`). Its milestone is the one its gate's own definition states
@@ -39,6 +38,7 @@
 use std::collections::BTreeSet;
 
 mod bootstrap;
+mod integrity;
 pub(crate) mod scenarios;
 pub(crate) use bootstrap::ELIGIBLE as BOOTSTRAP_TASKS;
 
@@ -899,11 +899,14 @@ pub fn check(plan: &str) -> PlanReport {
         });
     }
     let ka = match appendix_k(plan) {
-        Ok(bullets) => bullets
-            .into_iter()
-            .filter(Bullet::is_row)
-            .map(|b| b.heading)
-            .collect(),
+        Ok(bullets) => {
+            integrity::check_appendix_k_revisions(&bullets, &mut findings);
+            bullets
+                .into_iter()
+                .filter(Bullet::is_row)
+                .map(|b| b.heading)
+                .collect()
+        }
         Err(e) => {
             findings.push(Finding {
                 arm: "register",
@@ -912,6 +915,8 @@ pub fn check(plan: &str) -> PlanReport {
             BTreeSet::new()
         }
     };
+    integrity::check_appendix_d_formulas(plan, &mut findings);
+    integrity::check_task_dependencies(plan, &register, &mut findings);
     let defined = Defined {
         refusals: fwaste_core::registry::REFUSALS
             .iter()

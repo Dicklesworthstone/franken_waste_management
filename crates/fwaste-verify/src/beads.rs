@@ -738,4 +738,20 @@ mod tests {
             assert!(e.contains(needle), "{line}: {e}");
         }
     }
+
+    #[test]
+    fn bd_002_never_borrows_bd_000s_gate_data_01() {
+        let bd002 = Bead {
+            id: "fw-94u.3".into(),
+            title: "BD-002 Federal at-risk mirror run".into(),
+            status: "closed".into(),
+            epic: false,
+            description: "## Done when (closing evidence)\nMirror run lands in the CAS and repeats weekly; the BD-000 manifest remains the GATE-DATA-01 record\n".into(),
+            close_reason: String::new(),
+            parent: None,
+            blockers: BTreeSet::new(),
+        };
+        let err = plans::requirements(&bd002, false).unwrap_err();
+        assert!(err.contains("weekly mirror run"), "{err}");
+    }
 }

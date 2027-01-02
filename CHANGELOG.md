@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-02 UTC | BD-008 · [Check the plan against itself](crates/fwaste-verify/src/plan/integrity.rs) | The plan check now reports an Appendix K case with a repeated row or revision, a formula defined twice in Appendix D, and a §57 task that depends on itself, on a cycle or on a later milestone. |
 | Unreleased | 2027-01-02 UTC | BD-020 · [Open a sealed world](README.md#open-a-sealed-world) | `fwaste-sealer` opens a synthetic world, keeps its true masses sealed and publishes only intervals drawn from them. Every published interval holds the truth it describes, rounding included. Opening a name that already holds other truth is refused, and an interrupted opening can resume. |
 | Unreleased | 2027-01-01 UTC | BD-233 · [Reopen a market decision](README.md#check-a-market-after-a-cap-miss) | Verify the actual mirror input and both cap outcomes against a witnessed roster and a dated state release. Recompute the 200 draws and output restrictions before checking an archived review by its external digest. Return a typed refusal for a withdrawn ranking. |
 | Unreleased | 2027-01-01 UTC | BD-047 · BD-233 · [Compare F3 triggers](README.md#compare-the-two-cap-policies) | Evaluate the same markets under the registered trigger and the narrower sensitivity. Require identical evidence apart from the outcome. Look up each market in the checked fallback before returning supported outputs. |

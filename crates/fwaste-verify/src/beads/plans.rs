@@ -55,7 +55,7 @@ pub(super) fn requirements(bead: &Bead, selected: bool) -> Result<Vec<Check>, St
             .into_iter()
             .map(Check::Ka)
             .collect()),
-        "BD-152" | "BD-136a" | "BD-026" | "BD-162" => Err(format!(
+        "BD-010a" | "BD-152" | "BD-136a" | "BD-026" | "BD-162" => Err(format!(
             "{id} needs the dated signed record and its authorized check (§57.71)"
         )),
         _ => {

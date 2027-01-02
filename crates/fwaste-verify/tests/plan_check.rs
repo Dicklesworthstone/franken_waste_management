@@ -371,6 +371,74 @@ fn each_planted_defect_is_reported() {
     assert_eq!(exit, 8, "{v}");
     assert_eq!(codes(&v), ["FWASTE-REF-541", "FWASTE-REF-540"], "{v}");
     assert_eq!(v["next_actions"].as_array().unwrap().len(), 2, "{v}");
+
+    // GATE-REG-01: multiple active revisions in Appendix K, conflicting duplicate formula in Appendix D,
+    // and §57 self-dependencies, non-bootstrap cycles, or backward milestone dependencies.
+    let dup_active_rev = text.replacen(
+        "- **KA-WST-04 rev 3**",
+        "- **KA-WST-04 rev 3** (planted). Conflicting active revision.\n- **KA-WST-04 rev 3**",
+        1,
+    );
+    assert_ne!(dup_active_rev, text);
+    let (exit, v) = run("duplicate-active-revision", &dup_active_rev);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
+    assert!(evidence(&v).contains("repeats revision heading"), "{v}");
+
+    let dup_ka_row = text.replacen(
+        "- **KA-WST-01**",
+        "- **KA-WST-01** (planted). Duplicate row.\n- **KA-WST-01**",
+        1,
+    );
+    assert_ne!(dup_ka_row, text);
+    let (exit, v) = run("duplicate-ka-row", &dup_ka_row);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
+    assert!(
+        evidence(&v).contains("defines KA-WST-01 more than once"),
+        "{v}"
+    );
+
+    let dup_formula = text.replacen(
+        "**D.2 Moisture basis",
+        "**D.2 Moisture basis (planted conflict).** w_dry = w_wet.\n**D.2 Moisture basis",
+        1,
+    );
+    assert_ne!(dup_formula, text);
+    let (exit, v) = run("duplicate-formula", &dup_formula);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
+    assert!(
+        evidence(&v).contains("conflicting duplicate formula D.2"),
+        "{v}"
+    );
+
+    let self_dep = with_row(&text, "| BD-060 |", |l| {
+        l.replacen("| BD-012, BD-015 |", "| BD-012, BD-060 |", 1)
+    });
+    let (exit, v) = run("self-dependency", &self_dep);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
+    assert!(evidence(&v).contains("BD-060 depends on itself"), "{v}");
+
+    let m1_cycle = with_row(&text, "| BD-060 |", |l| {
+        l.replacen("| BD-012, BD-015 |", "| BD-012, BD-061 |", 1)
+    });
+    let (exit, v) = run("non-bootstrap-cycle", &m1_cycle);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
+    assert!(evidence(&v).contains("dependency cycle"), "{v}");
+
+    let backward_ms = with_row(&text, "| BD-001 |", |l| {
+        l.replacen("| BD-000 |", "| BD-000, BD-036 |", 1)
+    });
+    let (exit, v) = run("backward-milestone-dependency", &backward_ms);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(codes(&v), ["FWASTE-REF-541"], "{v}");
+    assert!(
+        evidence(&v).contains("depends on later-milestone task BD-036"),
+        "{v}"
+    );
 }
 
 #[test]
