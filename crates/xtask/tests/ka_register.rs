@@ -193,7 +193,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 72));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 75));
     let mut executable = reg
         .rows()
         .iter()
@@ -273,7 +273,10 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-80",
             "KA-WST-81",
             "KA-WST-83",
+            "KA-WST-84",
+            "KA-WST-85",
             "KA-WST-86",
+            "KA-WST-90",
             "KA-WST-91",
             "KA-WST-92",
         ]
@@ -1161,10 +1164,10 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let inventory = reg.assignments_at(&root()).unwrap();
     assert_eq!(inventory["M1"]["base_numbers"], 76);
     assert_eq!(inventory["M1"]["cases"], 80);
-    assert_eq!(inventory["M1"]["declared"], 72);
+    assert_eq!(inventory["M1"]["declared"], 75);
     assert_eq!(
         inventory["M1"]["without_runner"].as_array().unwrap().len(),
-        8
+        5
     );
     assert_eq!(inventory["M1"]["without_module"], json!([]));
     assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");

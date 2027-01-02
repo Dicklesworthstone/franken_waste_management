@@ -1512,6 +1512,9 @@ text = [
   "**KA-WST-84** (ADJ-08). Two driver tokens and two qualification requirements: the cohort-only schedule is refused; the token schedule is admitted.",
 ]
 units = "driver tokens, qualifications"
+inputs = { driver_1 = "front_load", driver_2 = "roll_off", shift_1 = "roll_off", shift_2 = "front_load" }
+expected = { cohort_schedule = "FWASTE-REF-160", token_schedule = "admitted", shift_1_driver = "2", shift_2_driver = "1" }
+runner = "fwaste-gaterun ka run KA-WST-84"
 
 [[ka]]
 id = "KA-WST-85"
@@ -1525,6 +1528,9 @@ text = [
   "**KA-WST-85** (ADJ-10). Paired accounts with over-billing, under-billing and a disputed clause. Credits and refunds are netted; disputed amounts are not counted before resolution.",
 ]
 units = "monetary amounts, disputed claims"
+inputs = { under_billed_usd = "1200", over_billed_usd = "450", disputed_usd = "800" }
+expected = { net_usd = "750", disputed_usd = "800", disputed_as_cash = "FWASTE-REF-148", net_once_resolved_usd = "1550", one_sided_review = "FWASTE-REF-155" }
+runner = "fwaste-gaterun ka run KA-WST-85"
 
 [[ka]]
 id = "KA-WST-86"
@@ -1592,6 +1598,9 @@ text = [
   "**KA-WST-90** (IW-01). A route removal claimed by both pricing-churn and routing is counted once in the lift ledger. The second claimant gets FWASTE-REF-446.",
 ]
 units = "route removals, lift claims"
+inputs = { change = "remove:route-7", first_owner = "pricing:churn", second_owner = "routing:consolidation", usd_per_yr = "220000" }
+expected = { removals_counted = "1", ledger_usd_per_yr = "220000", owner = "pricing:churn", second_claim = "FWASTE-REF-446" }
+runner = "fwaste-gaterun ka run KA-WST-90"
 
 [[ka]]
 id = "KA-WST-91"

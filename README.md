@@ -244,8 +244,8 @@ gaps and how to build and verify the current edition.
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 72 have a
->   runner declaration, including the unresolved case 76. The other eight still need one.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 75 have a
+>   runner declaration, including the unresolved case 76. The other five still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -4511,7 +4511,7 @@ timeout -k 10 90 ka_select --value KA-WST-86 1
 timeout -k 10 90 ka_select --assignments
 ```
 
-For all 65 synthetic cases run `ka_select --synthetic`. Sixty-four agree with the
+For all 68 synthetic cases run `ka_select --synthetic`. Sixty-seven agree with the
 active answers. The valuation comparison below
 explains why case 41 yields exit 8. The failure retains all calculations in
 `answers`, including those that passed. Use `ka_select --synthetic KA-WST-05 4`
@@ -4538,11 +4538,13 @@ unrounded rates into the next cell. Compare 600,000 cubic yards with a nine-mont
 The timing remains indeterminate across these definitions. The site total cannot
 establish that a particular cell is ready for waste.
 
-Another 34 cases belong to crates that open at M1. Their arithmetic sits in `fwaste-core` until then:
+Another 37 cases belong to crates that open at M1. Their arithmetic sits in `fwaste-core` until then:
 [disposal, surveys and closure](crates/fwaste-core/src/disposal.rs) (07, 08, 16, 17, 19, 39, 67, 71, 72, 75),
 [landfill gas and leachate](crates/fwaste-core/src/gas.rs) (09 to 13),
 [fleet size, truck life and route removal](crates/fwaste-core/src/collect.rs) (20, 21, 25, 31, 83),
-[contracts, markets and the covenant](crates/fwaste-core/src/market.rs) (35, 36, 46 to 48, 51 to 53, 57) and the
+[contracts, markets and the covenant](crates/fwaste-core/src/market.rs) (35, 36, 46 to 48, 51 to 53, 57),
+[drivers and shifts](crates/fwaste-core/src/labor.rs) (84),
+[billing reviews and savings](crates/fwaste-core/src/recovery.rs) (85, 90) and the
 [gym's statistics and traps](crates/fwaste-core/src/gym_math.rs) (68 to 70, 73, 74).
 
 - Case 11 sizes a gas plant while two authorities disagree on the gas. The large plant earns
@@ -4554,6 +4556,9 @@ Another 34 cases belong to crates that open at M1. Their arithmetic sits in `fwa
   solved from case 51 and give all three of case 52's results exactly.
 - Case 57 puts one company's debt at 3.51 times EBITDA under US GAAP, over its 3.40 limit, and at
   3.30 times under IFRS. The contract says which applies.
+- Cases 84, 85 and 90 state rules and print no amounts, so their fixtures use made-up ones. In case 84 two
+  drivers hold one certificate each. A headcount cannot show that they cover both shifts, because one
+  driver might hold both certificates. Matching drivers to shifts can.
 
 - Case 25 has twelve routes of 8.64 hours. Pooled hours say one truck can go. Its two
   neighbors cannot absorb the work, but all eleven remaining routes on the ring can. Two

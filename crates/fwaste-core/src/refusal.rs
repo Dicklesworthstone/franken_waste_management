@@ -195,10 +195,18 @@ pub enum RefCode {
     Ref257,
     /// Hazardous determination or profile approval requested (BD-063; ADR-STREAM-06).
     Ref443,
+    /// A billing finding counted as cash before it settled (BD-071; INV-CUST-2).
+    Ref148,
+    /// A billing review that never looked for accounts billed too much (BD-071; ADR-CUST-01).
+    Ref155,
+    /// A headcount offered as a schedule where a shift needs a qualification (BD-076; ADR-LABOR-01).
+    Ref160,
+    /// A saving that another decision already owns (BD-071; IW-01).
+    Ref446,
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 90] = [
+    pub const ALL: [RefCode; 94] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -289,6 +297,10 @@ impl RefCode {
         RefCode::Ref256,
         RefCode::Ref257,
         RefCode::Ref443,
+        RefCode::Ref148,
+        RefCode::Ref155,
+        RefCode::Ref160,
+        RefCode::Ref446,
     ];
 
     /// The wording guards, in code order.
@@ -396,6 +408,10 @@ impl RefCode {
             RefCode::Ref256 => 256,
             RefCode::Ref257 => 257,
             RefCode::Ref443 => 443,
+            RefCode::Ref148 => 148,
+            RefCode::Ref155 => 155,
+            RefCode::Ref160 => 160,
+            RefCode::Ref446 => 446,
         }
     }
 
@@ -496,6 +512,10 @@ impl RefCode {
             RefCode::Ref256 => "FWASTE-REF-256",
             RefCode::Ref257 => "FWASTE-REF-257",
             RefCode::Ref443 => "FWASTE-REF-443",
+            RefCode::Ref148 => "FWASTE-REF-148",
+            RefCode::Ref155 => "FWASTE-REF-155",
+            RefCode::Ref160 => "FWASTE-REF-160",
+            RefCode::Ref446 => "FWASTE-REF-446",
         }
     }
 
@@ -622,7 +642,11 @@ impl RefCode {
             | RefCode::Ref254
             | RefCode::Ref256
             | RefCode::Ref257
-            | RefCode::Ref443 => registered_next(self.def()),
+            | RefCode::Ref443
+            | RefCode::Ref148
+            | RefCode::Ref155
+            | RefCode::Ref160
+            | RefCode::Ref446 => registered_next(self.def()),
         }
     }
 }

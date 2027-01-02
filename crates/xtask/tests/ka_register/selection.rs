@@ -15,7 +15,7 @@ fn the_synthetic_selector_measures_the_entire_non_ingest_set() {
     let disagreement = synthetic::run(&reg, None, &mut all).unwrap_err();
     assert_eq!(disagreement.code, RefCode::Ref531);
     assert!(disagreement.cause.contains("KA-WST-41 rev 2"));
-    assert_eq!(all.len(), 65);
+    assert_eq!(all.len(), 68);
     let mut ids = BTreeSet::new();
     for row in &all {
         let id = row["id"].as_str().unwrap();
@@ -49,7 +49,7 @@ fn the_synthetic_selector_measures_the_entire_non_ingest_set() {
         }
     }
     ids.extend(TWIN_IDS);
-    assert_eq!(ids.len(), 72);
+    assert_eq!(ids.len(), 75);
     assert_eq!(
         ids,
         reg.rows()

@@ -5,6 +5,8 @@
 //! - [`geo`]: recorded haul paths over one travel snapshot, what they cost and what stops them (BD-039).
 //! - [`route`]: commercial payload and the two-account schedule behind the BD-239 replay.
 //! - [`transfer`]: haul-cost screens and the queue controls behind KA-WST-26..29 and 49.
+//! - [`labor`]: which driver can take which shift. [`recovery`]: what a billing review collected, net, and one owner
+//!   for each saving.
 //! - [`claim`]: claims with evidence classes, orthogonal knowledge status, quantity sets with fusion rules,
 //!   observation lineage and verification levels (BD-013).
 //! - [`ids`]: typed identifiers.
@@ -30,9 +32,11 @@ pub mod gates;
 pub mod geo;
 pub mod gym_math;
 pub mod ids;
+pub mod labor;
 pub mod market;
 pub mod money;
 pub mod ratio;
+pub mod recovery;
 pub mod refusal;
 pub mod registry;
 pub mod rights;

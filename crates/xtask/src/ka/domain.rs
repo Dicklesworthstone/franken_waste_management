@@ -1,8 +1,10 @@
 //! Cases whose crates open at M1: disposal and closure (KA-WST-07, 08, 16, 17, 19, 67, 71, 72, 75), [`gas`] and
 //! leachate (09..13), fleet and route removal (20, 21, 25, 31, 83), the recycling plant's balance (39), contracts,
-//! markets and the covenant (35, 36, 46..48, 51..53, 57: [`business`]) and the gym's statistics and traps (68..70, 73,
-//! 74). Each reads its locked inputs, runs the `fwaste-core` function and compares every declared answer. Cases
-//! 04..06 and 22..24 run from `airspace`, `value` and `route`.
+//! markets and the covenant (35, 36, 46..48, 51..53, 57: [`business`]), drivers, billing reviews and savings (84, 85,
+//! 90: [`accounts`]) and the gym's statistics and traps (68..70, 73, 74). Each reads its locked inputs, runs the
+//! `fwaste-core` function and compares every declared answer. Cases 04..06 and 22..24 run from `airspace`, `value`
+//! and `route`.
+mod accounts;
 mod business;
 mod gas;
 
@@ -23,7 +25,7 @@ use fwaste_core::{CoreError, CoreResult, Ratio, Rounding};
 use serde_json::{Value, json};
 use std::str::FromStr;
 
-pub const DOMAIN_IDS: [&str; 34] = [
+pub const DOMAIN_IDS: [&str; 37] = [
     "KA-WST-07",
     "KA-WST-08",
     "KA-WST-09",
@@ -58,6 +60,9 @@ pub const DOMAIN_IDS: [&str; 34] = [
     "KA-WST-74",
     "KA-WST-75",
     "KA-WST-83",
+    "KA-WST-84",
+    "KA-WST-85",
+    "KA-WST-90",
 ];
 
 impl Register {
@@ -135,6 +140,9 @@ fn evaluate(f: Fixture<'_>) -> CoreResult<Value> {
         ("KA-WST-74", 1) => airspace_burn(f),
         ("KA-WST-75", 1) => business::stale_figure(f),
         ("KA-WST-83", 1) => bridge_detour(f),
+        ("KA-WST-84", 1) => accounts::drivers_and_shifts(f),
+        ("KA-WST-85", 1) => accounts::billing_review(f),
+        ("KA-WST-90", 1) => accounts::one_saving(f),
         (id, revision) => Err(inconsistent(format!("no evaluator for {id} rev {revision}")).into()),
     }
 }
