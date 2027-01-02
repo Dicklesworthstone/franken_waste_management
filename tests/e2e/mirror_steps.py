@@ -10,10 +10,10 @@ import harness
 
 
 def run_step(run, step, command, *, bead, expected=0, refusal=None, source=None, cause=None,
-             mirror=True, inventory=None, timeout=900, evidence=None, originals=None, as_of=None):
+             mirror=True, inventory=None, timeout=900, evidence=None, originals=None, as_of=None, input_bytes=None):
     argv = list(map(str, command))
     start = time.monotonic()
-    code, out, _, expired = harness.run(argv, timeout)
+    code, out, _, expired = harness.run(argv, timeout, input_bytes=input_bytes)
     elapsed = int((time.monotonic() - start) * 1000)
     if originals is not None:
         require(step not in originals, f"duplicate step {step}")

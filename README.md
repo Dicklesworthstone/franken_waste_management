@@ -1679,6 +1679,42 @@ the Rust tests when `FWASTE_BD001_WORK` names a new directory. The separate
 `tests/e2e/bd-002/run.sh` checks the bootstrap manifest and a synthetic revision
 test. It provides no evidence of a weekly collection.
 
+### Restore two observations of the same URL
+
+Use a pinned counts directory from the [later capture](#capture-a-later-release-and-reopen-both-dates).
+Set `counts_dir` to the directory, `counts_pin` to the saved SHA-256 of its
+`observation.json` and `FWASTE_MIRROR` to the absolute path of the installed
+mirror. Choose a fresh work directory under the private data root.
+
+```bash
+umask 077
+export FWASTE_BD200_WORK=data/two-counts
+bash tests/e2e/bd-200/run.sh --observation "$counts_dir" "$counts_pin"
+```
+
+The drill interrupts the later import before the last response. The original
+21 counts must still be readable. After the retry and restore, the mirror must
+return all 42. The drill reads every body and checks the URL, record ID and
+capture time. Two filings can have identical bytes. Using the later read
+receipt with the earlier citation must return FWASTE-REF-531.
+
+To check the later citation yourself, use the same working directory and
+relative file names as the original read. The receipt records its output path.
+
+```bash
+work=$FWASTE_BD200_WORK
+cut=$(jq -er .result.as_known_at "$work/series-2.read")
+page=$(jq -er .result.written_to "$work/series-2.read")
+"$FWASTE_MIRROR" snapshots --store "$work/both-restored" --as-known-at "$cut" |
+  python3 -I -B tools/week1_capture/admission.py --series counts \
+    --observation "$counts_dir" "$counts_pin" --page "$work/series-2.page" \
+    --read-receipt "$work/series-2.read" --compare "$page"
+```
+
+The same reader accepts `--series ghgrp`, `lmop` or `echo`. Supply the full
+history using one `--observation DIR SHA256` per later release, oldest first.
+Keep the read envelopes, headers and all restored stores private.
+
 ### Capture a later release and reopen both dates
 
 The [BD-002 operator replay](tests/e2e/bd-002/refresh.py) uses a new private

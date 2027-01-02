@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-200 · BD-002 · [Restore two observations](README.md#restore-two-observations-of-the-same-url) | Keep the first release readable through a partial import. Check every restored count and tie each native read to the cited capture, even when two releases have identical bodies. |
 | Unreleased | 2026-12-31 UTC | BD-037 · BD-038 · [Check the returned steps](tests/e2e/test_step_log.py) | Run the source, pilot, forecast and calibration checks on Python 3.9 as well. Require all original responses in order and verify every digest before writing any capture. |
 | Unreleased | 2026-12-31 UTC | BD-039 · [Check all seven diagnostic commands](docs/haul-paths.md#check-it) | Recalculate the airspace, road and catchment results with exact fractions. Check the original bytes and commands for all 263 steps on the worker, on return and in the offline verifier. |
 | Unreleased | 2026-12-31 UTC | BD-039 · [Honor recorded haul capacity](docs/haul-paths.md) | Keep a path with zero daily capacity out of delivered prices and competing offers. Show all reasons it stopped, retain loaded drive time and compare like services at each origin. |

@@ -298,7 +298,7 @@ def recover_counts(call, work, rows):
     return receipt["manifest_digest"]
 
 
-def replay(work, binary, counts_only, drill, *, transport=False):
+def replay(work, binary, counts_only, drill, *, transport=False, observation=None):
     run = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
     require(run.strip(), "missing run id")
     work.mkdir(mode=0o700)
@@ -315,6 +315,8 @@ def replay(work, binary, counts_only, drill, *, transport=False):
     require(next(iter(archives)) == COUNTS and stamps == sorted(stamps), "incorrect capture order")
 
     def call(step, verb, *args, store=None, **options):
+        if options.get("mirror") is False:
+            return run_step(run, step, [verb, *args], bead=bead, **options)
         location = [] if verb == "restore-drill" else ["--store", store or root]
         return run_step(run, step, [binary, verb, *location, *args], bead=bead, **options)
 
@@ -365,7 +367,9 @@ def replay(work, binary, counts_only, drill, *, transport=False):
     if drill:
         sys.path.insert(0, str(ROOT / "tests/e2e/bd-200"))
         import outage
-        outage.exercise(call, work, expected, manifest, read_page)
+        restored = outage.exercise(call, work, expected, manifest, read_page, observation)
+        if restored is not None:
+            receipt["restored_series"] = restored
         receipt["faults_in_separate_store"] = True
     receipt.update(run_id=run, counts_backup_manifest=manifest, archives=inventory["archives"])
     with (work / "receipt.json").open("xb") as output:
@@ -389,17 +393,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path, help="new private output directory")
     parser.add_argument("--binary", default="fwaste-mirror")
+    parser.add_argument("--observation", nargs=2, metavar=("DIR", "SHA256"),
+                        help="also restore a later complete GHGRP count capture during --recovery-drill")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--counts-only", action="store_true", help="small trial with the GHGRP count archive")
     mode.add_argument("--recovery-drill", action="store_true", help="run BD-200 on the GHGRP count archive")
     mode.add_argument("--transport-only", action="store_true",
                       help="reconcile all public BD-000 archives without running later site analyses")
     options = parser.parse_args()
+    if options.observation and not options.recovery_drill:
+        parser.error("--observation requires --recovery-drill")
     try:
         if options.transport_only:
             binary = os.environ.get("FWASTE_MIRROR", options.binary)
             sys.exit(payload.run(lambda: transport_proof(options.work, binary)))
-        replay(options.work, options.binary, options.counts_only or options.recovery_drill, options.recovery_drill)
+        replay(options.work, options.binary, options.counts_only or options.recovery_drill, options.recovery_drill,
+               observation=options.observation)
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
-        print(f"BD-001 admission failed: {error}. Check the capture and use a new directory.", file=sys.stderr)
+        task = "BD-200" if options.recovery_drill else "BD-001"
+        print(f"{task} admission failed: {error}. Check the capture and use a new directory.", file=sys.stderr)
         sys.exit(8)

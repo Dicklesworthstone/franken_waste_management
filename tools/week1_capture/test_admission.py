@@ -52,6 +52,48 @@ class Admission(unittest.TestCase):
         self.assertNotIn(b"example.org", admission.canonical(receipt))
         self.assertNotIn(b"content-length", admission.canonical(receipt))
 
+    def test_same_bytes_require_the_record_and_time_of_the_chosen_release(self):
+        later = "2026-12-02T13:14:15Z"
+        response = self.record | dict(record_id="<urn:uuid:3>", date="2026-12-02T13:11:00Z")
+        new = admission.snapshot("epa.sample-fetch", "epa.sample", response, later, refresh_pin="b" * 64)
+        rows = [self.one, new]
+        self.assertEqual(self.one["cas_digest"], new["cas_digest"])
+        page = dict(url=response["url"], captured_at=response["date"], sha256=response["sha256"])
+        self.assertEqual(admission.locate(rows, page | {"record_id": response["record_id"]}), new)
+        for changes in ({}, {"record_id": self.record["record_id"]},
+                        {"record_id": response["record_id"], "captured_at": later}):
+            with self.subTest(changes=changes), self.assertRaises(payload.Refusal) as rejected:
+                admission.locate(rows, page | changes)
+            self.assertEqual(rejected.exception.code, 531)
+            self.assertTrue(rejected.exception.remedy)
+
+    def test_native_read_matches_record_clock_and_destination_even_when_bytes_match(self):
+        peer = self.snapshot(record_id="<urn:uuid:3>", date=self.cut)
+        self.assertEqual(peer["cas_digest"], self.one["cas_digest"])
+        present = dict(snapshot=self.one, byte_len=3, written_to="original.bin", as_known_at=self.cut)
+        path = Path("original.bin")
+        admission.verify_read(present, self.one, self.cut, path)
+        admission.verify_read(present | {"written_to": None}, self.one, self.cut)
+        for change in (dict(snapshot=peer), dict(written_to="different.bin"), dict(written_to=None),
+                       dict(byte_len=3.0), dict(as_known_at=self.record["date"]), dict(unexpected=1)):
+            with self.subTest(field=list(change)), self.assertRaises(payload.Refusal) as rejected:
+                admission.verify_read(present | change, self.one, self.cut, path)
+            self.assertEqual(rejected.exception.code, 531)
+            self.assertTrue(rejected.exception.remedy)
+
+    def test_compare_read_bytes_across_chunk_boundaries(self):
+        for size in (1, (1 << 20) - 1, 1 << 20, (1 << 20) + 1):
+            body = b"x" * (size - 1) + b"y"
+            row = self.snapshot(bytes=size, body=body, sha256=hashlib.sha256(body).hexdigest())
+            admission.check_body(row, io.BytesIO(body))
+            for wrong in (body[:-1], body + b"\n", body[:-1] + b"z"):
+                stream = io.BytesIO(wrong)
+                with self.subTest(size=size, length=len(wrong)), self.assertRaises(payload.Refusal) as rejected:
+                    admission.check_body(row, stream)
+                self.assertEqual(rejected.exception.code, 530)
+                self.assertTrue(rejected.exception.remedy)
+                self.assertLessEqual(stream.tell(), size + 1)
+
     def test_full_metadata_is_bound_even_when_the_native_id_would_be_unchanged(self):
         for field in self.one:
             value = self.one[field]
