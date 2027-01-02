@@ -27,12 +27,14 @@ import texas_source
 import transfer
 from federal_mirror import FilingStore
 
+QUARANTINE = {"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
+              "why": "Quarantine the run and check the original bundle."}
+
 
 def mismatch(name, digest):
     print(json.dumps({"case": name, "observed_sha256": digest,
                       "refusals": [{"code": "FWASTE-REF-530"}],
-                      "next_actions": [{"kind": "cmd", "argv": ["fwaste-verify", "bundle"],
-                                        "why": "Quarantine the run and check the original bundle."}]}))
+                      "next_actions": [QUARANTINE]}))
     return 8
 
 
@@ -85,6 +87,47 @@ def payload(name, result, *, point=False):
         event["next_actions"] = [{"kind": "human", "argv": [],
                                   "why": "Omit --point and compare the dated source members."}]
     return json.dumps(event, sort_keys=True)
+
+
+def checked_bootstrap(expected, *, wire):
+    """Pin the original diagnostic bytes, with or without an envelope."""
+    report = dict(case="bootstrap", diagnostic_only=True)
+    try:
+        law = bootstrap.challenge()
+    except (TimeoutError, ArithmeticError, ValueError) as exc:
+        # A budget stop has no mass or digest to compare.
+        action = dict(kind="human", argv=[], why="Keep the 200 draws. Check the original rankings and "
+                      "repeat the diagnostic within the five-second and 25,000-state limits.")
+        code, cause = "FWASTE-REF-531", str(exc)
+        if not wire:
+            print(json.dumps(dict(report, unavailable=cause, refusals=[dict(code=code, why=cause)],
+                                  next_actions=[action]), sort_keys=True))
+            return 8
+    else:
+        output = payload("bootstrap", law)
+        observed = hashlib.sha256((output + "\n").encode()).hexdigest()
+        if not wire:
+            if observed != expected:
+                return mismatch("bootstrap", observed)
+            print(output)
+            return 0
+        report["observed_sha256"] = observed
+        if observed == expected:
+            report["result"] = law
+            code = None
+        else:
+            code, cause, action = "FWASTE-REF-530", "bootstrap digest mismatch", QUARANTINE
+
+    status = 8 if code else 0
+    refusal = [dict(code=code, exit=status, cause=cause, evidence=[], next=action,
+                    retry="after_input_change")] if code else []
+    reply = dict(fmt="FMT-ENV-1", verb="reference.bootstrap", ok=status == 0, exit=status,
+                 world="sim", as_of="2026-12-02T00:00:00Z", determinism="bitwise",
+                 principal=None, mandate=None, plan_digest=None, receipts=[],
+                 result=dict(kind="report", **report), refusals=refusal,
+                 next_actions=[action] if code else [], no_claim=dict.fromkeys(e124.FLAGS, False))
+    print(json.dumps(reply, sort_keys=True, separators=(",", ":")))
+    return status
 
 
 def emit(name, result, *, point=False, expected=None):
@@ -213,8 +256,12 @@ def main():
     parser.add_argument("--observed", action="append", default=[], metavar="ID=INTEGER",
                         help="condition a verified measurement report on one or two readings")
     parser.add_argument("--expected-sha256", help="compare a stored diagnostic by content digest")
+    parser.add_argument("--wire", action="store_true",
+                        help="wrap a pinned bootstrap diagnostic in an FMT-ENV-1 simulation reply")
     args = parser.parse_args()
     name = args.case
+    if args.wire and (name != "bootstrap" or args.expected_sha256 is None):
+        parser.error("--wire requires bootstrap and --expected-sha256")
     if args.near:
         if name != "national":
             parser.error("--near requires national")
@@ -351,6 +398,8 @@ def main():
         parser.error("only one input may come from stdin")
     if name == "transfer":
         return transfer_report(args.report, args.as_of, args.expected_sha256)
+    if name == "bootstrap" and args.expected_sha256 is not None:
+        return checked_bootstrap(args.expected_sha256, wire=args.wire)
     filings = args.warc or california.EPA
     if args.hh_store is not None:
         filings = FilingStore(args.hh_store, args.pages, args.mirror_binary or "fwaste-mirror", args.as_of)

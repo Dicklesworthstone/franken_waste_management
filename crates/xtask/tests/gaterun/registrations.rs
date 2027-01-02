@@ -156,6 +156,7 @@ fn a_plan_shows_each_registered_step_and_approval_cannot_survive_a_shorter_run()
         ),
         ("bd-239", "tests/e2e/bd-239/replay.py", "GATE-ROUTE-01", 7),
         ("bd-238", "tests/e2e/bd-238/replay.py", "GATE-DECIDE-01", 74),
+        ("bd-230", "tests/e2e/bd-230/replay.py", "GATE-TWIN-01", 3),
     ];
     let d = scratch("proposals");
     let (repo, home) = (d.join("repo"), d.join("home"));

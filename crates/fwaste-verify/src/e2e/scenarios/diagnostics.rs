@@ -3,6 +3,7 @@
 //! with exact fractions. Include its commitments so a changed result cannot be
 //! made valid by changing the digest in the step log. The installed test
 //! separately recalculates the complete file before comparing any CLI output.
+use super::Answer;
 use serde_json::{Value, json};
 
 pub(super) const INPUTS: &[&str] = &[
@@ -35,11 +36,6 @@ const SHOW: &str = "geo snapshot show roads-2026-06";
 const LIST: &str = "geo snapshot list";
 const DRIVE: &str = "geo time --from cell-17 --to";
 const CATCH: &str = "market catchment show";
-
-pub(in crate::e2e) struct Answer {
-    pub(in crate::e2e) step: Value,
-    pub(in crate::e2e) digest: String,
-}
 
 fn cmd(argv: &str, why: &str) -> Value {
     let words: Vec<&str> = argv.split_ascii_whitespace().collect();

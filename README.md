@@ -197,8 +197,8 @@ gaps and how to build and verify the current edition.
 >   `result.scenario_commands` lists the assignments.
 >   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
 >   [BD-039](docs/haul-paths.md#check-it), [BD-200](#verify-the-december-outage-drill), BD-202,
->   BD-203 and BD-238 through BD-241 have compiled step inventories. Run
->   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 36 remaining scenarios.
+>   BD-203, [BD-230](#replay-the-exact-bootstrap-diagnostic) and BD-238 through BD-241 have compiled step inventories. Run
+>   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 35 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
@@ -3170,6 +3170,31 @@ The diagnostic counts all 20²⁰ ordered samples in each case. It counts market
 separately, then interleaves their draws with those of the affected markets. A second calculation
 enumerates how many times each market appears and checks every pair of counts (distinct-market
 comparisons and errors). The registered F3 evaluation still uses 200 draws.
+
+#### Replay the exact bootstrap diagnostic
+
+The fixed comparison counts the draws whose error rate exceeds 5%. With four disjoint
+pairs, about 4.90% of the draws exceed that limit. With a shared market, about 10.92%
+do. The reader checks both integer counts and the first error rate that reaches 95%
+of the draws.
+
+```bash
+bash tests/e2e/bd-230/run.sh --registration
+bash tests/e2e/bd-230/run.sh --registered
+```
+
+The first command prints the proposed entry for the runner. The second runs the
+calculation, supplies a wrong digest and repeats the original check. The three expected
+exits are 0, 8 with `FWASTE-REF-530`, and 0. The `--wire` option on
+`tools/decision_checks/check.py bootstrap` wraps the result for the verifier.
+Its `--expected-sha256` is the digest of the original plain report with its final
+newline. If a calculation reaches its five-second or 25,000-state limit, keep the
+registered decision and repeat the diagnostic within the same limits.
+
+Under `fwaste-gaterun e2e bd-230`, the runner checks the captured replies. The
+offline reader can reconstruct the same bytes from market blocks and check the
+signed log. Closure also requires the approved BD-012 core record. This exercise
+uses synthetic rankings. It cannot establish field coverage or qualify the F3 gate.
 
 The Texas example uses the retained public comparison and counts distinct disagreements touched by equal-cost reviews.
 Its cover certificate does not say which source is right. The E124 example gives deterministic regret

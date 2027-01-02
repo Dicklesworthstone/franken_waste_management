@@ -8,6 +8,7 @@ use fwaste_wire::canonical::from_strict_json;
 use serde_json::{Value, json};
 
 pub(super) mod atlas;
+pub(super) mod bootstrap;
 pub(super) mod calibration;
 pub(super) mod diagnostics;
 pub(super) mod forecast;
@@ -20,6 +21,13 @@ pub(super) mod site;
 pub(super) mod source;
 pub(super) mod trace;
 pub(super) mod twin;
+
+/// Reproducible public response commitment, also checkable when the private
+/// capture directory is no longer mounted alongside the signed log.
+pub(super) struct Answer {
+    pub(super) step: Value,
+    pub(super) digest: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Scenario {
@@ -211,6 +219,14 @@ pub(crate) static REVIEWED: &[Scenario] = &[
         ],
     },
     Scenario {
+        task: "BD-230",
+        command: "e2e:bd-230",
+        gate: "GATE-TWIN-01",
+        milestone: "M1",
+        inputs: bootstrap::INPUTS,
+        prerequisites: &[("BD-012", "GATE-CORE-01")],
+    },
+    Scenario {
         task: "BD-238",
         command: "e2e:bd-238",
         gate: "GATE-DECIDE-01",
@@ -289,7 +305,7 @@ pub fn check_selection(
         "BD-001" => mirror::ARGV.to_vec(),
         "BD-018" => vec!["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
         // The standalone modes also accept operator-selected inputs or seeds.
-        "BD-016" | "BD-039" | "BD-200" => vec!["bash", script.as_str(), "--registered"],
+        "BD-016" | "BD-039" | "BD-200" | "BD-230" => vec!["bash", script.as_str(), "--registered"],
         _ => vec!["bash", script.as_str()],
     };
     if gate != spec.gate || milestone != spec.milestone || argv != launch || inputs != spec.inputs {
@@ -332,6 +348,10 @@ impl Scenario {
                 .map(|row| row.step)
                 .collect(),
             "BD-200" => outage::steps(),
+            "BD-230" => bootstrap::inventory()?
+                .into_iter()
+                .map(|row| row.step)
+                .collect(),
             "BD-016" | "BD-202" => forecast::steps(self.task)?,
             "BD-240" => site::steps(),
             "BD-241" => atlas::steps(),

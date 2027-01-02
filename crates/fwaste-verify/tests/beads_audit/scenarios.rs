@@ -62,6 +62,7 @@ impl Case {
             "BD-018" => &[("BD-015", "GATE-LEDGER-01"), ("BD-000", "GATE-DATA-01")],
             "BD-240" => &[("BD-030", "GATE-SURF-01")],
             "BD-241" => &[("BD-011", "GATE-CORE-03")],
+            "BD-230" => &[("BD-012", "GATE-CORE-01")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
             "BD-239" => &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
             "BD-027" => &[
@@ -103,7 +104,7 @@ impl Case {
             ));
             commands.push("e2e:bd-001".into());
         }
-        if deps.len() == 1 {
+        if deps.len() == 1 && deps[0].1 != "GATE-CORE-01" {
             // A single prerequisite still needs a trusted, unrelated record for the swap test.
             commands.push("gate:GATE-CORE-01".into());
         }
@@ -319,6 +320,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-043", "KA-WST-76"),
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),
+        ("BD-230", "e2e:bd-230"),
         ("BD-238", "e2e:bd-238"),
         ("BD-239", "e2e:bd-239"),
         ("BD-240", "e2e:bd-240"),
@@ -564,6 +566,44 @@ fn the_archive_record_needs_the_selected_mirror_and_a_complete_reconciliation() 
     stale[1]["command"] = json!("fwaste-mirror snapshots --store other");
     refused(
         c.run("other-store", &c.log(&stale), &c.prerequisites, true),
+        "step 2",
+    );
+}
+
+#[test]
+fn exact_bootstrap_requires_its_own_calculation_refusal_recovery_and_core_record() {
+    let mut c = Case::new("tests/e2e/bd-230/replay.py");
+    // Original reply digests from the Python registered run. The verifier
+    // reconstructs the answers from market blocks, without these constants.
+    let success = "sha256:a90c4cafca5477a4b155961e44b4449b0ab9da1bf7a461f88743776f27c16148";
+    let refusal = "sha256:639eade67392419d79651dfada29e303bbf292588a31505bf30dbab3431317b3";
+    assert_eq!(c.steps.len(), 3);
+    for (step, pin) in c.steps.iter_mut().zip([success, refusal, success]) {
+        step["envelope_digest"] = json!(pin);
+    }
+    let log = c.log(&c.steps);
+    let (exit, outcome) = c.run("full-law", &log, &c.prerequisites, true);
+    assert_eq!(exit, 0, "{outcome:?}");
+    assert_eq!(c.inspect_record("full-law").0, 0);
+    assert_eq!(c.check_record("full-law").0, 0);
+    refused(c.run("no-core", &log, &[], true), "BD-012");
+    for i in 0..3 {
+        let mut changed = c.steps.clone();
+        changed[i]["envelope_digest"] = json!(if i == 1 { success } else { refusal });
+        let name = format!("another-law-{i}");
+        refused(
+            c.run(&name, &c.log(&changed), &c.prerequisites, true),
+            "BD-230 bootstrap calculation",
+        );
+        for (exit, env) in [c.inspect_record(&name), c.check_record(&name)] {
+            assert_eq!(exit, 8, "{env:?}");
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+        }
+    }
+    let mut repeated = c.steps.clone();
+    repeated[1] = c.steps[0].clone();
+    refused(
+        c.run("replace-refusal", &c.log(&repeated), &c.prerequisites, true),
         "step 2",
     );
 }
