@@ -2707,6 +2707,18 @@ dump and loses $62.6667. A 09:39 gate close prevents either order from unloading
 `early --require-lift` returns FWASTE-REF-815 and exit 7. The mandatory route remains feasible.
 The two controls change only body volume or the internal transfer price.
 
+Open the lift example in a local [site build](web/). Move the mandatory
+load from 8.850 to 8.851 st. The extra 0.001 st matters because a full truck has to
+unload before it can take the lift. Compare the extra paid minutes with the time left
+before the gate closes. The internal transfer price cancels when measuring contribution
+for the business as a whole.
+
+The browser and the [Rust schedule test](crates/fwaste-core/tests/commercial_day.rs)
+use the [same trip calculation](crates/fwaste-core/src/route.rs). The native replay
+also checks [471 variations](tests/e2e/bd-239/variations.py) against an independent
+enumeration. These include the minute on either side of a gate change and loads
+one thousandth of a short ton apart.
+
 The reference emits six ordered steps. `--registration` prints the proposed seven-step
 `e2e:bd-239` run, including the expected refusal. The full run needs Rust for step seven.
 It replays all 20 feasible alternatives in separate journals, including those the hauler

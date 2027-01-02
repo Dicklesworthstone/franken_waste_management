@@ -3109,6 +3109,122 @@ button.tag[aria-pressed="true"] {
   }
 }
 
+/* The paid stop. Compare both days on the same clock. */
+#fig-paid-stop {
+  font-variant-numeric: tabular-nums;
+}
+#fig-paid-stop .range output {
+  white-space: nowrap;
+}
+.stop-settings, .stop-track p:first-child, .stop-axis, .stop-key {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+}
+.stop-settings, .stop-all, [data-stop-detail], .stop-tracks {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--soft);
+}
+.stop-settings details {
+  flex: 1 1 14rem;
+}
+.stop-settings fieldset, .stop-all ul {
+  margin-top: 1rem;
+}
+.stop-all summary, .stop-settings summary, .stop-settings button {
+  color: var(--chapter);
+  cursor: pointer;
+  font-weight: 600;
+}
+.stop-settings summary, .stop-all summary {
+  padding-block: 0.6rem;
+}
+.stop-settings button {
+  border: 1px solid var(--line-2);
+  border-radius: 2rem;
+  padding: 0.6rem 1.1rem;
+}
+.stop-settings button:hover {
+  border-color: currentColor;
+}
+[data-stop-detail] b, .stop-track b, .stop-all b {
+  color: white;
+}
+[data-stop-detail] p + p {
+  margin-top: 0.3rem;
+}
+.stop-track + .stop-track {
+  margin-top: 1.15rem;
+}
+.stop-strip {
+  position: relative;
+  display: flex;
+  height: 1.4rem;
+  margin-block: 0.5rem;
+  border-radius: 0.25rem;
+  background: var(--line);
+}
+.stop-strip em {
+  position: absolute;
+  top: -0.26rem;
+  bottom: -0.26rem;
+  border-left: 2px dashed white;
+  filter: drop-shadow(0 0 2px #000);
+}
+.stop-strip i {
+  background: var(--phase);
+  box-shadow: inset 1px 0 0 #0006;
+}
+.stop-strip i:first-child {
+  border-radius: 0.25rem 0 0 0.25rem;
+}
+.stop-drive { --phase: #729ce6; }
+.stop-service { --phase: var(--chapter); }
+.stop-tip { --phase: #d4f53c; }
+.stop-wait { --phase: #efba68; }
+.stop-axis, .stop-sequence, .stop-key {
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+.stop-axis {
+  margin-top: 1rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+.stop-key {
+  justify-content: start;
+  gap: 0.4rem 1.25rem;
+}
+.stop-key li::before {
+  display: inline-block;
+  content: "";
+  background: var(--phase);
+  width: 0.68rem;
+  height: 0.68rem;
+  margin-right: 0.4rem;
+  border-radius: 0.12rem;
+}
+.stop-all, .stop-all li {
+  border-top: 1px solid var(--line);
+}
+.stop-all li {
+  display: grid;
+  gap: 0.25rem 0.8rem;
+  padding-block: 0.7rem;
+  font-size: 0.86rem;
+}
+.stop-all strong {
+  color: var(--chapter);
+}
+@media (min-width: 900px) {
+  .stop-all li {
+    grid-template-columns: 1fr 1fr 5rem;
+  }
+}
+
 /* ---------- The value of a yard ---------- */
 .yard {
   color: var(--chapter);

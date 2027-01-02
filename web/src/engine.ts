@@ -1,4 +1,5 @@
 /** FrankenWaste's Rust, called from the build, the tests and the page. See crates/fwaste-verify/examples/site_engine.rs. */
+import type { Comparison, Day } from "./paid-stop";
 import { run, type Files } from "./wasi";
 
 export interface Next {
@@ -66,7 +67,7 @@ export class Engine {
     const r = run(this.module, args, stdin, files, asOf);
     if (!r.out) throw Error(r.err || `the engine printed nothing (exit ${r.code})`);
     const value = JSON.parse(r.out);
-    if (["verify", "quote", "units", "tickets"].includes(args[0]!) && (value?.exit !== r.code || value?.ok !== (r.code === 0)))
+    if (["verify", "quote", "units", "tickets", "paid-stop"].includes(args[0]!) && (value?.exit !== r.code || value?.ok !== (r.code === 0)))
       throw Error("The engine's exit status disagrees with its response.");
     return value;
   }
@@ -75,6 +76,7 @@ export class Engine {
   units = (from: string, to: string) => this.json<Envelope>(["units", from, to]);
   month = () => this.json<Record<string, any>[]>(["month"]);
   tickets = (input: string, cut: string) => this.json<Envelope>(["tickets", cut], input);
+  paidStop = (day: Day) => this.json<Envelope<Comparison>>(["paid-stop", "--require-lift"], JSON.stringify(day));
   /** Runs one of the digital twins: see crates/fwaste-verify/examples/site_engine/twin.rs. */
   twin = <T = any>(name: string, request: unknown): T => {
     const answer = this.json<T & { error?: unknown }>(["twin", name], JSON.stringify(request));

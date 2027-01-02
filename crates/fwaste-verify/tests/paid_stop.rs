@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "../examples/site_engine/paid_stop.rs"]
+mod native;
 #[path = "paid_stop/placement.rs"]
 mod placement;
 #[path = "support/receipts.rs"]
@@ -56,7 +58,7 @@ fn mass(counts: &Value) -> CustodyMass {
 fn events(route: &Value, day: &Value) -> Vec<(EffectKind, Value)> {
     let mut truck = CustodyMass::ZERO;
     let mut placed = CustodyMass::ZERO;
-    let mut fee = 0;
+    let mut lift = None;
     let mut dumps = 0;
     let mut effects = Vec::new();
     for leg in route["legs"].as_array().unwrap() {
@@ -71,8 +73,8 @@ fn events(route: &Value, day: &Value) -> Vec<(EffectKind, Value)> {
                 assert!(truck.ug() * 10_000 <= 3 * body * UG_PER_ST);
                 effects.push((EffectKind::CustodyMove, leg.clone()));
                 if stop == "lift" {
-                    assert_eq!(fee, 0);
-                    fee = day["fee_usd"].as_u64().unwrap();
+                    let fee = day["fee_usd"].as_u64().unwrap();
+                    assert!(lift.replace(fee).is_none());
                     effects.push((EffectKind::ServiceEvent, json!({"stop":stop,"fee_usd":fee})));
                 }
             }
@@ -94,7 +96,7 @@ fn events(route: &Value, day: &Value) -> Vec<(EffectKind, Value)> {
         assert_eq!(truck, mass(&leg["after"]));
     }
     let mut expected = mass(&day["mandatory"]);
-    if fee != 0 {
+    if lift.is_some() {
         expected = expected.checked_add(mass(&day["lift"])).unwrap();
     }
     assert_eq!(truck, CustodyMass::ZERO);
@@ -104,7 +106,7 @@ fn events(route: &Value, day: &Value) -> Vec<(EffectKind, Value)> {
         i128::from(route["disposed_ug"].as_u64().unwrap())
     );
     assert_eq!(route["residual_ug"], 0);
-    assert_eq!(route["lift_fee_usd"], fee);
+    assert_eq!(route["lift_fee_usd"], lift.unwrap_or(0));
     effects
 }
 
@@ -136,7 +138,7 @@ fn replay(path: &Path, bundle: &Path, effects: &[(EffectKind, Value)]) {
                 if matches!(kind, EffectKind::ServiceEvent | EffectKind::AirspaceDebit) {
                     let mut altered = value.clone();
                     if *kind == EffectKind::ServiceEvent {
-                        altered["fee_usd"] = json!(39);
+                        altered["fee_usd"] = json!(value["fee_usd"].as_u64().unwrap() + 1);
                     } else {
                         altered["entry"]["placement"]["cell_id"] = json!("cell-2");
                     }
@@ -186,6 +188,78 @@ fn replay(path: &Path, bundle: &Path, effects: &[(EffectKind, Value)]) {
     assert_eq!(checked.receipts, report.entries);
     assert_eq!(checked.payloads_verified, report.entries);
     assert_eq!(checked.payloads_expired, 0);
+}
+
+// Only the independent enumerator supplies the inputs here. Compare every
+// leg, including the failed prefixes, before committing the Rust schedule.
+fn native_report(reference: &Value, require_lift: bool) -> Value {
+    let day = to_canonical_bytes(&reference["result"]["day"]).unwrap();
+    let (result, refused) = native::compare(&day, require_lift).unwrap();
+    assert_eq!(
+        result, reference["result"],
+        "{}",
+        reference["result"]["day"]
+    );
+    let failures: Vec<_> = refused.into_iter().collect();
+    assert_eq!(json!(failures), reference["refusals"]);
+    assert_eq!(
+        json!(failures.iter().map(|r| &r.next).collect::<Vec<_>>()),
+        reference["next_actions"]
+    );
+    result
+}
+
+#[test]
+fn compare_every_leg_and_first_failure_across_changed_inputs() {
+    let output = Command::new("timeout")
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args([
+            "-k",
+            "10",
+            "90",
+            "python3",
+            "-I",
+            "-B",
+            "tests/e2e/bd-239/variations.py",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut days = std::collections::BTreeSet::new();
+    let mut free_lifts = 0;
+    for line in std::str::from_utf8(&output.stdout).unwrap().lines() {
+        let envelope: Value = from_strict_json(line.as_bytes()).unwrap();
+        let report = native_report(&envelope, true);
+        let day = &report["day"];
+        assert!(days.insert(day.to_string()));
+        if day["fee_usd"] == 0 {
+            free_lifts += 1;
+            let candidate = &report["routes"][1];
+            assert_eq!(candidate["legs"][2]["wait"], 5);
+            let moves = events(candidate, day);
+            let ticket = moves.iter().find_map(|(_, v)| v.get("ticket")).unwrap();
+            let ticket: fwaste_core::stream::parcels::ScaleTicket =
+                serde_json::from_value(ticket.clone()).unwrap();
+            assert_eq!(
+                ticket.known_from.to_rfc3339().unwrap(),
+                "2026-12-01T08:55:00Z"
+            );
+            let dir = scratch();
+            let bundle = dir.0.join("free-export");
+            replay(&dir.0.join("free"), &bundle, &moves);
+            let row = placement::census(&bundle, "free", 1, Some(0));
+            assert_eq!(
+                (row["services"].as_u64(), row["debits"].as_u64()),
+                (Some(1), Some(1))
+            );
+        }
+    }
+    assert_eq!(days.len(), 471);
+    assert_eq!(free_lifts, 1);
 }
 
 #[test]
@@ -240,7 +314,7 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
         );
         let envelope: Value = from_strict_json(raw).unwrap();
         assert_eq!(envelope["world"], "sim");
-        let report = &envelope["result"];
+        let report = native_report(&envelope, name == "early");
         assert_eq!(report["synthetic"], true);
         assert_eq!(report["truck"], placement::TRUCK);
         assert_eq!(report["delta_usd"].as_str(), margin);
@@ -253,7 +327,7 @@ fn retry_each_complete_route_without_another_fee_or_debit() {
             let path = dir.0.join(format!("{name}-{j}"));
             let bundle = dir.0.join(format!("{name}-{j}-bundle"));
             replay(&path, &bundle, &events(route, &report["day"]));
-            census.push(placement::census(&bundle, name, j));
+            census.push(placement::census(&bundle, name, j, (j != 0).then_some(38)));
         }
         source.update(raw);
         outputs.push((name, raw));

@@ -35,6 +35,7 @@ import { escape } from "./html";
 import { repo } from "./layout";
 import { big, E124, mid, profile, usd } from "./model";
 import { APRIL_1, APRIL_2, balance as reconcile, FLAGS, month } from "./month";
+import { knobs, morning, stopView } from "./paid-stop";
 import { chapterClose, chapterOpen, figure, icon, range, read, section, seg, title, toggle, type Chapter, type Refs, type Tile } from "./parts";
 import { entries, groups, words } from "./plan";
 import { edges, priceMap, sweepPack } from "./pricemap";
@@ -393,10 +394,41 @@ const WRONG: [name: string, art: string, text: string, id: string][] = [
     "44",
   ],
 ];
-function moneyChapter(ref: Refs) {
+function paidStop(engine: Engine, ref: Refs) {
+  const view = stopView(morning, engine.paidStop(morning));
+  const controls = knobs.map(([id, label, min, max, show]) =>
+    range(id, label, min, max, 1, morning[id], show(morning[id])),
+  );
+  return section({
+    id: "paid-stop",
+    eyebrow: "The last pickup",
+    title: "Two pounds can *cost a trip*.",
+    kicker: "A second customer at the same address offers $38 to lift 300 lb. Can the truck fit both pickups and still unload on time?",
+    more: ["The two-account day", "§57.65"],
+    ref,
+    body: figure({
+      name: "paid-stop",
+      kind: "engine",
+      live: `<p class="finding" data-stop-result role="status">${view.headline}</p>`,
+      todo: "Move the original pickup one step right, then close the gate a minute earlier.",
+      body: `<fieldset disabled class="controls" aria-label="Two pickups at one address">${controls.slice(0, 3).join("")}</fieldset>
+<div class="stop-settings"><details><summary>Travel, opening time, crew and body</summary>
+<fieldset disabled class="controls" aria-label="Truck and hours">${controls.slice(3).join("")}</fieldset></details>
+<button type="button" data-stop-reset disabled>Reset day</button></div>
+<div data-stop-detail>${view.detail}</div>
+<div data-stop-timeline>${view.timeline}</div>
+<ul class="stop-key"><li class="stop-drive">Driving</li><li class="stop-service">Pickup</li><li class="stop-wait">Waiting</li><li class="stop-tip">Unloading</li></ul>
+<details class="stop-all"><summary>See all five schedules</summary><ul data-stop-all>${view.all}</ul></details>`,
+      how: "This synthetic day starts empty at 08:00. The regular stop takes 15 minutes, the extra lift five. A second dump adds 20 minutes each way and five to unload. The truck holds up to 9 short tons (st) at 0.30 st/yd³, subject to body space. The cell takes 0.50 st/yd³. Compare both pickup orders with and without an intervening dump. Charge $60/st and $110 per extra paid hour. A tie keeps the original route. All money is compared before rounding. The calculation grants no permission to dispatch or bill.",
+      ref,
+    }),
+  });
+}
+
+function moneyChapter(engine: Engine, ref: Refs) {
   const tiles: Tile[] = [
     { to: "levers", label: "Top of the list", value: "$1.2M", text: "a year from pricing by which customers might leave" },
-    { to: "levers", label: "Ranked", value: `${LEVERS.length} levers`, text: "from pricing and routes to gas, water and scrap" },
+    { to: "paid-stop", label: "Last pickup", value: "2 lb", text: "can turn a gain into a loss on a $38 lift" },
     { to: "wrong", label: "Sounds wrong", value: `${WRONG.length} results`, text: "worked out in full, with their inputs" },
   ];
   const axis = [0, 0.5, 1, 1.5, 2].map((v) => `<i style="left:${((v / LEVER_TOP) * 100).toFixed(2)}%">${v ? `$${v}M` : "$0"}</i>`).join("");
@@ -418,6 +450,7 @@ ${section({
     body: `<div class="sides" role="group" aria-label="Side of the business">${(Object.keys(SIDES) as Side[]).map((s) => `<button type="button" class="tag ${s}" data-side-pick="${s}" aria-pressed="false"><i></i>${escape(SIDES[s])}</button>`).join("")}</div><ol class="levers some">${LEVERS.map((l) => leverRow(l, ref)).join("")}</ol><button type="button" class="btn sm lv-more" data-more>Show all ${LEVERS.length}</button><p class="lv-axis" aria-hidden="true"><span>${axis}</span></p>`,
   }),
 })}
+${paidStop(engine, ref)}
 ${section({
   id: "wrong",
   eyebrow: "Sounds wrong",
@@ -681,7 +714,7 @@ export async function home(engine: Engine, ref: Refs, book: string, lane?: Run) 
     twin(chapter("gas"), gasStage(engine, chapter("gas"))),
     twin(chapter("lidar"), flownStage(engine, chapter("lidar"))),
     quote(engine, ref),
-    moneyChapter(ref),
+    moneyChapter(engine, ref),
     tickets(engine, ref),
     refusalChapter(engine, ref, book),
     await evidence(engine, ref),

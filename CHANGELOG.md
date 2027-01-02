@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-239 · [Dispatch the optional lift](README.md#does-a-38-lift-pay-for-the-extra-trip) | Compare the truck’s day with and without the extra pickup in Rust and in the browser. Keep the failed legs visible and check 471 changed schedules against the independent enumerator. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Carry the measured fill rates into cell timing](README.md#inspect-the-active-known-answers) | Execute cases 05 and 06 on the active revisions. Preserve all three volume definitions and compare the exact cell life with the construction lead before rounding. |
 | Unreleased | 2026-12-30 UTC | BD-016 · [Check a forecast-backed claim after a breach](README.md#check-a-forecast-backed-claim-after-a-breach) | Follow the linked registration across revisions, keep the first actionable breach on its own scoring basis and check a superseding estimate. Pin the store, monitor and ledger prefix on a preview. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Explain the California comparison](docs/twin-known-answers.md#which-comparisons-change) | Trace all 190 eligible pairs through the two density assumptions and seven missing site-years. Keep the detailed comparisons local and the aggregate counts in case 76. The locked short-ton answer still fails. |

@@ -7,6 +7,7 @@
 //! - `quote` reads one profile on stdin, as `fwaste quote special --profile` does. `quotes` reads a JSON array of
 //!   profiles and prints an array of envelopes, so a page can draw a curve from one call.
 //! - `units <from> <to>` is `fwaste units convert --from <from> --to <to>`.
+//! - `paid-stop [--require-lift]` reads the synthetic BD-239 day. No dispatch or billing.
 //! - `month` prints KA-WST-91's 200 synthetic ticket rows. `tickets <as-of>` reads `{"scope", "csv"}` on stdin and
 //!   replays that month at a cut.
 //! - `refusal <code>` prints one row of the refusal registry.
@@ -17,6 +18,8 @@
 //!
 //! It is an example target so that the site adds no crate, dependency or export: `unsafe_code` stays forbidden.
 
+#[path = "site_engine/paid_stop.rs"]
+mod paid_stop;
 #[allow(dead_code)]
 #[path = "../../fwaste-cli/src/special.rs"]
 mod special;
@@ -45,7 +48,7 @@ const QUOTE: &str = "quote.special";
 const UNITS: &str = "units.convert";
 const TICKETS: &str = "sim.ticket-month";
 const USAGE: &str = "usage: site_engine quote | quotes | units <from> <to> | month | tickets <as-of> | \
-                     refusal <code> | verify <fwaste-verify args> | twin <name> | build-inputs";
+                     paid-stop [--require-lift] | refusal <code> | verify <fwaste-verify args> | twin <name> | build-inputs";
 
 fn envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
     Envelope {
@@ -82,6 +85,24 @@ fn quote(profile: &[u8], as_of: &str) -> Envelope {
         }
         Err(special::CardError::Refused(r)) => special::refusal(&r, as_of),
         Err(special::CardError::Usage(why)) => usage(QUOTE, as_of, &why),
+    }
+}
+
+fn insertion(input: &[u8], required: bool) -> Envelope {
+    const VERB: &str = "sim.paid-stop";
+    const START: &str = "2026-12-01T08:00:00Z";
+    match paid_stop::compare(input, required) {
+        Ok((report, failure)) => {
+            let exit = failure.as_ref().map_or(ExitCode::Ok, |r| r.exit);
+            let mut env = envelope(VERB, START, exit, Some(report));
+            if let Some(r) = failure {
+                env.next_actions.push(r.next.clone());
+                env.refusals.push(r);
+            }
+            env
+        }
+        Err(CoreError::Refused(r)) => r.envelope(VERB, START),
+        Err(error) => usage(VERB, START, &error.to_string()),
     }
 }
 
@@ -188,6 +209,8 @@ fn run(args: &[String], as_of: &str) -> Option<(Vec<u8>, i32)> {
             Some((serde_json::to_vec(&rows).ok()?, 0))
         }
         ["tickets", cut] => one(tickets(&stdin(), cut)),
+        ["paid-stop"] => one(insertion(&stdin(), false)),
+        ["paid-stop", "--require-lift"] => one(insertion(&stdin(), true)),
         ["refusal", code] => Some((refusal(code)?.to_string().into_bytes(), 0)),
         ["twin", name] => twins(name, &stdin()),
         ["verify", rest @ ..] => {

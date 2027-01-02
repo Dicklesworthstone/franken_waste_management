@@ -454,7 +454,7 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "every figure mounts and its controls work"() {
     const page = await open("/");
     const ids = await page.locator("[data-fig]").evaluateAll((all) => all.map((e) => e.id));
-    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session"]);
+    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "paid-stop", "tickets", "units", "wall", "evidence", "session"]);
     for (const id of ids) await show(page, id);
 
     const lead = '#fig-density [data-range="lead"] input';
@@ -488,6 +488,27 @@ const JOBS: Record<string, () => Promise<void>> = {
 
     await page.locator('#fig-levers [data-side-pick="fill"]').click();
     assert.equal(await page.locator("#fig-levers .lv:not(.dim)").count(), 4);
+
+    const paid = "#fig-paid-stop [data-stop-result]";
+    const conditions = "#fig-paid-stop [data-stop-detail]";
+    const stopInput = (name: string) => `#fig-paid-stop [data-range="${name}"] input`;
+    await until(page, paid, /Gain \$19\.83/);
+    await page.locator(stopInput("mandatory")).focus();
+    await page.keyboard.press("ArrowRight");
+    await until(page, paid, /loses \$62\.67/);
+    await until(page, conditions, /50 extra paid minutes.*2 unloads/s);
+    await slide(page, stopInput("gate_closes"), 579);
+    await until(page, conditions, /FWASTE-REF-815/);
+    await until(page, "#fig-paid-stop [data-stop-timeline]", /unload finishes after closing at 09:40/);
+    assert.doesNotMatch(await text(page, paid), /\$/);
+    assert.doesNotMatch(await text(page, conditions), /extra paid minutes/);
+    await page.locator("#fig-paid-stop .stop-all summary").click();
+    assert.equal(await page.locator("#fig-paid-stop [data-stop-all] li").count(), 5);
+    assert.equal(await page.locator("#fig-paid-stop [data-stop-all] li:first-child strong").innerText(), "Chosen");
+    await page.locator("#fig-paid-stop [data-stop-reset]").click();
+    await until(page, paid, /Gain \$19\.83/);
+    await until(page, conditions, /1 unload · 18\.000 yd³/);
+    await page.locator("#fig-paid-stop .stop-all summary").click();
 
     await page.locator("#fig-wall [data-family]").nth(7).click();
     await until(page, '#fig-wall [data-r="code"]', /FWASTE-REF-6\d\d/);
