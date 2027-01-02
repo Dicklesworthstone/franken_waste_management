@@ -38,7 +38,8 @@ def lane(transcript, specs, run):
     steps, outputs = worker_outputs([line for line in lines if "-OUTPUT" in line or step_candidate(line)],
                                     "BD037-OUTPUT", names)
     require(len(steps) == len(names) and list(outputs) == names, "missing, extra or reordered steps")
-    for raw, spec in zip(steps, specs, strict=True):
+    for index, spec in enumerate(specs):
+        raw = steps[index]
         name = spec["step"]
         fields = {k: v for k, v in spec.items() if k not in ("verb", "usage_error")}
         fields.update(log="ADR-VER-04", run_id=run, gate=h.GATE, envelope_digest=h.digest(outputs[name]))
@@ -70,10 +71,14 @@ def check_mirror(outputs, catalog, rights):
     prefix = bytearray(b"fwaste\0mirror_prefix\0v1\0")
     bodies = (b"original", b"outage", b"bad schema", b"restored", b"late revision", b"isolated")
     puts = list(h.mirror())
-    for page, (body, sinfo) in enumerate(zip(bodies, catalog["snapshots"], strict=True)):
+    require(len(catalog["snapshots"]) == len(bodies), "expected all six snapshots")
+    for page, body in enumerate(bodies):
+        sinfo = catalog["snapshots"][page]
         spec = puts[page]
         argv = shlex.split(spec["command"])
-        options = dict(zip(argv[2::2], argv[3::2], strict=True))
+        flags = argv[2::2]
+        require(len(argv) % 2 == 0 and len(set(flags)) == len(flags), "expected distinct option pairs")
+        options = dict(zip(flags, argv[3::2]))
         day = page + 2
         valid = options["--valid-from"]
         status = options["--status"]

@@ -246,7 +246,8 @@ def relay(stream, run_id, registry=False):
     noise, outputs = worker_outputs(stream, "BD016-OUTPUT" if registry else "BD202-OUTPUT", names)
     lines = [s.rstrip("\n") for s in noise if step_candidate(s)]
     require(len(lines) == len(rows) and list(outputs) == names, "missing or extra recovery step")
-    for raw, expected in zip(lines, rows, strict=True):
+    for index, expected in enumerate(rows):
+        raw = lines[index]
         name = expected["step"]
         verb = expected.pop("verb")
         step = parse_step(raw, name)

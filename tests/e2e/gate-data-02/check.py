@@ -218,9 +218,10 @@ def registered(stream, run):
     noise, outputs = worker_outputs(stream, "BD018-OUTPUT", names)
     # Require the whole 36-step exercise before writing any private captures.
     lines = [line for line in check(noise, run) if parse_step(line, "fixture")["bead"] == "BD-018"]
-    if list(outputs) != names:
+    if len(lines) != len(names) or list(outputs) != names:
         raise ValueError("missing or reordered original BD-018 responses")
-    for line, expected in zip(lines, spec["steps"], strict=True):
+    for index, expected in enumerate(spec["steps"]):
+        line = lines[index]
         name = expected["step"]
         verb = expected.pop("verb")
         expected.pop("usage_error", None)

@@ -378,7 +378,8 @@ def relay(run_id, stream):
     lines, outputs = worker_outputs(candidates, "BD038-OUTPUT", names)
     require(list(outputs) == names and len(lines) == len(names), "missing or reordered captures")
     durations = {}
-    for name, raw in zip(names, lines, strict=True):
+    for index, name in enumerate(names):
+        raw = lines[index]
         require(parse_step(raw, name)["step"] == name, "expected " + name)
         durations[name] = parse(raw)["duration_ms"]
 
@@ -387,8 +388,9 @@ def relay(run_id, stream):
         return outputs[step], durations[step]
 
     expected, _ = exercise(run_id, read)
-    for name, actual, want in zip(names, lines, expected, strict=True):
-        require(actual == want, f"{name}: changed step, command, run or output digest")
+    require(len(expected) == len(names), "incomplete pilot exercise")
+    for index, name in enumerate(names):
+        require(lines[index] == expected[index], f"{name}: changed step, command, run or output digest")
     capture_steps(lines, outputs)
     return lines
 
