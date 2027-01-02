@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-204 · BD-038 · [Local export replay](docs/state-records.md#replay-both-state-decisions) | Verify private previews, redacted bytes, refusals, unchanged notes and stale retries under two local simulation grants. Keep the export check opt-in. |
 | Unreleased | 2027-01-01 UTC | BD-204 · [Paired site replay](docs/state-records.md#replay-both-state-decisions) | Follow the installed commands for both states and compare their answers to the original releases. Check each admission boundary, omitted record and shared allocation. |
 | Unreleased | 2027-01-01 UTC | BD-204 · [Capacity requirements](docs/state-records.md#test-a-capacity-requirement) | Test a whole number of short tons against unrounded bounds on both sides of a revision. Keep the requirement on follow-ups and evaluate it separately in each permit assignment. |
 | Unreleased | 2027-01-01 UTC | BD-204 · BD-038 · [Refused points](docs/state-records.md#ask-about-a-site) | Refuse a point when a site lacks a comparable state figure. Carry the age limit, design band and selected inputs into the suggested lookup. |

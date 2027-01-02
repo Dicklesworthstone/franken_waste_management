@@ -156,7 +156,8 @@ capture used in that file. Keep the step log and summary private.
 ```bash
 tests/e2e/bd-204/run.sh --installed --binary fwaste \
   --index "$INDEX" --cards "$CARDS" \
-  --swis "$SWIS" "$SWIS_PIN" --swis "$NEXT_SWIS" "$NEXT_SWIS_PIN"
+  --swis "$SWIS" "$SWIS_PIN" --swis "$NEXT_SWIS" "$NEXT_SWIS_PIN" \
+  --exports data/decision-replay
 ```
 
 The replay follows the commands returned by the reader for a Texas and a
@@ -165,6 +166,13 @@ against calculations from the original releases. It also inspects omitted
 rows at other comparable sites and enumerates the shared Texas permits
 from each reporter's side. Running the script without arguments keeps the
 original frozen source study.
+
+Choose a new directory under `data/` for `--exports`. The replay creates
+two local simulation mandates there, tries a denied write, protects an
+existing note, follows the approved preview and retries the same stale
+command. It compares the entire file with the allowed federal fields and
+the state notices visible at that cut. The files remain private. Omit
+`--exports` for a read-only investigation.
 
 The separate `owner show` action uses the exact listing and its source files. It leaves out the
 capacity assumptions. `owner show` takes a site or a name. A name must match a printed name in full, apart from

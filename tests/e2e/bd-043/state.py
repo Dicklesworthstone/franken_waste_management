@@ -204,7 +204,7 @@ def reader(options, compiled, cards_pin, *, bead, gate="GATE-TWIN-02", timeout=4
     run_id = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
     files = ["--index", str(options.index), "--pin", INDEX_PIN, "--cards", str(options.cards), "--cards-pin", cards_pin]
 
-    def run(step, argv, exit_code=0, refusal=None):
+    def run(step, argv, exit_code=0, refusal=None, *, verify=None):
         start = time.monotonic()
         code, stdout, stderr, late = harness.run([options.binary, *argv[1:]], timeout)
         env, line = harness.envelope_of(stdout)
@@ -214,6 +214,10 @@ def reader(options, compiled, cards_pin, *, bead, gate="GATE-TWIN-02", timeout=4
         # An unexpected suggestion could carry a role name into an otherwise numeric lookup log.
         if argv[1:3] == ["owner", "show"] and argv[3].startswith("hh:"):
             require(not actions, f"{step} unexpected action on a reporter lookup")
+        # A private export has its own response schema, including denials without
+        # a result. Check it before copying any of its suggested actions to a log.
+        if verify is not None:
+            verify(env)
         print(json.dumps(dict(log="ADR-VER-04", gate=gate, bead=bead, run_id=run_id, step=step,
                               command=shlex.join(argv), exit_code=code,
                               duration_ms=int((time.monotonic() - start) * 1000),
@@ -222,7 +226,8 @@ def reader(options, compiled, cards_pin, *, bead, gate="GATE-TWIN-02", timeout=4
         require(not harness.status_error(env, code, codes) and code == exit_code
                 and codes == (["FWASTE-REF-" + refusal] if refusal else []),
                 f"{step} exit {code} {codes}")
-        check_context(env, argv, cards_pin)
+        if verify is None:
+            check_context(env, argv, cards_pin)
         if env["verb"] in {"twin.contradictions", "twin.tasks", "twin.bench.plan", "twin.bench"}:
             check_notices(env["result"], compiled, env["as_of"])
         return env["result"], actions

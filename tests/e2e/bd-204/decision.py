@@ -11,11 +11,12 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "bd-046"))
+sys.path[:0] = [str(HERE), str(HERE.parent / "bd-046")]
 import owners
 from owners import same, state
 from state import ca, require, tx
 import site_card
+import exports
 
 TX, CA = "1000090", "1000046"
 MINIMUM = 5_000_000
@@ -228,9 +229,14 @@ def replay(args):
             same(detail["records"], cards["sites"][key][0]["records"], "disputed and excluded rows")
             assignments[key] = check_cases(detail, key, links, permits, MINIMUM)
     require(omitted and assignments.get("1006899") == 3, "missing original exclusions or dispute")
+    written = 0
+    if args.exports:
+        written = exports.exercise(args.exports, index, cards, files, run, (TX, CA), [cut for cut, _ in views])
     same(state.checked_pin(args.cards, cards), pin, "state input changed")
+    same(exports.digest(args.index.read_bytes()), state.INDEX_PIN, "federal input changed")
     print(json.dumps(dict(editions=len(views), admissions=histories, excluded_rows=omitted,
-                          disputed_reporters=len(assignments), decision_changed=True)), file=sys.stderr)
+                          disputed_reporters=len(assignments), decision_changed=True, local_exports=written)),
+          file=sys.stderr)
 
 
 if __name__ == "__main__":
@@ -238,6 +244,7 @@ if __name__ == "__main__":
     parser.add_argument("--binary", default="fwaste")
     parser.add_argument("--index", type=Path, required=True)
     parser.add_argument("--cards", type=Path, required=True)
+    parser.add_argument("--exports", type=Path, help="exercise the local export using a new directory under data/")
     parser.add_argument("--swis", nargs=2, action="append", required=True, metavar=("DIR", "SHA256"))
     try:
         replay(parser.parse_args())
