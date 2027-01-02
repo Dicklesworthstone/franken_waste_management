@@ -1006,6 +1006,10 @@ fn ka_wst_62() {
 mod airspace;
 #[path = "ka_register/route.rs"]
 mod route;
+#[path = "ka_register/selection.rs"]
+mod selection;
+#[path = "../examples/ka_select/synthetic.rs"]
+mod synthetic;
 
 #[path = "ka_register/stream.rs"]
 mod stream;

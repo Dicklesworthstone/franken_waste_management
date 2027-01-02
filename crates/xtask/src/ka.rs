@@ -41,11 +41,13 @@ mod assignments;
 mod route;
 mod stream;
 mod transfer;
+mod units;
 mod value;
 pub use airspace::AIRSPACE_IDS;
 pub use route::ROUTE_IDS;
 pub use stream::STREAM_IDS;
 pub use transfer::TRANSFER_IDS;
+pub use units::UNIT_IDS;
 pub use value::VALUE_IDS;
 
 pub const REGISTER: &str = "registries/ka.toml";
@@ -185,7 +187,10 @@ fn shown(value: Ratio, scale: u8) -> CoreResult<String> {
         .to_string())
 }
 
-fn answer(f: Fixture<'_>, actual: Value, exact: Value) -> CoreResult<Value> {
+/// Compare the complete set of display values, then label the supporting
+/// calculation as unsigned synthetic output. The E124 example uses this
+/// same comparison without linking the CLI into the gate runner.
+pub fn answer(f: Fixture<'_>, actual: Value, exact: Value) -> CoreResult<Value> {
     f.check_values("answer", f.expected, &actual)?;
     Ok(measurement(f, actual, exact))
 }

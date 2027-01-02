@@ -1,4 +1,7 @@
-//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream, airspace, route, transfer and value cases.
+//! BD-024. Resolve a locked §57.12 twin fixture or measure synthetic Appendix K cases.
+#[path = "ka_select/synthetic.rs"]
+mod synthetic;
+
 use fwaste_core::refusal::{RefCode, Refusal};
 use serde_json::json;
 use std::io::{self, Read};
@@ -51,7 +54,7 @@ fn execute(
     if let [option, rest @ ..] = args
         && matches!(
             option.as_str(),
-            "--stream" | "--airspace" | "--route" | "--transfer" | "--value"
+            "--synthetic" | "--stream" | "--airspace" | "--route" | "--transfer" | "--value"
         )
     {
         let usage = || {
@@ -66,6 +69,10 @@ fn execute(
             [id, rev] => Some((id.as_str(), Some(rev.parse().map_err(|_| usage())?))),
             _ => return Err(usage()),
         };
+        if option == "--synthetic" {
+            synthetic::run(&register, selected, measured)?;
+            return Ok(serde_json::Value::Array(std::mem::take(measured)));
+        }
         if option == "--value" {
             register.check_value_answers(selected, |row| measured.push(row))?;
             return Ok(serde_json::Value::Array(std::mem::take(measured)));

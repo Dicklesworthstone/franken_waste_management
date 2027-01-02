@@ -3252,6 +3252,7 @@ For example, on Apple Silicon with the matching toolchain and Cargo shim, run
 target=aarch64-apple-darwin
 timeout -k 10 1800 cargo +1.99.0 build --locked --target "$target" -p xtask --example ka_select -j 1
 export PATH="$PWD/target/$target/debug/examples:$PATH"
+timeout -k 10 90 ka_select --synthetic KA-WST-01
 timeout -k 10 90 ka_select --stream
 timeout -k 10 90 ka_select --stream KA-WST-91 1
 timeout -k 10 90 ka_select --airspace
@@ -3264,6 +3265,13 @@ timeout -k 10 90 ka_select --value KA-WST-41 2
 timeout -k 10 90 ka_select --value KA-WST-86 1
 timeout -k 10 90 ka_select --assignments
 ```
+
+For all 31 synthetic cases run `ka_select --synthetic`. Thirty agree with the
+active answers. The valuation comparison below
+explains why case 41 yields exit 8. The failure retains all calculations in
+`answers`, including those that passed. Use `ka_select --synthetic KA-WST-05 4`
+to request a specific revision. Asking for an inactive revision or sending one of the
+seven landfill cases through the synthetic selector gives FWASTE-REF-541.
 
 The three synthetic stream cases check the computed values against the locked revision.
 Case 80 accounts separately for 85 short tons of wet stock and 16 short tons of carbon.

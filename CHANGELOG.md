@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-024 · [Measure all synthetic cases with one selector](README.md#inspect-the-active-known-answers) | Recompute 31 active cases and compare their assigned units, fixtures and answers. Keep the evidence requirements for the seven landfill cases separate. |
 | Unreleased | 2026-12-30 UTC | BD-090 · [Replay all twenty arrivals at a transfer station](README.md#when-does-queueing-change-the-cheaper-trip) | Run cases 26–29 and 49. Show the change in cost when arrivals cluster and check the downloaded input and answer against a separate schedule. Keep the intake refusal ahead of pricing. |
 | Unreleased | 2026-12-30 UTC | BD-084a · [Check when an offer displaces existing business](README.md#compare-the-years-of-lost-contribution) | Price the same volume on two schedules in the CLI and browser. Show each year’s remaining space, refuse a delivery that cannot fit and let a separate reader verify the saved quote. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Compare average and marginal disposal costs](README.md#inspect-the-active-known-answers) | Run nine valuation cases with dated payments and one-year path constraints. Retain the one-dollar difference in case 41 and the infeasible loss of capacity at the limit in case 86. |
