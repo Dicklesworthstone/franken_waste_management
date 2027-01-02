@@ -663,7 +663,18 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             "--out extracts a verified W0 reference into a new directory and requires --reference".into(),
             vec![w0::action(context)]), world, principal_opt, mandate_id);
     }
-    if globals.plan && verb.id != "quote.special" && !reference && !material_output {
+    // Plain replay has a syntax-only preview. An explicit review of a
+    // monitor or supplied observations must reach the real read below.
+    let calibration = verb.id == "replay"
+        && ["--calibrate", "--calibration-pin", "--ledger-root"]
+            .iter()
+            .any(|f| call.has(f));
+    if globals.plan
+        && !matches!(verb.id, "quote.special" | "forecast.monitor")
+        && !calibration
+        && !reference
+        && !material_output
+    {
         if matches!(verb.id, "forecast.register" | "twin.forecast.register") {
             let out = forecast_register(&call, &globals, caller, now, &as_of, RegisterMode::Plan);
             return stamp(out, world, principal_opt, mandate_id);
@@ -826,6 +837,50 @@ fn evidence_plan(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         } else {
             "Recheck the pins and read the same evidence at this cut."
         },
+    ));
+    env
+}
+
+/// The review and its follow-up use a transaction cut, not the global
+/// observation date. With no explicit monitor cut, the root still pins HEAD.
+fn ledger_read_plan(
+    call: &Call,
+    globals: &Globals,
+    as_of: &str,
+    root: &str,
+    pin: &str,
+) -> Envelope {
+    let mut request = call.clone();
+    let mut plan = json!({
+        "verbs": [call.verb.id], "effects": [], "admissions": [],
+        "ready": true, "commit_supported": false, "expected_exit": 0,
+        "expected_refusals": [], "as_known_at": call.flag("--as-known-at"),
+        "ledger_root": root,
+    });
+    let flag = if call.verb.id == "replay" {
+        plan["verbs"] = json!(["replay", "forecast.show"]);
+        plan["calibration_pin"] = json!(pin);
+        plan["observation_source"] = json!("caller_supplied");
+        plan["admission_verified"] = json!(false);
+        "--calibration-pin"
+    } else {
+        plan["monitor_pin"] = json!(pin);
+        "--monitor-pin"
+    };
+    request.flags.insert(flag, Some(pin.to_owned()));
+    request.flags.insert("--ledger-root", Some(root.to_owned()));
+    let mut env = envelope(
+        call.verb.id,
+        as_of,
+        ExitCode::Ok,
+        Some(json!({"kind":"report", "plan":plan})),
+    );
+    env.next_actions.push(repeat_action(
+        &request,
+        globals,
+        None,
+        false,
+        "Recheck the reviewed input and journal prefix, then read the result at the same cut.",
     ));
     env
 }
@@ -1107,11 +1162,14 @@ fn forecast_monitor(call: &Call, context: ReadContext<'_>, world: World) -> Enve
     if env.ok
         && let Some(result) = &mut env.result
     {
-        if call
-            .flag("--ledger-root")
-            .is_some_and(|want| result["ledger_root"] != want)
-        {
+        let Some(root) = result["ledger_root"].as_str() else {
+            return monitor::mismatch(call.verb.id, as_of, "monitor ledger prefix");
+        };
+        if call.flag("--ledger-root").is_some_and(|want| root != want) {
             return monitor::mismatch(call.verb.id, as_of, "ledger prefix matching --ledger-root");
+        }
+        if globals.plan {
+            return ledger_read_plan(call, globals, as_of, root, &pin);
         }
         result["monitor_pin"] = json!(pin);
         env.next_actions.push(context.show_action(
@@ -1123,25 +1181,13 @@ fn forecast_monitor(call: &Call, context: ReadContext<'_>, world: World) -> Enve
     env
 }
 
-/// Bind a supplied series to the very same prefix as the replay report. No
-/// writer is opened and the supplied rows never become ledger observations.
-fn replay_at(
-    run: &Path,
-    cut: TxTime,
-    file: Option<&str>,
-) -> Result<
-    (
-        journal::KnownAt,
-        Option<fwaste_ledger::bitemporal::CalibrationResult>,
-    ),
-    LedgerError,
-> {
-    use fwaste_ledger::bitemporal::{BitemporalCut, replay_calibration};
-    use std::io::Read;
+struct CalibrationRead {
+    pin: String,
+    result: fwaste_ledger::bitemporal::CalibrationResult,
+}
 
-    let Some(path) = file else {
-        return journal::as_known_at(run, cut).map(|prefix| (prefix, None));
-    };
+fn calibration_bytes(path: &str) -> Result<Vec<u8>, LedgerError> {
+    use std::io::Read;
     const LIMIT: u64 = 8 * 1024 * 1024;
     let input = std::fs::File::open(path)
         .map_err(|e| LedgerError::Io(format!("calibration input {path:?}: {e}")))?;
@@ -1155,13 +1201,20 @@ fn replay_at(
             "--calibrate takes one JSON request of at most 8 MiB".into(),
         ));
     }
-    let request = from_strict_json(&bytes).map_err(|e| {
+    Ok(bytes)
+}
+
+fn parse_calibration(
+    path: &str,
+    bytes: &[u8],
+) -> Result<fwaste_ledger::bitemporal::CalibrationRequest, LedgerError> {
+    from_strict_json(bytes).map_err(|e| {
         // Give the reader a stable repair, without quoting an observation's
         // value in a transcript. Keep ordinary syntax diagnostics precise.
         if e.detail.starts_with("duplicate key ") {
             return LedgerError::Usage("Use each JSON key once in the calibration request.".into());
         }
-        if from_strict_json::<Value>(&bytes).is_ok_and(|input| {
+        if from_strict_json::<Value>(bytes).is_ok_and(|input| {
             input["observations"]
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|row| row["value"].is_number()))
@@ -1169,9 +1222,51 @@ fn replay_at(
             return LedgerError::Usage("Write each calibration value as a decimal string.".into());
         }
         LedgerError::Usage(format!("invalid calibration input {path:?}: {e}"))
-    })?;
-    let (prefix, result) = replay_calibration(run, BitemporalCut::new(cut), request)?;
-    Ok((prefix, Some(result)))
+    })
+}
+
+/// Use the same bytes for the pin and the request, and the same journal
+/// prefix for the calibration and its records. Never open a writer.
+fn replay_at(
+    call: &Call,
+    as_of: &str,
+    run: &Path,
+    cut: TxTime,
+) -> Result<(journal::KnownAt, Option<CalibrationRead>), Box<Envelope>> {
+    use fwaste_ledger::bitemporal::{BitemporalCut, replay_calibration};
+    let id = call.verb.id;
+    let failure = |e| Box::new(ledger_failure(id, as_of, e));
+    let Some(path) = call.flag("--calibrate") else {
+        return journal::as_known_at(run, cut)
+            .map(|prefix| (prefix, None))
+            .map_err(failure);
+    };
+    let bytes = calibration_bytes(path).map_err(failure)?;
+    let pin = format!("sha256:{:x}", Sha256::digest(&bytes));
+    if call
+        .flag("--calibration-pin")
+        .is_some_and(|want| want != pin)
+    {
+        return Err(Box::new(monitor::mismatch(
+            id,
+            as_of,
+            "calibration file matching --calibration-pin",
+        )));
+    }
+    let request = parse_calibration(path, &bytes).map_err(failure)?;
+    let (prefix, result) =
+        replay_calibration(run, BitemporalCut::new(cut), request).map_err(failure)?;
+    if call
+        .flag("--ledger-root")
+        .is_some_and(|want| want != prefix.head.0.to_string())
+    {
+        return Err(Box::new(monitor::mismatch(
+            id,
+            as_of,
+            "ledger prefix matching --ledger-root",
+        )));
+    }
+    Ok((prefix, Some(CalibrationRead { pin, result })))
 }
 
 /// The series describes the aggregate. Keep the amounts inside that one
@@ -1209,6 +1304,14 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
     };
     let run = Path::new(&call.args[0]);
     let calibration = call.flag("--calibrate");
+    if calibration.is_none() && (call.has("--calibration-pin") || call.has("--ledger-root")) {
+        return usage(
+            id,
+            as_of,
+            "replay uses --calibration-pin and --ledger-root only with --calibrate and --as-known-at".into(),
+            Vec::new(),
+        );
+    }
     if calibration.is_some() && cut.is_none() {
         return usage(
             id,
@@ -1218,9 +1321,20 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         );
     }
     match (cut, call.flag("--as-known-at")) {
-        (Some(cut), Some(t)) => match replay_at(run, cut, calibration) {
-            Err(e) => ledger_failure(id, as_of, e),
+        (Some(cut), Some(t)) => match replay_at(call, as_of, run, cut) {
+            Err(env) => *env,
             Ok((k, calibration)) => {
+                if globals.plan
+                    && let Some(input) = &calibration
+                {
+                    return ledger_read_plan(
+                        call,
+                        globals,
+                        as_of,
+                        &k.head.0.to_string(),
+                        &input.pin,
+                    );
+                }
                 let records: Vec<Value> = k
                     .records
                     .iter()
@@ -1247,7 +1361,7 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                     "records": records,
                 });
                 if let Some(calibration) = calibration {
-                    result["calibration"] = calibration_claim(&calibration);
+                    result["calibration"] = calibration_claim(&calibration.result);
                     result["observation_source"] = json!("caller_supplied");
                     result["admission_verified"] = json!(false);
                 }

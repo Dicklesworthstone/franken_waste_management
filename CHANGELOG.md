@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-014 · BD-016 · BD-018 · [Review a calibration](README.md#replay-a-calibration-at-a-historical-cut) | Check the observations, monitor and selected journal prefix during each evidence preview. Pin the inputs in the suggested read and refuse changes between review and use. |
 | Unreleased | 2026-12-31 UTC | BD-005 · BD-043 · [Check the California activity export](README.md#check-the-california-activity-export) | Split the joined ZIP and reporting agency fields at the named boundary. Refuse ambiguous columns before reading capacity. Compare the native adapter with each isolated source release and keep state rows private. |
 | Unreleased | 2026-12-31 UTC | BD-002 · [Capture a later release](README.md#capture-a-later-release-and-reopen-both-dates) | Keep the retrieval day of each response when a download crosses midnight. Publish the batch at one cut. Check the saved bytes before reporting a successful capture and identify short HTTP responses for a fresh collection. |
 | Unreleased | 2026-12-30 UTC | BD-004 · [Read a multi-page release](README.md#read-a-multi-page-release) | Prevent a successful page from hiding a failed, quarantined, expired or stale sibling. Classify HTTP errors before storing a response. Compare the mirror and the agent at the failure and recovery cuts. Recompute the prefix, tasks, release permissions and catalog digests from the original pages. |

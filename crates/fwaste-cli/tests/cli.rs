@@ -137,7 +137,7 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
     assert_eq!(get("replay")["built"], true);
     assert_eq!(
         get("replay")["command"],
-        "fwaste replay <run> [--as-known-at <t>] [--calibrate <file>]"
+        "fwaste replay <run> [--as-known-at <t>] [--calibrate <file>] [--calibration-pin <digest>] [--ledger-root <digest>]"
     );
     assert_eq!(get("doctor")["built"], true);
     assert_eq!(get("triage")["built"], true);

@@ -1279,6 +1279,13 @@ The [monthly example](tests/e2e/gate-data-02/monthly.json) supplies synthetic
 observations in the order the operator learned them. Set `run` to an existing
 ledger directory. The command opens no writer.
 
+Add `--plan` to the replay below to check the series and the journal at the
+requested cut without printing the observations or their aggregate. Run the
+argument vector in `next_actions[0].argv` to read the result. It carries
+`--calibration-pin` for the exact series bytes and `--ledger-root` for the
+prefix. Both reads require the same two permissions. A matching digest
+identifies what you supplied. It does not verify source admission.
+
 ```bash
 series=tests/e2e/gate-data-02/monthly.json
 for cut in 2027-04-15T00:00:00Z 2027-06-15T00:00:00Z; do
@@ -1341,6 +1348,12 @@ A bare `claim show` reads the historical record. For a forecast-backed value it 
 linked registration in the same world and run. The grant must allow both `claim.show`
 and `forecast.monitor`. Use the ID in the claim store for `$claim` and the corresponding
 registration key for `$key`.
+
+To preview just the monitor, add `--plan` to `forecast monitor` below. The
+suggested command keeps the selected key, transaction cut, `--monitor-pin`
+and `--ledger-root`. Without a cut, it checks the current head. A change to
+the file or the selected prefix returns `FWASTE-REF-530`. Review the new
+inputs before requesting another plan.
 
 ```bash
 fwaste forecast monitor "$run" --forecast "$key" --monitor "$monitor" --as-known-at "$cut" |

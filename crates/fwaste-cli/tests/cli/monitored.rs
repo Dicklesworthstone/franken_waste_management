@@ -50,6 +50,182 @@ fn store(forecast: &str) -> Value {
 }
 
 #[test]
+fn evidence_plans_bind_inputs_and_the_observed_journal_prefix() {
+    use sha2::{Digest as _, Sha256};
+
+    let dir = fresh("ledger preview");
+    let ledger = dir.0.join("review run");
+    let at = TxTime::from_unix_seconds(T);
+    let (mut writer, _) = Writer::open(&ledger, "review", at, 3600).unwrap();
+    let add = |writer: &mut Writer, id: u8, site, time| {
+        register(
+            writer,
+            OccurrenceId::from_bytes([id; 16]),
+            World::Sim,
+            &prediction(site, "model"),
+            time,
+        )
+        .unwrap()
+        .forecast
+        .to_string()
+    };
+    let key = add(&mut writer, 1, "north", at);
+    let run = ledger.to_str().unwrap();
+    let alarm = dir.0.join("model alarm.json");
+    let monthly = dir.0.join("monthly inputs.json");
+    let grant_path = dir.0.join("readers.json");
+    let permissions = ["forecast.monitor", "forecast.show", "replay"];
+    let grant = write_mandate(&grant_path, "reviewer", &permissions, 4_070_908_800);
+    let context = [
+        "--world",
+        "sim",
+        "--principal",
+        "reviewer",
+        "--mandate",
+        grant.as_str(),
+    ];
+    let cut = "2027-06-15T00:00:00Z";
+    let monitor = [
+        "forecast",
+        "monitor",
+        run,
+        "--monitor",
+        alarm.to_str().unwrap(),
+        "--forecast",
+        key.as_str(),
+    ];
+    let series = ["replay", run, "--calibrate", monthly.to_str().unwrap()];
+    let id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "plan-check".into());
+    let mut log = String::new();
+    let mut invoke = |name: &str, args: &[&str], status: i32| {
+        let (rc, _, reply) = run_fwaste("GATE-CORE-02", "BD-014", name, args, &id, &mut log);
+        assert_eq!(rc, status, "{name}: {reply}");
+        assert_eq!(reply["receipts"], json!([]));
+        if status == 8 {
+            assert_eq!(reply["refusals"][0]["code"], "FWASTE-REF-530");
+            assert!(reply["result"].is_null());
+        }
+        reply
+    };
+    let follow = |reply: &Value| {
+        assert_eq!(reply["next_actions"][0]["kind"], "cmd");
+        assert_eq!(reply["next_actions"][0]["argv"][0], "fwaste");
+        reply["next_actions"][0]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|s| s.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let spec = json!({"model":"model","baseline":"ref","min_pairs":1,"threshold":"0","vintage":{"kind":"first_release"}});
+    let monitor_text = spec.to_string();
+    let observations = include_str!("../../../../tests/e2e/gate-data-02/monthly.json");
+    let mut commands = Vec::new();
+    for (name, words, file, contents, field, flag) in [
+        (
+            "monitor",
+            monitor.as_slice(),
+            &alarm,
+            monitor_text.as_str(),
+            "monitor_pin",
+            "--monitor-pin",
+        ),
+        (
+            "calibration",
+            series.as_slice(),
+            &monthly,
+            observations,
+            "calibration_pin",
+            "--calibration-pin",
+        ),
+    ] {
+        let read = [&context[..], words, &["--as-known-at", cut]].concat();
+        let mut plan = read.clone();
+        plan.push("--plan");
+        let missing = invoke(&format!("{name}-missing"), &read, 5);
+        let absent = invoke(&format!("{name}-missing-plan"), &plan, 5);
+        assert_eq!(missing["next_actions"], absent["next_actions"]);
+        fs::write(file, contents).unwrap();
+        let check = invoke(&format!("{name}-preview"), &plan, 0);
+        let result = &check["result"];
+        let detail = &result["plan"];
+        assert_eq!(result.as_object().unwrap().len(), 2);
+        assert_eq!(
+            detail[field],
+            format!("sha256:{:x}", Sha256::digest(contents.as_bytes()))
+        );
+        assert_eq!(detail["as_known_at"], cut);
+        assert_eq!(detail["ready"], true);
+        assert_eq!(detail["commit_supported"], false);
+        assert_eq!(detail["effects"], json!([]));
+        assert_eq!(detail["expected_refusals"], json!([]));
+        let action = follow(&check);
+        let args = action.iter().map(String::as_str).collect::<Vec<_>>();
+        assert!(!args.contains(&"--plan") && !args.contains(&"--as-of"));
+        for (k, v) in [(flag, field), ("--ledger-root", "ledger_root")] {
+            assert!(
+                args.windows(2)
+                    .any(|w| w == [k, detail[v].as_str().unwrap()])
+            );
+        }
+        let after = invoke(&format!("{name}-follow"), &args, 0);
+        assert_eq!(after["mandate"], "mandate.reviewer");
+        assert_eq!(after["principal"], "reviewer");
+        let report = &after["result"];
+        if name == "calibration" {
+            assert_eq!(detail["verbs"], json!(["replay", "forecast.show"]));
+            assert_eq!(detail["admission_verified"], false);
+            assert_eq!(detail["observation_source"], "caller_supplied");
+            assert_eq!(detail["ledger_root"], report["head"]);
+            assert_eq!(report["calibration"]["ledger_head"], detail["ledger_root"]);
+        } else {
+            assert_eq!(detail["verbs"], json!(["forecast.monitor"]));
+            assert_eq!(detail["ledger_root"], report["ledger_root"]);
+            assert_eq!(detail[field], report[field]);
+        }
+        // A byte-only change still invalidates approval of the older file.
+        fs::write(file, format!("{contents}\n")).unwrap();
+        invoke(&format!("{name}-replaced"), &args, 8);
+        invoke(
+            &format!("{name}-replaced-plan"),
+            &[args.clone(), vec!["--plan"]].concat(),
+            8,
+        );
+        fs::write(file, contents).unwrap();
+        write_mandate(&grant_path, "reviewer", &["replay"], 4_070_908_800);
+        let denied = invoke(&format!("{name}-permission"), &args, 7);
+        assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-301");
+        write_mandate(&grant_path, "reviewer", &permissions, 4_070_908_800);
+        commands.push((name, action));
+    }
+    let head = invoke(
+        "head-preview",
+        &[&context[..], &monitor, &["--plan"]].concat(),
+        0,
+    );
+    assert!(head["result"]["plan"]["as_known_at"].is_null());
+    commands.push(("head", follow(&head)));
+    invoke("missing-cut", &[&series[..], &["--plan"]].concat(), 2);
+    invoke(
+        "wrong-clock",
+        &[&monitor[..], &["--as-of", cut, "--plan"]].concat(),
+        2,
+    );
+    invoke(
+        "orphan-pin",
+        &["replay", run, "--ledger-root", "x", "--plan"],
+        2,
+    );
+    add(&mut writer, 2, "east", TxTime::from_unix_seconds(T + 1));
+    for (name, command) in commands {
+        let args = command.iter().map(String::as_str).collect::<Vec<_>>();
+        invoke(&format!("{name}-changed-history"), &args, 8);
+    }
+    assert_eq!(check_steps(&log, &id).unwrap(), 21);
+}
+
+#[test]
 fn breach_at_the_second_of_retrieval_protects_later_reads() {
     let dir = fresh("claim review");
     let ledger = dir.0.join("model run");
