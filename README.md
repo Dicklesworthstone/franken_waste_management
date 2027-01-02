@@ -3233,6 +3233,48 @@ failure verifies and earns no credit. Without `--candidate` the verifier checks 
 checkout, registration in the trust file, signature and log without that extra comparison.
 Individual KA, e2e and monitor runs accept the same options. A KA matrix has multiple runs.
 
+### Replay the day-one capture offline
+
+Keep the original `data/week1/week1-20261201` under the source repository passed to
+`--repo`. Mount the retained data read-only there if necessary. Leave it out of Git
+and every build sync. The clean checkout supplies the scripts and anchored manifests.
+The command reads the archives in place and writes its report and test copies only in
+the scratch checkout. The two reports contain the original relative paths.
+
+The independent runner registers this entry in the `commands` array of its private
+`commands.json`.
+
+```json
+{
+  "id": "gate:GATE-DATA-01",
+  "gate": "GATE-DATA-01",
+  "milestone": "Week 1",
+  "class": "cap",
+  "rung": "SC",
+  "argv": ["bash", "tests/e2e/gate-data-01/bd-000.sh", "week1-20261201"],
+  "inputs": ["evidence/bootstrap/BD-000/MANIFEST.sha256", "evidence/bootstrap/BD-000/WARC.sha256"]
+}
+```
+
+```bash
+gate=GATE-DATA-01
+commit=$(git rev-parse HEAD)
+fwaste-gaterun gate "$gate" --home "$runner_home" --repo . --commit "$commit" --plan
+```
+
+Check both manifest digests in `result.input_files`. The December capture has 24 files
+and 1,870,584,660 bytes in `result.retained_capture`. Its `sha256` is the ordinary SHA-256
+of `WARC.sha256` recorded in `MANIFEST.sha256`. Use [the selected run and offline check](#select-a-gate-run-in-advance)
+with this gate and commit. The runner streams every named archive and index before
+launch and again before signing. A missing file needs restoration from backup (exit 5).
+A different digest, linked file or extra archive stops the run (exit 8). A mid-run
+change leaves the log without a signed record. Use a fresh output after restoration.
+
+For a local check, set `FWASTE_WEEK1_SOURCE` to the absolute directory containing
+`data/week1` and run `bash tests/e2e/gate-data-01/bd-000.sh week1-20261201`
+from a separate checkout. It checks both timestamp tokens and compares the recomputed
+JSON report with the anchored copy. This direct check creates no signed record.
+
 ### Check the approved runs for a set of tasks
 
 Keep the approved plan digests outside the runner's output directory. Supply one entry for

@@ -14,7 +14,13 @@ RUN_ID="${1:?usage: bd-000.sh <run-id>}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT" || exit 5
 B="evidence/bootstrap/BD-000"
+[[ "$RUN_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || exit 2
 RUN="data/week1/$RUN_ID"
+# A clean runner checkout has no captures. Keep all writes here, never
+# below the retained input root. The signed log uses only relative names.
+SOURCE="${FWASTE_WEEK1_SOURCE:-$ROOT}"
+[[ "$SOURCE" == /* ]] || exit 2
+mkdir -p "$RUN" || exit 5
 stamp="$(date -u +%Y%m%dT%H%M%SZ)" || exit 5
 WORK="$(mktemp -d "$RUN/verify-$stamp.XXXXXXXX")" || exit 5
 LOG="$RUN/verify.jsonl"
@@ -47,8 +53,12 @@ tsa_ok() { # verify a token and its date
   python3 -I -c 'import sys,datetime; d=datetime.datetime.strptime(" ".join(sys.argv[1].split()[:4]), "%b %d %H:%M:%S %Y"); print(d); sys.exit(0 if d.date() <= datetime.date(2026,12,31) else 1)' "$d"
 }
 
+warc_matches() {
+  (cd "$SOURCE" && shasum -a 256 -c --quiet "$ROOT/$B/WARC.sha256")
+}
+
 report_matches() {
-  python3 -I -B tools/week1_capture/report.py "$RUN_ID" --bundle "$WORK/recomputed" || return 1
+  python3 -I -B tools/week1_capture/report.py "$RUN_ID" --capture-root "$SOURCE" --bundle "$WORK/recomputed" || return 1
   cmp "$WORK/recomputed/report.json" "$B/report.json" && \
     python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r["gate_families_complete"] and r["within_deadline"] else 1)' "$B/report.json"
 }
@@ -70,7 +80,7 @@ planted() { # copy the bundle, damage it, and require verification to fail
 }
 
 step bundle-manifest "re-run tools/week1_capture/finalize.sh $RUN_ID only if the bundle was never anchored; otherwise restore it from git" check_bundle "$B"
-step warc-manifest "restore the WARCs of $RUN from their backup; they cannot be re-fetched as of the capture date" shasum -a 256 -c --quiet "$B/WARC.sha256"
+step warc-manifest "restore the WARCs of $RUN from their backup; they cannot be re-fetched as of the capture date" warc_matches
 step rfc3161-freetsa "re-anchor with finalize.sh before 2026-12-31, or record the miss (KILL-DATA-EROSION)" tsa_ok freetsa "$B/timestamps/freetsa-cacert.pem" -untrusted "$B/timestamps/freetsa-tsa.crt"
 step rfc3161-digicert "re-anchor with finalize.sh before 2026-12-31, or record the miss (KILL-DATA-EROSION)" tsa_ok digicert /etc/ssl/cert.pem
 step report-from-warc-bytes "read $B/report.md: an incomplete family names its alternate" report_matches

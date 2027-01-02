@@ -19,6 +19,8 @@ use xtask::gaterun::{
 mod locks;
 #[path = "gaterun/registrations.rs"]
 mod registrations;
+#[path = "gaterun/week1.rs"]
+mod week1;
 
 /// A registered gate (exit, rung KA, M0) whose row matches the records these tests sign: `fwaste-verify record`
 /// holds every record to the gate register (BD-008).

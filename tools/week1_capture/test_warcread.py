@@ -3,7 +3,9 @@ import gzip
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -76,6 +78,36 @@ def response(obj):
 
 
 class Inventory(unittest.TestCase):
+    def test_retained_archive_names_do_not_depend_on_the_mount(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            expected = []
+            for dirname in ("one", "second root"):
+                source = base / dirname
+                run = source / "data/week1/same-run"
+                for folder in ("warc", "warc-t3-isolated"):
+                    archive = run / folder / "part.warc.gz"
+                    archive.parent.mkdir(parents=True)
+                    data = record(SIZED, extra=b"WARC-Date: 2026-12-01T00:00:00Z\r\n")
+                    archive.write_bytes(gzip.compress(data))
+                inventory, attempts, files = report.load_run(str(run), str(source))
+                self.assertEqual(attempts["https://example.org/"], 2)
+                row = inventory["https://example.org/"]
+                self.assertEqual(row["warc"], "data/week1/same-run/warc-t3-isolated/part.warc.gz")
+                self.assertEqual(row["bytes"], 4)
+                self.assertEqual(len(files), 2)
+                expected.append((inventory, attempts))
+            self.assertEqual(*expected)
+
+    def test_reject_a_path_in_place_of_the_run_name_before_reading(self):
+        for name in ("../outside", "a/b", "/absolute", "."):
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", report.__file__, name],
+                capture_output=True, timeout=30, check=False,
+            )
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(b"run_id", result.stderr)
+
     def test_invalid_archive_names_the_source_without_its_body(self):
         with self.assertRaises(report.InvalidArchive) as exc:
             list(report.checked_responses(Path(__file__)))

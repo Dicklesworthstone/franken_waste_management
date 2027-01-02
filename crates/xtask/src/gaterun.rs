@@ -73,6 +73,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod locks;
 mod matrix;
 mod steps;
+mod week1;
 
 pub const COMMANDS_FORMAT: &str = "fwaste.gaterun_commands.v1";
 pub const KEY: &str = "key";
@@ -96,6 +97,8 @@ pub enum RunError {
     Missing(String),
     /// An approved plan has changed before execution or publication (REF-539).
     Unapproved(String),
+    /// The selected day-one inputs are absent or disagree with the bundle.
+    Capture(fwaste_core::RefCode, String),
 }
 
 /// What a registered command is for. Its id is `<kind>:<arg>`, and each kind has its verb (ADR-VER-02).
@@ -645,6 +648,7 @@ struct Candidate {
     body: serde_json::Map<String, Value>,
     signer: String,
     dependency_locks: locks::Locks,
+    capture: Option<week1::Capture>,
     input_files: Value,
     preamble: String,
 }
@@ -658,6 +662,7 @@ impl Candidate {
 fn candidate(
     home: &Home,
     cmd: &Registered,
+    repo: &Path,
     work: &Path,
     commit: &str,
     bound: bool,
@@ -671,6 +676,7 @@ fn candidate(
         ));
     }
     let manifest = input_manifest(cmd, work, commit)?;
+    let capture = week1::verify(cmd, repo, work, &manifest)?;
     let mut inputs = BTreeSet::new();
     let mut preamble = String::new();
     for (path, d) in &manifest {
@@ -704,6 +710,7 @@ fn candidate(
         body,
         signer: hex(&home.public_key()),
         dependency_locks,
+        capture,
         input_files: json!(manifest),
         preamble,
     })
@@ -735,13 +742,17 @@ fn run_selected(
         )));
     }
     with_checkout(home, repo, &commit, id, |work| {
-        let selected = candidate(home, cmd, work, &commit, expected.is_some())?;
+        let selected = candidate(home, cmd, repo, work, &commit, expected.is_some())?;
         if let Some(approved) = expected
             && approved != selected.id()?
         {
             return Err(RunError::Unapproved("The selected checkout, runner, registration, toolchain or inputs differ from the approved plan. No command ran.".into()));
         }
         let preamble = &selected.preamble;
+        command.env_remove(week1::SOURCE);
+        if let Some(capture) = &selected.capture {
+            command.env(week1::SOURCE, &capture.source);
+        }
         if cmd.kind == Kind::E2e {
             fwaste_verify::e2e::scenarios::check_selection(
                 id,
@@ -784,7 +795,7 @@ fn run_selected(
         if git(work, &["rev-parse", "HEAD"]).as_deref() != Ok(commit.as_str())
             || git(work, &["status", "--porcelain=v1", "--untracked-files=no"]).as_deref() != Ok("")
             || !log.starts_with(preamble.as_bytes())
-            || candidate(home, cmd, work, &commit, expected.is_some())? != selected
+            || candidate(home, cmd, repo, work, &commit, expected.is_some())? != selected
         {
             return Err(RunError::Missing("The checkout, toolchain, dependency lock, input manifest or registration changed. Restore the approved inputs and run again with a fresh output.".into()));
         }
@@ -1009,6 +1020,13 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         let (exit, why) = match e {
             RunError::Usage(w) => (ExitCode::Usage, w),
             RunError::Missing(w) => (ExitCode::MissingInput, w),
+            RunError::Capture(code, why) => {
+                let refusal = fwaste_core::Refusal::new(code, why).with_arg("<src>", "BD-000");
+                return (
+                    refusal.envelope(verb, &utc_now()),
+                    i32::from(refusal.exit().code()),
+                );
+            }
             RunError::Unapproved(why) => {
                 let refusal = fwaste_core::Refusal::new(fwaste_core::RefCode::Ref539, why);
                 return (
@@ -1171,7 +1189,7 @@ fn run_cli(
         let (cmd, _) = home.command(id)?;
         let commit = resolve_commit(&repo, f.get("--commit").copied())?;
         let selection = with_checkout(&home, &repo, &commit, id, |work| {
-            candidate(&home, cmd, work, &commit, true)
+            candidate(&home, cmd, &repo, work, &commit, true)
         })?;
         let digest = selection.id()?;
         let mut result = json!({
@@ -1180,6 +1198,9 @@ fn run_cli(
             "dependency_locks":selection.dependency_locks,
             "steps":cmd.steps.len(), "executed":false
         });
+        if let Some(capture) = selection.capture {
+            result["retained_capture"] = capture.summary;
+        }
         if cmd.kind == Kind::E2e {
             result["expected_steps"] = cmd.steps.iter().map(ExpectedStep::to_json).collect();
             if let Err(why) = fwaste_verify::e2e::scenarios::check_selection(
