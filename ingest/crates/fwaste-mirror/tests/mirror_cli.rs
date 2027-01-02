@@ -106,11 +106,11 @@ fn cumulative_checks_every_row_and_the_original_extraction() {
 fn source_catalog_handoff() {
     use fixture::*;
     let root = TempDir::new("handoff");
-    let local = root.path().join("store");
-    let store = local.to_str().unwrap();
     let out = root.path().join("catalog");
     let file = root.path().join("input");
-    let run = |step: &str, args: &[&str]| run_mirror("GATE-SURF-01", "BD-037", step, args);
+    let run = |step: &str, args: &[&str]| {
+        run_mirror_in("GATE-SURF-01", "BD-037", step, args, Some(root.path()))
+    };
     for (src, day, valid, status, parser, body) in ROWS {
         fs::write(&file, body).unwrap();
         let (code, result) = run(
@@ -118,13 +118,13 @@ fn source_catalog_handoff() {
             &[
                 "put",
                 "--store",
-                store,
+                "store",
                 "--source",
                 src,
                 "--url",
                 URL,
                 "--file",
-                file.to_str().unwrap(),
+                "input",
                 "--tier",
                 if src == PUBLIC { "T1" } else { "T3" },
                 "--rights-ref",
@@ -150,29 +150,31 @@ fn source_catalog_handoff() {
     let export = [
         "export-catalog",
         "--store",
-        store,
+        "store",
         "--as-known-at",
         CUT,
         "--out",
-        out.to_str().unwrap(),
+        "catalog",
     ];
     let (code, result) = run("publish", &export);
     assert_eq!(code, 0, "{result}");
     fwaste_wire::envelope::Envelope::<Value>::decode(&serde_json::to_vec(&result).unwrap())
         .unwrap();
     let (catalog, rights) = expected();
-    let bytes = serde_json::to_vec(&catalog).unwrap();
+    let bytes = fs::read(out.join("catalog.json")).unwrap();
+    let grants = fs::read(out.join("rights.json")).unwrap();
+    assert_eq!(bytes, serde_json::to_vec(&catalog).unwrap());
+    assert_eq!(grants, serde_json::to_vec(&rights).unwrap());
     assert_eq!(result["result"]["catalog_digest"], digest(&bytes));
-    assert_eq!(
-        fs::read(out.join("rights.json")).unwrap(),
-        serde_json::to_vec(&rights).unwrap()
-    );
-    assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
+    assert_eq!(result["result"]["rights_digest"], digest(&grants));
     let (code, error) = run("refuse-overwrite", &export);
     assert_eq!(code, 2);
     assert_eq!(error["as_of"], CUT);
     fwaste_wire::envelope::Envelope::<Value>::decode(&serde_json::to_vec(&error).unwrap()).unwrap();
     assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
+    assert_eq!(fs::read(out.join("rights.json")).unwrap(), grants);
+    // Only the byte-checked synthetic pair above can reach the other worker.
+    println!("BD037-FILES {}:{}", hex_lower(&bytes), hex_lower(&grants));
 }
 
 #[test]
@@ -365,7 +367,12 @@ fn run_mirror_in(
 
     let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
     let mut h = Sha256::new();
-    if bead == "BD-003" || (bead == "BD-005" && step.starts_with("swis-")) {
+    let handoff = bead == "BD-037" && dir.is_some();
+    if bead == "BD-003" || (bead == "BD-005" && step.starts_with("swis-")) || handoff {
+        assert!(
+            out.stderr.is_empty(),
+            "{step}: unexpected mirror diagnostics"
+        );
         h.update(stdout.as_bytes());
         println!(
             "{}-OUTPUT {step} {}",
@@ -381,13 +388,24 @@ fn run_mirror_in(
         .map(|a| a.iter().filter_map(|r| r["code"].as_str()).collect())
         .unwrap_or_default();
     let next_actions: Vec<Value> = env["next_actions"].as_array().cloned().unwrap_or_default();
+    let words = if handoff {
+        args.iter()
+            .map(|&arg| match arg {
+                fixture::URL | "private notes" => format!("'{arg}'"),
+                _ => arg.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        args.join(" ")
+    };
     let mut line = serde_json::json!({
         "log": "ADR-VER-04",
         "gate": gate,
         "bead": bead,
         "run_id": run_id,
         "step": step,
-        "command": format!("fwaste-mirror {}", args.join(" ")),
+        "command": format!("fwaste-mirror {words}"),
         "exit_code": code,
         "envelope_digest": digest,
         "duration_ms": dur_ms,

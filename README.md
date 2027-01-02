@@ -1931,7 +1931,16 @@ business date. An outage or a quarantined page returns a nonzero exit and preser
 `last_successful_known_from`. Drift compares successive publication batches, including earlier
 pages. Sentinel reports the recorded outcomes for the sources in this catalog without fetching.
 
-Run `bash tests/e2e/bd-037/run.sh` to check the two binaries against the same synthetic files.
+When an outage, quarantine or expired freshness window prevents a read, check the
+recorded cause and the last good release. A local inspection command appears only when
+the selected page can be read in its permitted lane.
+
+Run `bash tests/e2e/bd-037/run.sh` to exercise both installed binaries with six synthetic
+pages. The mirror checks an initial publication and refuses an overwrite. The script
+passes only the two checked files to the reader. It compares both copies, queries the
+original and backdated releases, checks an outage and recovery, then changes and restores
+the rights file. The returned step log includes the two file reads. No live store or
+operator data is needed.
 
 ### Back up the mirror and reopen the same citation
 

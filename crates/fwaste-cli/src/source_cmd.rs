@@ -189,26 +189,39 @@ impl Query<'_> {
             .with_arg("<src>", source)
             .with_arg("<u>", self.call.flag("--use").unwrap_or("internal_t1_lane"))
             .envelope(self.call.verb.id, self.as_of);
-        let next = &mut env.refusals[0].next;
-        if next.argv.get(1).is_some_and(|s| s == "source") {
-            if matches!(code, RefCode::Ref250 | RefCode::Ref252) && self.call.has("--use") {
-                // Repeating a denied use just repeats the refusal. Show the local
-                // route for that release without suggesting permission to export.
-                *next = NextAction::cmd(
-                    &["fwaste", "source", "rights", source],
-                    "Inspect the permitted local use and its obligations. The requested use remains denied.",
-                );
-            }
-            for flag in ["--catalog", "--pin", "--valid-at", "--max-age-days"] {
-                if let Some(value) = self.call.flag(flag)
-                    && !value.contains(['<', '>'])
-                {
-                    next.argv.extend([flag.to_owned(), value.to_owned()]);
-                }
-            }
-            env.next_actions[0] = next.clone();
+        // A live publisher may recover but an immutable pinned cut cannot.
+        // Repeating that read or silently relaxing a time limit is no remedy.
+        let next = NextAction::human(reason);
+        env.refusals[0].next = next.clone();
+        env.next_actions = vec![next];
+        env
+    }
+
+    fn denied_use(&self, code: RefCode, row: &Snapshot) -> Envelope {
+        // Only an explicit use can fail while a local inspection still works.
+        // A stale or unavailable batch must be repaired first.
+        if let Some((_, reason)) = self.failure(row) {
+            return self.refuse(code, &row.source, reason);
         }
-        env.next_actions.push(NextAction::human(reason));
+        let mut env = self.refuse(
+            code,
+            &row.source,
+            "Use source rights without --use to see the permitted local route.",
+        );
+        let mut next = NextAction::cmd(
+            &["fwaste", "source", "rights", &row.source],
+            "Inspect the permitted local use and its obligations. The requested use remains denied.",
+        );
+        for flag in ["--catalog", "--pin", "--valid-at", "--max-age-days"] {
+            if let Some(value) = self.call.flag(flag) {
+                if value.contains(['<', '>']) {
+                    return env;
+                }
+                next.argv.extend([flag.to_owned(), value.to_owned()]);
+            }
+        }
+        env.refusals[0].next = next.clone();
+        env.next_actions.insert(0, next);
         env
     }
 
@@ -322,11 +335,7 @@ impl Query<'_> {
                         } else {
                             RefCode::Ref250
                         };
-                        return self.refuse(
-                            code,
-                            source,
-                            "Use source rights without --use to see the permitted local route.",
-                        );
+                        return self.denied_use(code, current);
                     }
                     report["use"] = json!(intended);
                     report["rights"] = json!(policy);
