@@ -1520,7 +1520,7 @@ words = ["twin", "card", "export"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--out <file>", "--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>"]
+flags = ["--out <file>", "--out-pin <digest-or-absent>", "--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>"]
 required = ["--out", "--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]

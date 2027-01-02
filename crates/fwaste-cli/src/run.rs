@@ -203,7 +203,7 @@ fn missing_verb(next: &NextAction) -> Option<&'static VerbDef> {
     (!BUILT.contains(&verb.id)).then_some(verb)
 }
 
-fn is_sha256_digest(s: &str) -> bool {
+pub(crate) fn is_sha256_digest(s: &str) -> bool {
     s.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex
@@ -798,11 +798,18 @@ fn evidence_read(call: &Call, context: ReadContext<'_>, world: World) -> Option<
         return Some(context.finish(read));
     }
     if verb == "twin.card.export" {
-        // The export reader already checked the destination without writing.
+        // A different valid card can appear at the same path between preview and write.
         let mut env = context.finish(read);
+        let pin = env
+            .result
+            .as_ref()
+            .and_then(|r| r["plan"]["out_pin"].as_str())
+            .expect("a successful export preview records the destination");
+        let mut request = call.clone();
+        request.flags.insert("--out-pin", Some(pin.to_owned()));
         env.next_actions.push(repeat_action(
-            call, globals, Some(as_of), false,
-            "Recheck both files and the destination, then write the redacted card at this cut. Compare the digest before sharing.",
+            &request, globals, Some(as_of), false,
+            "Write this redacted card if the inputs and destination still match the preview. Compare the digest before sharing.",
         ));
         return Some(env);
     }

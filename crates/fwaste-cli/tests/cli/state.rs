@@ -768,6 +768,41 @@ fn an_export_holds_the_federal_filing_and_nothing_of_the_states() {
 }
 
 #[test]
+fn concurrent_writers_cannot_both_publish_at_the_reviewed_empty_path() {
+    let dir = fresh("empty-path");
+    let out = dir.0.join("both chose this card.json");
+    let path = out.to_str().unwrap();
+    let mut words = vec!["twin", "card", "export", "2000004", "--out", path, "--plan"];
+    let opts = flags();
+    words.extend(opts.iter().map(String::as_str));
+    let (exit, plan) = fwaste("race-preview", &words);
+    assert_eq!(exit, 0);
+    assert!(!out.exists());
+    let next = argv_of(&plan.next_actions[0].argv);
+    let start = std::sync::Barrier::new(2);
+    let attempt = |name| {
+        start.wait();
+        fwaste(name, &next)
+    };
+    let (left, right) = std::thread::scope(|s| {
+        let worker = s.spawn(|| attempt("race-first"));
+        let other = attempt("race-second");
+        (worker.join().unwrap(), other)
+    });
+    let (winner, refused) = if left.0 == 0 {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    assert_eq!((winner.0, refused.0), (0, 8));
+    assert_eq!(refused.1.refusals[0].code, "FWASTE-REF-530");
+    let written = winner.1.result.unwrap()["export"].take();
+    assert_eq!(written, plan.result.unwrap()["plan"]["export"]);
+    assert_eq!(written["digest"], digest(&std::fs::read(&out).unwrap()));
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
 fn an_export_leaves_unrecognized_or_newer_bytes_intact_even_with_the_right_site_id() {
     let dir = fresh("keep-card");
     let original = dir.0.join("original.json");

@@ -181,6 +181,16 @@ Read `result.plan.export` for the proposed digest, byte count and withheld field
 `next_actions[0].argv` to write at the same cutoff. The command checks the caller's grant and inputs
 again. Compare `result.export` with the preview. Previewing does not reserve a file or authorize sharing.
 
+The preview returns `result.plan.out_pin` and includes it in the follow-up
+as `--out-pin`. It is `absent` for a new path or the SHA-256 digest of the
+previous card. If an earlier card appears, disappears or changes after the
+preview, the command returns `FWASTE-REF-530` and leaves the file alone.
+Inspect the path and rerun the original preview without the stale pin.
+You can also pass `--out-pin absent` directly when choosing a fresh path.
+Creating a new file requires a directory that supports hard links. The
+writer links the complete file into place only if the path is still free.
+Keep one writer per path when replacing an existing card.
+
 The file holds the site's EPA filing and LMOP listings with their releases. It leaves out every state fact and lists the
 releases it left out with their notices. It doesn't say whether the two sources agree, because that is a fact about the
 state's figure. Disposal is the total as filed, since carrying it to the state's date would give that date away.

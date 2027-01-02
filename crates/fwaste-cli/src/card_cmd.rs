@@ -5,10 +5,10 @@
 //! reader something about the figure. Disposal is the total as filed: carrying it to the state's measurement date
 //! would give the date away.
 //!
-//! The file is written beside its destination and renamed over it, so a reader finds the last complete export or the
-//! new one. Only a reproducible export of the same site is ever replaced.
+//! The file is written beside its destination and published whole. A new name must still be
+//! free. Only a reproducible export of the same site is ever replaced.
 use crate::grammar::Call;
-use crate::run::{envelope, usage};
+use crate::run::{envelope, is_sha256_digest, usage};
 use crate::site_cmd::{filing, qualified};
 use crate::twin_cmd::Study;
 use fwaste_core::{RefCode, Refusal};
@@ -127,10 +127,31 @@ impl Study<'_> {
                 return usage(verb, self.as_of, why, Vec::new());
             }
         };
+        let prior_digest = replaced.as_deref().map(digest);
+        let observed = prior_digest.as_deref().unwrap_or("absent");
+        let changed = || {
+            let why = "The destination changed or differs from --out-pin. Nothing was written. Review the file and run --plan again without --out-pin.";
+            let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, self.as_of);
+            env.next_actions.push(NextAction::human(why));
+            env
+        };
+        if let Some(pin) = call.flag("--out-pin") {
+            if pin != "absent" && !is_sha256_digest(pin) {
+                return usage(
+                    verb,
+                    self.as_of,
+                    "Use --out-pin absent or the sha256 digest from the preview.".into(),
+                    Vec::new(),
+                );
+            }
+            if pin != observed {
+                return changed();
+            }
+        }
         let withheld = card["state"]["withheld"].clone();
         let kept_back = withheld.as_array().is_some_and(|w| !w.is_empty());
         let output = json!({"file":out,"format":FORMAT,"site":id,"digest":digest(&bytes),
-            "bytes":bytes.len(),"replaced":replaced.as_ref().map(|b| digest(b)),"withheld":withheld});
+            "bytes":bytes.len(),"replaced":prior_digest,"withheld":withheld});
         let parent = match destination(path) {
             Ok(parent) => parent,
             Err(e) => {
@@ -143,15 +164,19 @@ impl Study<'_> {
         };
         if preview {
             report["plan"] = json!({"verbs":[verb],"effects":[],"admissions":[],
-                "commit_supported":false,"written":false,"export":output});
+                "commit_supported":false,"written":false,"out_pin":observed,"export":output});
             return envelope(verb, self.as_of, ExitCode::Ok, Some(report));
         }
-        if let Err(e) = put(parent, path, replaced.as_deref(), &bytes) {
-            let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
-            env.next_actions.push(NextAction::human(&format!(
-                "Could not finish writing {out} ({e}). Verify the file and its digest before retrying."
-            )));
-            return env;
+        match put(parent, path, replaced.as_deref(), &bytes) {
+            Ok(true) => {}
+            Ok(false) => return changed(),
+            Err(e) => {
+                let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
+                env.next_actions.push(NextAction::human(&format!(
+                    "Could not finish writing {out} ({e}). Verify the file and its digest before retrying."
+                )));
+                return env;
+            }
         }
         report["export"] = output;
         let mut env = envelope(verb, self.as_of, ExitCode::Ok, Some(report));
@@ -211,8 +236,8 @@ fn destination(out: &Path) -> io::Result<&Path> {
     Ok(dir)
 }
 
-/// Write `bytes` beside `out`, make them durable, then rename them into place.
-fn put(dir: &Path, out: &Path, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+/// Publish the completed file. Return false if another writer changed the destination.
+fn put(dir: &Path, out: &Path, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<bool> {
     let name = out.file_name().expect("destination checks the file name");
     let mut part = OsString::from(".");
     part.push(name);
@@ -227,13 +252,26 @@ fn put(dir: &Path, out: &Path, before: Option<&[u8]>, bytes: &[u8]) -> io::Resul
         .write_all(bytes)
         .and_then(|()| file.sync_all())
         .and_then(|()| {
-            if standing(out).map_err(io::Error::other)?.as_deref() != before {
-                return Err(io::Error::other("the destination changed during export"));
+            if before.is_none() {
+                // A rename would overwrite a concurrent first writer even after an absence check.
+                return match fs::hard_link(&part, out) {
+                    Ok(()) => Ok(true),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+                    Err(e) => Err(e),
+                };
             }
-            fs::rename(&part, out)
+            if standing(out).map_err(io::Error::other)?.as_deref() != before {
+                return Ok(false);
+            }
+            fs::rename(&part, out).map(|()| true)
         });
-    if moved.is_err() {
-        let _ = fs::remove_file(&part);
+    // A link leaves a second name for the same file. A failed publication leaves only our part.
+    if before.is_none() || !matches!(moved, Ok(true)) {
+        fs::remove_file(&part)?;
     }
-    moved.and_then(|()| File::open(dir)?.sync_all())
+    let published = moved?;
+    if published {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(published)
 }

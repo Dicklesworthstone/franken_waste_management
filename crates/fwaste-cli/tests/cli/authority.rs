@@ -296,6 +296,7 @@ fn a_card_preview_rechecks_authority_and_predicts_the_exact_redacted_file() {
     assert_eq!(preview["verbs"], json!(["twin.card.export"]));
     assert_eq!(preview["effects"], json!([]));
     assert_eq!(preview["export"]["site"], "hh:2000004");
+    assert_eq!(preview["out_pin"], "absent");
     assert!(preview["export"]["replaced"].is_null());
     let omitted = preview["export"]["withheld"].as_array().unwrap();
     assert_eq!(omitted.len(), 3);
@@ -312,6 +313,7 @@ fn a_card_preview_rechecks_authority_and_predicts_the_exact_redacted_file() {
         );
     }
     let next = &plan.next_actions[0];
+    assert!(next.argv.windows(2).any(|w| w == ["--out-pin", "absent"]));
     permit(dir, &["site.show"]);
     let denied = follow(dir, "card-revoked", next, &plan, 7);
     assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
@@ -331,6 +333,67 @@ fn a_card_preview_rechecks_authority_and_predicts_the_exact_redacted_file() {
         source_fixture::digest(&raw)
     );
     assert_eq!(fs::read(&file).unwrap(), raw);
+}
+
+#[test]
+fn the_card_action_binds_the_destination_through_intervening_valid_writes() {
+    let scratch = fresh("review-card-destination");
+    let dir = &scratch.0;
+    permit(dir, &["twin.card.export"]);
+    let name = "reviewer's copy.json";
+    let path = dir.join(name);
+    let words = ["twin", "card", "export", "2000004", "--out", name, "--plan"];
+    let early = state::flags();
+    let mut later = early.clone();
+    let time = later.iter().position(|a| a == "--as-of").unwrap() + 1;
+    later[time] = "2026-12-20T20:36:25Z".into();
+    let empty = ask(dir, "absent-at-review", &words, &later, 0);
+    assert!(!path.exists());
+    let mut invalid = later.clone();
+    invalid.extend(["--out-pin".into(), "changed".into()]);
+    let bad = ask(dir, "malformed-out-pin", &words, &invalid, 2);
+    assert!(why(&bad).contains("--out-pin") && !path.exists());
+    let reject = |env: Envelope| {
+        assert_eq!(env.refusals[0].code, "FWASTE-REF-530");
+        assert!(env.result.is_none() && cmd_argvs(&env).is_empty());
+        assert!(why(&env).contains("--plan"));
+    };
+    let mut missing = later.clone();
+    missing.extend([
+        "--out-pin".into(),
+        source_fixture::digest(b"not at this path"),
+    ]);
+    reject(ask(dir, "gone-at-review", &words, &missing, 8));
+    assert!(!path.exists());
+
+    // A different caller creates a *valid* export of this very site.
+    ask(dir, "earlier-file", &words[..6], &early, 0);
+    let original = fs::read(&path).unwrap();
+    let pin = source_fixture::digest(&original);
+    reject(follow(dir, "appeared", &empty.next_actions[0], &empty, 8));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let mut matching = later.clone();
+    matching.extend(["--out-pin".into(), pin.clone()]);
+    let reviewed = ask(dir, "new-review", &words, &matching, 0);
+    let next = &reviewed.next_actions[0];
+    assert_eq!(next.argv.iter().filter(|a| *a == "--out-pin").count(), 1);
+    assert!(
+        next.argv
+            .windows(2)
+            .any(|w| w == ["--out-pin", pin.as_str()])
+    );
+    let plan = &reviewed.result.as_ref().unwrap()["plan"];
+    assert_eq!(plan["out_pin"], pin);
+    assert_eq!(plan["export"]["replaced"], pin);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let applied = follow(dir, "replace-matching", next, &reviewed, 0);
+    assert_eq!(applied.result.unwrap()["export"], plan["export"]);
+    let changed = fs::read(&path).unwrap();
+    assert_ne!(changed, original);
+    assert_eq!(source_fixture::digest(&changed), plan["export"]["digest"]);
+    reject(follow(dir, "changed-again", next, &reviewed, 8));
+    reject(ask(dir, "changed-at-review", &words, &matching, 8));
+    assert_eq!(fs::read(&path).unwrap(), changed);
 }
 
 #[test]
