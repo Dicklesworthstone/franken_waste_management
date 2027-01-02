@@ -3721,6 +3721,33 @@ with `FWASTE-REF-536` keeps the diagnostic report when a selected pass is missin
 stale, outside the milestone or incompatible with the other passes. A damaged history
 also prevents acceptance. The directory cannot reveal an omitted failure.
 
+### Compare the installed readers before an M0 review
+
+Start with all 22 approved whole-gate replies, including the early GATE-DATA-03
+exit. Obtain the expected checkout and both file digests independently. Each
+digest is `sha256:` followed by the 64 lowercase hex digits for the exact file
+bytes, including the last newline of `chosen.jsonl`. Use a directory containing
+the two installed binaries and a new private work path outside this checkout.
+The comparison needs Bash, GNU timeout and Python 3.11 or newer.
+
+```bash
+bash tests/e2e/bd-201/run.sh --installed "$bin" --records "$records" \
+  --trust "$trust_file" --trust-pin "$policy_digest" \
+  --selected chosen.jsonl --selected-pin "$selection_digest" \
+  --checkout "$commit" --as-of "$at" --work "$private/new-comparison"
+```
+
+The comparison copies the full history and checks the read command printed by
+the installed CLI against the offline result. Both readers must refuse a missing
+early exit, a changed approval and a grant that ends at signing. It then repeats
+the original read and checks all ten steps against the captured replies. Keep
+the copies, `steps.jsonl`, `captures/` and `inspection.json` private. On failure,
+inspect the first failed step, check the originals and use a fresh work path.
+
+Success means the readers agree for these inputs. It grants no release authority.
+Independent review, sealer isolation, upstream filing and runner qualification
+remain separate requirements.
+
 ### Replay the day-one capture offline
 
 Keep the original `data/week1/week1-20261201` under the source repository passed to
