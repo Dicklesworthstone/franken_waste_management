@@ -114,7 +114,8 @@ def checked_pin(cards, compiled):
 
 def check_context(env, argv, cards_pin):
     result = env["result"]
-    verb = ".".join(argv[1:4] if argv[1:3] == ["twin", "conflict"] else argv[1:3])
+    third = argv[1:4] in (["twin", "conflict", "show"], ["twin", "bench", "plan"])
+    verb = ".".join(argv[1:4] if third else argv[1:3])
     require(env["fmt"] == "FMT-ENV-1" and env["verb"] == verb and env["world"] == "sim"
             and env["as_of"] == argv[argv.index("--as-of") + 1], "wrong verb, world or cut")
     require(result["index_digest"] == INDEX_PIN and result["scope"] == "bd-000"
@@ -148,12 +149,44 @@ def check_receipt(step, before, after, eligible_before, eligible_after):
             "the SWIS change report differs from the installed comparison")
 
 
+def at_cut(compiled, cut):
+    return {key: next((v for v in reversed(versions) if v["known_from"] <= cut), None)
+            for key, versions in compiled["sites"].items()}
+
+
+def check_notices(report, compiled, cut):
+    """Even when totals agree, a later notice can reveal a filing that was not available."""
+    ids = {r["source"] for v in at_cut(compiled, cut).values() if v
+           for r in v["records"] + v["roles"]}
+    require(report["sources"] == {key: compiled["sources"][key] for key in ids},
+            "wrong source notices at " + cut)
+
+
 def exclusions(compiled, cut):
     counts = Counter()
-    for versions in compiled["sites"].values():
-        item = next((v for v in reversed(versions) if v["known_from"] <= cut), None)
+    for item in at_cut(compiled, cut).values():
         counts.update(item["excluded_for"] if item else ["not_yet_known"])
     return dict(counts)
+
+
+def bench_plan(sites, compiled, cut, texas, california):
+    """Reconstruct the roster from the two independent joins before expecting any quartile."""
+    visible = at_cut(compiled, cut)
+    rows = []
+    for state, pairs, measure, unit in (
+            ("CA", california, "density_that_would_reconcile_the_two", "st/cy"),
+            ("TX", texas, "federal_room_over_state_room", "ratio")):
+        keys = {k for k, site in sites.items() if site["state"] == state}
+        planned = dict(reporters=len(keys), open_2023=sum(sites[k]["is_open"] == "Y" for k in keys))
+        compared = {k for k in keys if visible[k] and not visible[k]["excluded_for"]}
+        require(compared == set(pairs), f"{state} roster differs at {cut}")
+        omitted = Counter(reason for k in keys - compared
+                          for reason in (visible[k]["excluded_for"] if visible[k] else ["not_yet_known"]))
+        grades = Counter(visible[k]["grade"] or "none" for k in compared)
+        observed = dict(compared=len(pairs), by_grade=dict(grades), left_out=dict(omitted),
+                        state_figure_is_zero=sum(lo == 0 for _, (lo, _) in pairs.values()))
+        rows.append(dict(state=state, measure=measure, unit=unit, planned=planned, observed=observed))
+    return rows
 
 
 def replay(options):
@@ -185,6 +218,8 @@ def replay(options):
                 and codes == (["FWASTE-REF-" + refusal] if refusal else []),
                 f"{step} exit {code} {codes}")
         check_context(env, argv, cards_pin)
+        if env["verb"] in {"twin.contradictions", "twin.tasks", "twin.bench.plan", "twin.bench"}:
+            check_notices(env["result"], compiled, env["as_of"])
         return env["result"], actions
 
     def read(step, words, cut, *extra, **expect):
@@ -213,6 +248,11 @@ def replay(options):
             old, _ = read("before-" + day, "twin contradictions", just_before)
             require(disputes(old) == previous and old["population"]["left_out"] == exclusions(compiled, just_before),
                     "a later admission changed the earlier cut")
+        plan, _ = read("bench-plan-" + day, "twin bench plan", cut)
+        roster = bench_plan(sites, compiled, cut, texas, california)
+        coverage = dict(states=["CA", "TX"], national=False, reporters_in_release=len(sites))
+        require(plan["bench"] == roster and plan["coverage"] == coverage and plan["design_band_bps"] == "0",
+                "wrong benchmark plan at " + cut)
         for band in (0, 1000):
             extra = ["--capacity-band-bps", str(band)] if band else []
             step = f"contradictions-{day}-{band}"
@@ -231,9 +271,13 @@ def replay(options):
                 previous, eligible = rows, set(pairs)
             counts[cut, band] = len(pairs), len(rows)
             tasks, _ = read("tasks" + step[14:], "twin tasks", cut, *extra)
+            require(tasks["population"] == population, step + " task population")
             require([t["set_id"] for t in tasks["tasks"]] == ["remaining:hh:" + r[0] for r in want]
                     and all(t["priced"] is False for t in tasks["tasks"]), step + " tasks")
             bench, _ = read("bench" + step[14:], "twin bench", cut, *extra)
+            require(bench["coverage"] == coverage and bench["design_band_bps"] == str(band)
+                    and [{k: row[k] for k in roster[0]} for row in bench["bench"]] == roster,
+                    step + " changed the planned cohort")
             told = {r["state"]: (r["observed"]["compared"], r["negative"]["certain"], r["negative"]["possible"],
                                  [tuple(Fraction(r[q][end]) for end in ("lo", "hi")) for q in ("p25", "p50", "p75")])
                     for r in bench["bench"]}

@@ -110,6 +110,13 @@ set and gives a command that shows it.
 
 ## Find the disagreements
 
+Use `--as-of` with a UTC timestamp to reopen a comparison. The source notices on
+`twin contradictions`, `twin tasks`, `twin bench plan` and `twin bench` come from
+the cards in force at that second. They include the filings behind exclusions
+and recorded roles. A download becomes visible when the complete card is
+available. Use `--state CA` or `--state TX` to narrow both the sites and the
+notices. The state file digest always identifies the complete input file.
+
 ```bash
 fwaste twin contradictions --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN" --state CA
 fwaste twin tasks --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"

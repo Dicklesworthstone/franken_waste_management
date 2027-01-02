@@ -168,6 +168,9 @@ fn a_later_capture_changes_later_reads_and_never_the_earlier_cut() {
         &["twin", "conflict", "show", REVISED],
         &["owner", "show", "2000004"],
         &["site", "show", "2000004", "--set"],
+        &["twin", "bench", "plan"],
+        &["twin", "bench"],
+        &["twin", "contradictions"],
     ] {
         assert_eq!(
             at_first(file.to_str().unwrap(), args),
@@ -573,6 +576,55 @@ fn the_bench_covers_its_cohort_and_keeps_every_quartile_a_range() {
         LATER,
         2,
     );
+}
+
+#[test]
+fn state_reports_cite_only_the_selected_releases_in_force_at_the_cut() {
+    let mut cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    let sources = cards["sources"].as_object_mut().unwrap();
+    // The partial download predates the cut. The completed edition does not.
+    for (id, source) in sources.iter_mut() {
+        if id.ends_with("@2026-12-20") {
+            source["captured_at"] = json!("2026-12-20T20:36:21Z");
+        }
+    }
+    let notices = |suffix: &str| {
+        let mut selected = sources.clone();
+        selected.retain(|id, _| id.ends_with(suffix));
+        Value::Object(selected)
+    };
+    let initial = notices("@2026-12-01");
+    let revision = notices("@2026-12-20");
+    let texas = notices("@fy2024");
+    assert_eq!(initial.as_object().unwrap().len(), 3);
+    assert_eq!(revision.as_object().unwrap().len(), 3);
+    assert_eq!(texas.as_object().unwrap().len(), 1);
+    let dir = fresh("citations");
+    let path = dir.0.join("editions.json");
+    std::fs::write(&path, to_canonical_bytes(&cards).unwrap()).unwrap();
+    for (verb, words) in [
+        ("plan", &["twin", "bench", "plan"][..]),
+        ("bench", &["twin", "bench"]),
+        ("tasks", &["twin", "tasks"]),
+        ("gaps", &["twin", "contradictions"]),
+    ] {
+        for (label, state, cut, expected) in [
+            ("none", "CA", LISTED, &json!({})),
+            ("first", "ca", FIRST, &initial),
+            ("early", "CA", "2026-12-20T20:36:24Z", &initial),
+            ("later", "CA", LATER, &revision),
+            ("texas", "TX", LATER, &texas),
+        ] {
+            let flags = files(path.to_str().unwrap(), cut);
+            let mut args = words.to_vec();
+            args.extend(["--state", state]);
+            args.extend(flags.iter().map(String::as_str));
+            let step = format!("notices-{verb}-{label}");
+            let (exit, env) = fwaste(&step, &args);
+            assert_eq!(exit, 0, "{step}: {}", why(&env));
+            assert_eq!(&env.result.unwrap()["sources"], expected, "{step}");
+        }
+    }
 }
 
 fn export(step: &str, id: &str, out: &std::path::Path, cards: &str, cut: &str) -> (i32, Envelope) {

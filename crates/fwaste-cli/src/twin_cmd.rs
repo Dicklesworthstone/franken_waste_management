@@ -532,10 +532,16 @@ impl Study<'_> {
         Ok((v, Some(c)))
     }
 
-    /// The notices and digests of just the releases a card cites. Their obligations travel with every output.
+    /// The notices and digests travel with the records they cover, including exclusions and roles.
     pub(crate) fn cited(&self, card: &Card) -> Value {
-        let ids = card.records.iter().map(|r| &r.source);
-        let ids = ids.chain(card.roles.iter().map(|r| &r.source));
+        self.citations([card])
+    }
+
+    fn citations<'a>(&self, cards: impl IntoIterator<Item = &'a Card>) -> Value {
+        let ids = cards.into_iter().flat_map(|card| {
+            let records = card.records.iter().map(|r| &r.source);
+            records.chain(card.roles.iter().map(|r| &r.source))
+        });
         json!(
             ids.map(|id| (id, &self.cards.sources[id]))
                 .collect::<BTreeMap<_, _>>()
@@ -983,6 +989,15 @@ impl Study<'_> {
                         self.cards.states.join(", ")
                     ));
                 }
+                // An individual download can precede admission of its complete release.
+                // Use the standing cards at this cut, including those explaining exclusions.
+                let selected = self.cards.sites.keys().filter(|key| {
+                    state
+                        .as_deref()
+                        .is_none_or(|s| s == self.index.hh[*key].place.state)
+                });
+                report["sources"] =
+                    self.citations(selected.filter_map(|key| self.known(key).last()));
                 if verb.starts_with("twin.bench") {
                     if call.has("--province") {
                         return bad(
@@ -1000,7 +1015,6 @@ impl Study<'_> {
                     report["coverage"] = json!({"states":self.cards.states,"national":false,
                         "reporters_in_release":self.index.hh.len()});
                     report["design_band_bps"] = json!(self.band.to_string());
-                    report["sources"] = json!(self.cards.sources);
                     return done(report);
                 }
                 let (counts, found) = match self.conflicts(state.as_deref()) {
@@ -1021,7 +1035,6 @@ impl Study<'_> {
                     "contradictions"
                 };
                 report[field] = json!(rows.collect::<Vec<_>>());
-                report["sources"] = json!(self.cards.sources);
                 done(report)
             }
         }

@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-31 UTC | BD-038 · BD-043 · [Read a state cohort at a cut](docs/state-records.md#find-the-disagreements) | Limit source notices to the cards in force at the requested time and in the requested state. Reconcile each benchmark plan with the independently joined sites, including every reason for leaving one out. |
 | Unreleased | 2026-12-31 UTC | BD-202 · BD-016 · [Recheck forecast recovery](crates/fwaste-cli/tests/recover_forecast.rs) | Check the recorded step names before looking up private replies. Exercise a renamed step and a duplicate, then replay both original histories after all substitutions. |
 | Unreleased | 2026-12-31 UTC | BD-043 · BD-204 · [Find what changed at each release](docs/state-records.md#find-what-changed-at-each-release) | Separate corrected filings from reordered rows and show when a California comparison changes. Reopen each dated card with the installed CLI and reject a missing observation or altered citation before replay. |
 | Unreleased | 2026-12-31 UTC | BD-204 · BD-040 · [Check a site against later registry releases](README.md#check-a-site-against-later-registry-releases) | Follow a reporter across pinned ECHO downloads from the archive or mirror baseline. Show which exact local links changed and which lookups opened or cleared while preserving the original site card. |
