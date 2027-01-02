@@ -99,6 +99,13 @@ Opening a refused point as a set also keeps the age limit. If the measurement is
 `FWASTE-REF-231` offers an explicit read of the dated filings without the limit. The report
 and its investigation task stay the same when you reopen it.
 
+For a comparable site, `state_evidence.inputs` holds only the amounts used.
+Check `excluded_records` for other rows at the same site. Each keeps the
+source key, row number and reason for exclusion. Look up that key in
+`state_evidence.sources` for the release and notice. When the whole site
+is excluded, `records` contains all its rows and `excluded_for` says why
+there is no comparison.
+
 The separate `owner show` action uses the exact listing and its source files. It leaves out the
 capacity assumptions. `owner show` takes a site or a name. A name must match a printed name in full, apart from
 case, periods, commas, spacing and a final `Co` or `Company`. Longer names that contain it are listed

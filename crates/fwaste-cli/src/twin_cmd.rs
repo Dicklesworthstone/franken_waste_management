@@ -539,6 +539,14 @@ impl Study<'_> {
             serde_json::to_value(&c.combined).map_err(|e| CoreError::Invalid(e.to_string()))?;
         if detail {
             v["inputs"] = json!(self.inputs(reporter, card)?);
+            // A comparable site can also have a closed cell, an unmeasured activity or a
+            // permit of another type. Keep the citation without making it a set member.
+            let excluded: Vec<_> = card
+                .records
+                .iter()
+                .filter(|r| r.excluded_for.is_some())
+                .collect();
+            v["excluded_records"] = json!(excluded);
             let mut before = Vec::new();
             for old in earlier.iter().filter(|o| o.excluded_for.is_empty()) {
                 let then = self.compare(key, reporter, old)?;

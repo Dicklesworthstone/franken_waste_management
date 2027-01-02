@@ -86,6 +86,12 @@ fn each_amount_traces_to_its_release_row_unit_date_and_class() {
     assert_eq!(texas["grade"], "A");
     let inputs = texas["inputs"].as_array().unwrap();
     assert_eq!(inputs.len(), 3, "the row of another permit type stays out");
+    let cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    assert_eq!(
+        texas["excluded_records"],
+        json!([cards["sites"]["2000001"][0]["records"][1]])
+    );
+    assert_eq!(texas["excluded_records"][0]["excluded_for"], "permit_type");
     assert_eq!(inputs[0]["value"]["amount"], "1000");
     assert_eq!(inputs[0]["value"]["unit"], "t");
     assert_eq!(inputs[0]["source"]["citation"]["row"], 7);
@@ -105,11 +111,30 @@ fn each_amount_traces_to_its_release_row_unit_date_and_class() {
     // Without --members the set still names its members. site show returns the same evidence.
     let plain = evidence("texas-plain", TEXAS, &[], FIRST);
     assert!(plain.get("inputs").is_none());
+    assert!(plain.get("excluded_records").is_none());
     assert_eq!(plain["set"], texas["set"]);
     let shown = report("site", &["site", "show", "2000001", "--set"], FIRST);
     let remaining = &shown["site"]["remaining"];
     assert_eq!(remaining["state_evidence"], plain);
     assert_eq!(remaining["members"][0]["method"], "hh_hist_union_annual");
+}
+
+#[test]
+fn omitted_activities_follow_the_selected_edition_and_never_contribute_to_the_set() {
+    let cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    for (i, cut) in [FIRST, LATER].into_iter().enumerate() {
+        let site = report("omissions", &["site", "show", "2000004", "--members"], cut);
+        let detail = evidence("omitted-set", REVISED, &["--members"], cut);
+        assert_eq!(site["site"]["remaining"]["state_evidence"], detail);
+        let records = &cards["sites"]["2000004"][i]["records"];
+        assert_eq!(detail["excluded_records"], json!([records[1]]));
+        assert_eq!(detail["excluded_records"][0]["excluded_for"], "status");
+        assert_eq!(detail["inputs"].as_array().unwrap().len(), 3);
+        assert_eq!(detail["inputs"][2]["source"]["row"], records[0]["row"]);
+        assert_eq!(detail["inputs"][2]["value"]["amount"], records[0]["amount"]);
+        let source = records[1]["source"].as_str().unwrap();
+        assert_eq!(detail["sources"][source], cards["sources"][source]);
+    }
 }
 
 #[test]
