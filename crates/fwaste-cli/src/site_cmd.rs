@@ -1,5 +1,5 @@
 //! Pinned, read-only federal source records. A program ID links records, never owners or units.
-use crate::examples::{SITES, STATE_CARDS};
+use crate::examples::{SITES, STATE_CARDS, missing_release};
 use crate::grammar::Call;
 use crate::run::{ReadContext, envelope, push_option, usage};
 use crate::source_cmd::hex;
@@ -370,18 +370,6 @@ fn refused(verb: &str, as_of: &str, code: RefCode, why: &str) -> Envelope {
         .with_arg("<u>", "internal_t1_lane")
         .envelope(verb, as_of);
     env.next_actions.push(NextAction::human(why));
-    env
-}
-
-fn missing_release(verb: &str, as_of: &str, why: &str) -> Envelope {
-    // A local import never grants access or establishes a replacement digest.
-    // An EPA catalog lookup cannot supply a missing pair of state cards.
-    let mut env = Refusal::new(RefCode::Ref253, why).envelope(verb, as_of);
-    let next = NextAction::human(why);
-    for r in &mut env.refusals {
-        r.next = next.clone();
-    }
-    env.next_actions = vec![next];
     env
 }
 

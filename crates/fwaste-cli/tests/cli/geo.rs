@@ -54,6 +54,88 @@ fn altered(name: &str, rework: bool, change: impl Fn(&mut Value)) -> (super::Scr
 const PATHS: [&str; 4] = ["market", "paths", "--origin", "cell-17"];
 
 #[test]
+fn the_installed_pilot_distinguishes_first_import_from_damaged_evidence() {
+    let travel = std::fs::read(FILE).unwrap();
+    let survey = include_bytes!("../../../../tests/e2e/bd-039/loads.json");
+    let commands: [&[&str]; 7] = [
+        &["geo", "snapshot", "list"],
+        &["geo", "snapshot", "show", "roads-2026-06"],
+        &["geo", "time", "--from", "cell-17", "--to", "north-landfill"],
+        &PATHS,
+        &["market", "catchment", "show", "south-landfill", "--paths"],
+        &["airspace", "status", "--def", "net_apparent"],
+        &["airspace", "auf", "--def", "net_apparent"],
+    ];
+    for (i, words) in commands.iter().enumerate() {
+        let (option, bytes, cut) = if words[0] == "airspace" {
+            ("--survey", survey.as_slice(), "2026-01-03T10:00:00Z")
+        } else {
+            ("--network", travel.as_slice(), "2026-07-01T00:00:00Z")
+        };
+        let operator = fresh("operator");
+        let recipient = fresh("recipient");
+        let name = "local inputs.json";
+        let pin = digest(bytes);
+        let run = |root: &std::path::Path, action: &[&str], tag: &str, expected: i32| {
+            let (exit, env) = super::checked_in(
+                "GATE-SURF-01",
+                "BD-039",
+                &format!("pilot-{i}-{tag}"),
+                action,
+                Some(root),
+            );
+            assert_eq!(exit, expected, "{i} {tag}: {}", why(&env));
+            if exit != 0 {
+                assert!(env.result.is_none());
+                assert_eq!(env.refusals[0].next, env.next_actions[0]);
+                assert!(cmd_argvs(&env).is_empty());
+            }
+            env
+        };
+        let mut args = words.to_vec();
+        args.extend([option, name, "--pin", &pin, "--as-of", cut, "--plan"]);
+        std::fs::write(operator.0.join(name), bytes).unwrap();
+        let plan = run(&operator.0, &args, "plan", 0);
+        let actions = cmd_argvs(&plan);
+        assert_eq!(actions.len(), 1);
+        let argv = argv_of(&actions[0]);
+        assert!(argv.contains(&name) && argv.contains(&pin.as_str()));
+        assert!(!argv.contains(&"--plan"));
+        let original = run(&operator.0, &argv, "read", 0);
+        let dest = recipient.0.join(name);
+        for (phase, request) in [("review", args.as_slice()), ("reopen", argv.as_slice())] {
+            let missing = run(&recipient.0, request, phase, 5);
+            assert_eq!(missing.refusals[0].code, "FWASTE-REF-253");
+            assert!(why(&missing).contains(option) && why(&missing).contains("--pin"));
+            assert!(!dest.exists());
+        }
+        let wrong: Vec<_> = argv
+            .iter()
+            .map(|&s| if s == pin { "bad-pin" } else { s })
+            .collect();
+        let refused = run(&recipient.0, &wrong, "bad-pin", 8);
+        assert_eq!(refused.refusals[0].code, "FWASTE-REF-530");
+        #[cfg(unix)]
+        {
+            let guest = fresh("linked");
+            std::os::unix::fs::symlink(operator.0.join(name), guest.0.join(name)).unwrap();
+            let refused = run(&guest.0, &argv, "link", 8);
+            assert_eq!(refused.refusals[0].code, "FWASTE-REF-530");
+        }
+        std::fs::write(&dest, [bytes, b"\n"].concat()).unwrap();
+        let failed = run(&recipient.0, &argv, "changed", 8);
+        assert_eq!(failed.refusals[0].code, "FWASTE-REF-530");
+        std::fs::write(&dest, bytes).unwrap();
+        let copy = run(&recipient.0, &argv, "restored", 0);
+        assert_eq!(
+            serde_json::to_value(copy).unwrap(),
+            serde_json::to_value(original).unwrap()
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn roads_and_priced_paths_have_separate_observation_dates() {
     let list = ["geo", "snapshot", "list"];
     let show = ["geo", "snapshot", "show", "roads-2026-06"];

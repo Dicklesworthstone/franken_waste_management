@@ -514,6 +514,10 @@ fwaste airspace status --survey fwaste:example/loads --pin "$pin" \
 The quote changes sign at about 13.18 years. The [three-load survey](docs/airspace.md#follow-placed-loads-back-to-the-scale)
 shows 40 to 60 short tons of remaining capacity. Run it one second earlier to see how a late approval changes that range.
 
+With local inputs, a missing `--network` or `--survey` file gives exit 5 when
+the supplied digest is well formed. Import the approved file and keep the
+original `--pin` on the retry. A mismatched file fails verification with exit 8.
+
 The [haul example](docs/haul-paths.md) follows one origin to two landfills. The roads are dated June 30.
 The prices and the recorded paths first appear on July 1. The direct trip north costs $52.80 to $61.07
 per short ton delivered. Flow control rules out the transfer to the same landfill.

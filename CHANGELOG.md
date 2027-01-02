@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-039 · BD-205 · [Recover missing pilot inputs](README.md#try-the-installed-cli-from-any-directory) | Distinguish absent network and survey files from failed verification on five route and market commands and two airspace reads. |
 | Unreleased | 2027-01-01 UTC | BD-023 · BD-205 · [Check private step captures](README.md#inspect-saved-steps-offline) | Expose the ordered scenario check in the installed verifier. Allow a separate log digest for envelope diagnostics and report which checks ran. |
 | Unreleased | 2027-01-01 UTC | BD-205 · BD-038 · [Distinguish missing site inputs](README.md#try-the-installed-cli-from-any-directory) | Identify an absent federal index or state release and retain the original pin. Keep damaged files, linked inputs and changed bytes on the verification path. |
 | Unreleased | 2027-01-01 UTC | BD-205 · BD-203 · [Reopen an offer on another machine](README.md#reopen-the-quote-on-another-machine) | Bind the original profile bytes, annual basis, time and caller to a printed read. Recheck authority and recompute the pin in the offline price readers. |

@@ -720,16 +720,25 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
     let Ok(day) = Date::parse(as_of.get(..10).unwrap_or_default()) else {
         return bad("Supply a UTC observation time between years 0001 and 9999.".into());
     };
-    let Some(bytes) = NETWORK.read(path, pin) else {
-        let why = "The travel file is missing or is not the one the pin names.";
-        return refused(
-            verb,
-            as_of,
-            &Refusal::new(RefCode::Ref530, why),
-            NextAction::human(
-                "Restore the reviewed travel file and compare its SHA-256 with the original pin before retrying.",
-            ),
-        );
+    let bytes = match NETWORK.required(path, pin) {
+        Ok(bytes) => bytes,
+        Err(RefCode::Ref253) => {
+            return crate::examples::missing_release(
+                verb,
+                as_of,
+                "Import the approved travel file at --network and retry with the original --pin.",
+            );
+        }
+        Err(code) => {
+            return refused(
+                verb,
+                as_of,
+                &Refusal::new(code, "The travel file cannot be verified against its pin."),
+                NextAction::human(
+                    "Restore the reviewed travel file and compare its SHA-256 with the original pin before retrying.",
+                ),
+            );
+        }
     };
     let mut file: File = match from_strict_json(&bytes) {
         Ok(file) => file,
