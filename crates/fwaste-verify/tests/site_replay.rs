@@ -177,15 +177,28 @@ fn daymet() -> Value {
     selected
 }
 
-fn current() -> Value {
+fn photographed() -> Value {
     let mut selected = daymet();
     selected["count"] = json!(9947);
     selected["aerial"] = json!("a3a9c407d7eb7e56284850a0c8da75df22ed1b527d831d1f9428152232ced99f");
     selected
 }
 
-fn editions() -> [Value; 4] {
-    [earlier(), nclimgrid(), daymet(), current()]
+fn current() -> Value {
+    let mut selected = photographed();
+    selected["count"] = json!(9846);
+    selected["aerial"] = json!("018ebfd2334b986126c17c4daebd7a121dd5968b982eded651e2a6f1dab3f113");
+    selected["federal"]["fleet.json.br"] =
+        json!("819618a368a1106b6e9e48e664be6be27bbb2feb5d1422446a3ee0fbe1a8f4c4");
+    selected["federal"]["rain.bin.br"] =
+        json!("35c2ec351af2e595433378755e0e2a6dea9453990e6873fffaee1b125cc03eb1");
+    selected["federal"]["terrain.bin.br"] =
+        json!("0994d146edfbf886c31d219a1b05bc2ff69d0af0f7855f4e0978289400725ba6");
+    selected
+}
+
+fn editions() -> [Value; 5] {
+    [earlier(), nclimgrid(), daymet(), photographed(), current()]
 }
 
 #[test]
@@ -256,12 +269,13 @@ fn a_release_must_be_recognized_as_a_whole_even_when_the_images_match() {
 fn site_counts_and_test_coverage_follow_the_selected_edition() {
     let spec = proposal();
     let old = earlier();
-    for (selected, sites, images, minimum) in [
-        (nclimgrid(), "2297", 1846, 432),
-        (daymet(), "4386", 1846, 434),
-        (current(), "4386", 9868, 436),
+    for (selected, sites, images, links, minimum) in [
+        (nclimgrid(), "2297", 1846, "7159", 432),
+        (daymet(), "4386", 1846, "7159", 434),
+        (photographed(), "4386", 9868, "7159", 436),
+        (current(), "4330", 9767, "7181", 476),
     ] {
-        let level = LEVEL.replace("894", sites).replace("7081", "7159");
+        let level = LEVEL.replace("894", sites).replace("7081", links);
         let illustrated = level.replace("0 aerial", &format!("{images} aerial"));
         let pictures = json!({"images":{"count":images,"sha256":selected["aerial"]}}).to_string();
         for (step, raw) in [
@@ -273,7 +287,7 @@ fn site_counts_and_test_coverage_follow_the_selected_edition() {
             assert!(paired(&spec, &old, step, raw).is_err());
         }
         assert!(paired(&spec, &selected, "level-build", LEVEL).is_err());
-        for other in [1464, 1846, 9868] {
+        for other in [1464, 1846, 9868, 9767] {
             if other != images {
                 let wrong = level.replace("0 aerial", &format!("{other} aerial"));
                 assert!(paired(&spec, &selected, "illustrated-build", &wrong).is_err());
@@ -282,12 +296,12 @@ fn site_counts_and_test_coverage_follow_the_selected_edition() {
             }
         }
         for mixed in [
-            illustrated.replace("7159", "7081"),
+            illustrated.replace(links, "7081"),
             illustrated.replace(sites, "894"),
         ] {
             assert!(paired(&spec, &selected, "illustrated-build", &mixed).is_err());
         }
-        for other in ["2297", "4202", "4386"] {
+        for other in ["2297", "4202", "4386", "4330"] {
             if other != sites {
                 for (step, raw) in [("level-build", &level), ("illustrated-build", &illustrated)] {
                     assert!(paired(&spec, &selected, step, &raw.replace(sites, other)).is_err());

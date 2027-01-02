@@ -226,6 +226,20 @@ const EDITIONS: &[Edition] = &[
         minimum_tests: 436,
         ..DAYMET
     },
+    // The release of January 1 left out 57 landfills that repeat another and added one, moved 141 squares onto their
+    // landfill, left out two black photos and drew the ground from the newest lidar.
+    Edition {
+        fleet: "819618a368a1106b6e9e48e664be6be27bbb2feb5d1422446a3ee0fbe1a8f4c4",
+        rain: "35c2ec351af2e595433378755e0e2a6dea9453990e6873fffaee1b125cc03eb1",
+        terrain: "0994d146edfbf886c31d219a1b05bc2ff69d0af0f7855f4e0978289400725ba6",
+        aerial: "018ebfd2334b986126c17c4daebd7a121dd5968b982eded651e2a6f1dab3f113",
+        images: 9767,
+        places: 4330,
+        references: 7181,
+        browser_files: 63,
+        minimum_tests: 476,
+        ..DAYMET
+    },
 ];
 
 impl Edition {
