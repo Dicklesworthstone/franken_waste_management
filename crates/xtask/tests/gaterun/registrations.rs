@@ -391,6 +391,7 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
         "tests/e2e/bd-027/check_trace.py",
         "tests/e2e/bd-037/check.py",
         "tests/e2e/bd-038/twin.py",
+        "tests/e2e/bd-039/pilot.py",
         "tests/e2e/bd-239/replay.py",
         "tests/e2e/bd-238/replay.py",
     ] {

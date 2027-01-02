@@ -318,6 +318,33 @@ mod tests {
     }
 
     #[test]
+    fn pilot_diagnostics_need_authority_and_both_state_cards() {
+        let pilot = REVIEWED.iter().find(|s| s.task == "BD-039").unwrap();
+        assert_eq!(requirements_for("BD-039"), ["e2e:bd-039"]);
+        assert_eq!(
+            pilot.prerequisites,
+            [
+                ("BD-030", "GATE-SURF-01"),
+                ("BD-033", "GATE-AUTH-01"),
+                ("BD-043", "KA-WST-76"),
+                ("BD-043", "KA-WST-92"),
+            ]
+        );
+        let key = (pilot.task.to_owned(), pilot.command.to_owned());
+        let mut proofs = vec![key.clone()];
+        for &(task, check) in pilot.prerequisites {
+            assert!(requirements_for(task).iter().any(|name| name == check));
+            proofs.push((task.to_owned(), check.to_owned()));
+        }
+        assert!(supported(proofs.clone(), REVIEWED).contains(&key));
+        for i in 1..proofs.len() {
+            let mut missing = proofs.clone();
+            missing.remove(i);
+            assert!(!supported(missing, REVIEWED).contains(&key));
+        }
+    }
+
+    #[test]
     fn the_source_handoff_needs_both_time_checks_and_the_original_mirror() {
         assert_eq!(requirements_for("BD-037"), ["e2e:bd-037"]);
         let source = REVIEWED.iter().find(|s| s.task == "BD-037").unwrap();

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 pub(super) mod atlas;
 pub(super) mod calibration;
+pub(super) mod diagnostics;
 pub(super) mod forecast;
 pub(super) mod install;
 pub(super) mod mirror;
@@ -99,6 +100,19 @@ pub(crate) static REVIEWED: &[Scenario] = &[
             ("BD-016", "e2e:bd-016"),
             ("BD-033", "GATE-AUTH-01"),
             ("BD-037", "e2e:bd-037"),
+            ("BD-043", "KA-WST-76"),
+            ("BD-043", "KA-WST-92"),
+        ],
+    },
+    Scenario {
+        task: "BD-039",
+        command: "e2e:bd-039",
+        gate: "GATE-SURF-01",
+        milestone: "M0",
+        inputs: diagnostics::INPUTS,
+        prerequisites: &[
+            ("BD-030", "GATE-SURF-01"),
+            ("BD-033", "GATE-AUTH-01"),
             ("BD-043", "KA-WST-76"),
             ("BD-043", "KA-WST-92"),
         ],
@@ -256,8 +270,8 @@ pub fn check_selection(
     let launch = match spec.task {
         "BD-001" => mirror::ARGV.to_vec(),
         "BD-018" => vec!["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
-        // The no-argument reader checks several different historical gates.
-        "BD-016" => vec!["bash", script.as_str(), "--registered"],
+        // The standalone modes also accept operator-selected inputs or seeds.
+        "BD-016" | "BD-039" => vec!["bash", script.as_str(), "--registered"],
         _ => vec!["bash", script.as_str()],
     };
     if gate != spec.gate || milestone != spec.milestone || argv != launch || inputs != spec.inputs {
@@ -295,6 +309,10 @@ impl Scenario {
                 .map(|item| item.step)
                 .collect(),
             "BD-038" => twin::steps()?,
+            "BD-039" => diagnostics::inventory()?
+                .into_iter()
+                .map(|row| row.step)
+                .collect(),
             "BD-016" | "BD-202" => forecast::steps(self.task)?,
             "BD-240" => site::steps(),
             "BD-241" => atlas::steps(),

@@ -41,10 +41,14 @@ def worker_outputs(stream, marker, names):
 
 def capture_steps(lines, outputs):
     """Match all bytes before writing any runner files. Never reconstruct a missing output."""
+    # A relay can supply an iterator. Check its full length and order once
+    # before indexing it for both passes, also on Python 3.9 workers.
+    lines = list(lines)
     steps = [parse_step(line, "capture") for line in lines]
     if [row.get("step") for row in steps] != list(outputs):
         raise ValueError("expected all original outputs in step order")
-    for name, row in zip(outputs, steps, strict=True):
+    for index, name in enumerate(outputs):
+        row = steps[index]
         actual = "sha256:" + sha256(outputs[name]).hexdigest()
         digest = row.get("envelope_digest")
         if not isinstance(digest, str) or not digest.isascii() or not hmac.compare_digest(actual, digest):
@@ -53,7 +57,8 @@ def capture_steps(lines, outputs):
         directory = Path(os.environ["FWASTE_E2E_CAPTURE"])
         if not directory.is_absolute() or directory.is_symlink() or not directory.is_dir():
             raise ValueError("supply a private runner capture directory")
-        for name, line in zip(outputs, lines, strict=True):
+        for index, name in enumerate(outputs):
+            line = lines[index]
             path = directory / sha256(name.encode()).hexdigest()
             with os.fdopen(os.open(path, os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o600), "wb") as f:
                 f.write(line.encode() + b"\n" + outputs[name])

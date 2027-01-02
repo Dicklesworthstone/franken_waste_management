@@ -193,8 +193,9 @@ gaps and how to build and verify the current edition.
 >   all 46 integration rows in §57.21 with their scenario sections and required commands.
 >   `result.scenario_commands` lists the assignments.
 >   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
->   BD-202, BD-203 and BD-238 through BD-241 have compiled step inventories. Run
->   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 38 remaining scenarios.
+>   [BD-039](docs/haul-paths.md#check-it), BD-202, BD-203 and BD-238 through BD-241 have compiled
+>   step inventories. Run
+>   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 37 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.

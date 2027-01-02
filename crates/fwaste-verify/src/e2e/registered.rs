@@ -3,7 +3,7 @@
 
 use super::check_steps;
 use super::scenarios::{
-    atlas::Recovery, calibration, forecast, install, mirror, paid_stop::PaidStop,
+    atlas::Recovery, calibration, diagnostics, forecast, install, mirror, paid_stop::PaidStop,
     quotes::QuotePairs, site, source, trace, twin,
 };
 use fwaste_core::registry;
@@ -269,6 +269,15 @@ pub(super) fn checked_lines<'a>(
     } else {
         Vec::new()
     };
+    let pilot = if steps.iter().any(|step| step.fields["bead"] == "BD-039") {
+        let inventory = diagnostics::inventory()?;
+        if inventory.len() != count {
+            return Err("expected all BD-039 pilot responses".into());
+        }
+        Some(inventory)
+    } else {
+        None
+    };
     let mut actual = stream.split_terminator('\n');
     let mut lines = Vec::with_capacity(count);
     for (i, expected) in steps.iter().enumerate() {
@@ -323,6 +332,15 @@ pub(super) fn checked_lines<'a>(
                     expected.name
                 ));
             }
+        }
+        if let Some(pilot) = &pilot
+            && (pilot[i].step != expected.to_json() || digest != pilot[i].digest)
+        {
+            return Err(format!(
+                "step {} ({}) disagrees with the independent pilot calculation",
+                i + 1,
+                expected.name
+            ));
         }
         lines.push((line, digest));
     }

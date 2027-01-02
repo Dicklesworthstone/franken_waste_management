@@ -297,6 +297,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-018", "e2e:bd-018"),
         ("BD-037", "e2e:bd-037"),
         ("BD-038", "e2e:bd-038"),
+        ("BD-039", "e2e:bd-039"),
         ("BD-043", "KA-WST-76"),
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),
