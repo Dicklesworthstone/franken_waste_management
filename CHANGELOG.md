@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-229 · [Replay the installed market comparison](README.md#replay-the-installed-market-comparison) | Check 58,000 triples across five synthetic families. Refuse a changed count even if neither bound moves. Require the 293 responses in order and a verified roster run. Name missing public steps without disclosing private commands. |
 | Unreleased | 2027-01-01 UTC | BD-229 · [Compare every resampled market pair](README.md#check-the-market-draws) | Compare the original copy loop and a cached market table for the same 200 draws. Keep the first divergence and the 250 ms budget visible. Use the direct decision until the native benchmark supports a change. |
 | Unreleased | 2027-01-01 UTC | BD-043 · [Follow a printed name back to its source](docs/state-records.md#check-the-57-california-ownership-comparisons) | Require the selected admission’s cited roles for every matching site. Check spellings, dates, grades, source rows and omitted capacity records against the retained releases. |
 | Unreleased | 2027-01-01 UTC | BD-046 · [Look up a printed reporting parent](docs/state-records.md#check-the-57-california-ownership-comparisons) | Accept fractional and blank shares without stripping malformed suffixes. Keep visually similar digits distinct in the independent reader. Verify refusal and recovery in the CLI. |

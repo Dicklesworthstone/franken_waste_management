@@ -1,5 +1,5 @@
-//! BD-227. One installed mirror call per roster, followed by the independent
-//! comparison, a changed upper bound and an unchanged recovery.
+//! BD-227 and BD-229. One installed mirror call per roster, followed by
+//! the independent comparison, a changed bound or draw and an unchanged recovery.
 use super::Answer;
 use fwaste_wire::{canonical::to_canonical_bytes, noclaim::NoClaimFlags};
 use serde_json::{Value, json};
@@ -152,4 +152,93 @@ pub(in crate::e2e) fn inventory() -> Result<Vec<Answer>, String> {
         answers.push(answer);
     }
     Ok(answers)
+}
+
+// BD-229 uses the same evaluator but checks the 200 integer triples before
+// the report. Reproduce these wire pins with bd-229/pair_reference.py.
+pub(super) const PAIR_INPUTS: &[&str] = &[
+    "tests/e2e/bd-229/run.sh",
+    "tests/e2e/bd-229/pair_replay.py",
+    "tests/e2e/bd-227/registered.py",
+    "tests/e2e/bd-227/native.py",
+    "tests/e2e/bd-227/markets.json",
+    "tests/e2e/harness.py",
+    "tests/e2e/step_log.py",
+    "registries/refusals.toml",
+    "tools/decision_checks/diagnostic.py",
+    "tools/decision_checks/f3.py",
+    "tools/decision_checks/mirror_wire.py",
+    "tools/decision_checks/bootstrap.py",
+    "tools/decision_checks/bootstrap_reference.py",
+    "tools/decision_checks/e124.py",
+    "tools/decision_checks/measurement.py",
+    "tools/week1_capture/ghgrp.py",
+    "tools/week1_capture/payload.py",
+    "tools/week1_capture/warcread.py",
+    "bin/fwaste-mirror",
+];
+
+pub(in crate::e2e) fn pair_inventory() -> Vec<Answer> {
+    const ANSWERS: [(&str, &str); 5] = [
+        (
+            "order",
+            "3c6ea9d007e79e48c1a7362d7dec45ba56d8b15b6456dc7f2bfb35109c7ec3f2",
+        ),
+        (
+            "ties",
+            "ef0729ef364a46ee565a5fd83a2ac7c72f4b86786099c626658e2ca82e02c42a",
+        ),
+        (
+            "missing",
+            "c9002198d59e376609fd3b5bb82823dc19ccd940a686e9fe32f349a09776bf7d",
+        ),
+        (
+            "equal",
+            "3e841726d1bf51dc73ab0b42c85457be1a780dcc83b3f1a409df6e2880d2b19c",
+        ),
+        (
+            "empty",
+            "bcfc2b24dba2201071210fc7cea3625b308763a15642810cc02ac0e253f97f3c",
+        ),
+    ];
+    const REPORT: &str = "9f4e49818f0c55cb0622f839a688ed6744993c5f3593019416eed7590e7bbb42";
+    const CHECKED: &str = "0117e2deca00a6982fca76869cfb53d98f0bfd68ed577e5ce9b08a19f669697f";
+    const ALTERED: &str = "c6cd1074fa9b001f9e8230712cdd1a183f2a0d4add378343b468593295f7de90";
+    const RETRY: &str = "Run fwaste-mirror twin-f3-eval --compare-pairs on the original markets. Keep the direct result until every draw agrees.";
+    let mirror = format!("{COMMAND} --compare-pairs");
+    let sample = |name: String, pin: &str| Answer {
+        step: json!({"bead":"BD-229","step":name,"command":mirror,"verb":VERB,
+            "exit_code":0,"refusal_codes":[],"next_actions":[]}),
+        digest: format!("sha256:{pin}"),
+    };
+    let mut answers = Vec::with_capacity(293);
+    for (family, pin) in ANSWERS {
+        for i in 0..20 {
+            answers.push(sample(format!("{family}-{i:02}"), pin));
+        }
+    }
+    for i in 0..20 {
+        for j in i + 1..20 {
+            answers.push(sample(format!("swap-{i:02}-{j:02}"), ANSWERS[0].1));
+        }
+    }
+    let command = format!(
+        "python3 -I -B tools/decision_checks/diagnostic.py f3 --markets tests/e2e/bd-227/markets.json --report - --compare-pairs --wire --expected-sha256 {REPORT}"
+    );
+    for name in ["compare", "altered-draw", "recover"] {
+        let fault = name == "altered-draw";
+        let pin = if fault { ALTERED } else { CHECKED };
+        let mut step = json!({"bead":"BD-229","step":name,"command":command,"verb":"reference.f3",
+            "exit_code":0,"refusal_codes":[],"next_actions":[]});
+        if fault {
+            step["exit_code"] = json!(8);
+            step["refusal_codes"] = json!(["FWASTE-REF-531"]);
+            step["next_actions"] = json!([{"kind":"human","argv":[],"why":RETRY}]);
+        }
+        answers.push(Answer {
+            step,
+            digest: format!("sha256:{pin}"),
+        });
+    }
+    answers
 }

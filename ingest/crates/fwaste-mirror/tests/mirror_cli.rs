@@ -826,22 +826,31 @@ fn compare_pairs_reports_the_original_verdict_and_200_integer_triples() {
 
 #[test]
 fn cli_end_to_end_bd_227_registered_roster() {
+    registered_f3_run(false);
+}
+
+#[test]
+fn cli_end_to_end_bd_229_pair_comparison() {
+    registered_f3_run(true);
+}
+
+fn registered_f3_run(pairs: bool) {
+    let (number, count, fault, fault_name) = if pairs {
+        (229, 293, 291, "altered-draw")
+    } else {
+        (227, 257, 255, "altered-bound")
+    };
+    let bead = format!("BD-{number}");
+    let script = format!("tests/e2e/bd-{number}/run.sh");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-f3".into());
     let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let dir = base.join(format!("bd-227-{}", std::process::id()));
+    let dir = base.join(format!("bd-{number}-{}", std::process::id()));
     fs::create_dir_all(base).unwrap();
     fs::create_dir(&dir).unwrap();
     let capture = TempDir(dir);
     let output = Command::new("timeout")
-        .args([
-            "-k",
-            "10",
-            "780",
-            "bash",
-            "tests/e2e/bd-227/run.sh",
-            "--registered",
-        ])
+        .args(["-k", "10", "780", "bash", &script, "--registered"])
         .current_dir(root)
         .env("FWASTE_E2E_RUN_ID", &run)
         .env("FWASTE_E2E_CAPTURE", capture.path())
@@ -855,19 +864,19 @@ fn cli_end_to_end_bd_227_registered_roster() {
     );
     let log = String::from_utf8(output.stdout).unwrap();
     assert!(log.ends_with('\n'));
-    assert_eq!(log.lines().count(), 257);
-    assert_eq!(fs::read_dir(capture.path()).unwrap().count(), 257);
+    assert_eq!(log.lines().count(), count);
+    assert_eq!(fs::read_dir(capture.path()).unwrap().count(), count);
     let mut names = std::collections::BTreeSet::new();
     for (i, line) in log.lines().enumerate() {
         let step: Value = serde_json::from_str(line).unwrap();
         let name = step["step"].as_str().unwrap();
         assert!(names.insert(name.to_owned()), "repeated {name}");
-        assert_eq!(step["bead"], "BD-227");
+        assert_eq!(step["bead"], bead);
         assert_eq!(step["gate"], "GATE-TWIN-01");
         assert_eq!(step["run_id"], run);
         let exit = match i {
-            246..=252 => 2,
-            255 => 8,
+            246..=252 if !pairs => 2,
+            _ if i == fault => 8,
             _ => 0,
         };
         assert_eq!(step["exit_code"], exit, "{name}");
@@ -882,17 +891,20 @@ fn cli_end_to_end_bd_227_registered_roster() {
             step["envelope_digest"],
             format!("sha256:{:x}", Sha256::digest(raw))
         );
-        if i == 255 {
-            assert_eq!(name, "altered-bound");
+        if i == fault {
+            assert_eq!(name, fault_name);
             assert_eq!(env.refusals[0].code, "FWASTE-REF-531");
+            if pairs {
+                assert!(env.refusals[0].cause.contains("draw 17"));
+            }
         }
         // The host can feed the original synthetic replies to step_log.worker_outputs
         // and fwaste-verify steps after a remote --show-output test.
         println!("{line}");
         let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-        println!("BD227-OUTPUT {name} {hex}");
+        println!("BD{number}-OUTPUT {name} {hex}");
     }
-    assert_eq!(names.len(), 257);
+    assert_eq!(names.len(), count);
 }
 
 #[test]

@@ -93,7 +93,7 @@ def checked_f3(args):
         except OSError as exc:
             raise f3.Refusal(253, 5, "unreadable F3 inputs",
                              "Supply readable markets and a complete mirror report.") from exc
-        result = f3.check(markets, raw, exact=args.exact_tail)
+        result = f3.check(markets, raw, exact=args.exact_tail, compare_pairs=args.compare_pairs)
         tail = result.get("exact_diagnostic", {})
         if "unavailable" in tail:
             raise f3.Refusal(531, 8, "No exact tail. " + tail["unavailable"], TAIL_REMEDY)
@@ -116,11 +116,12 @@ if __name__ == "__main__":
     parser.add_argument("--markets", type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--exact-tail", action="store_true")
+    parser.add_argument("--compare-pairs", action="store_true", help="verify every submitted F3 draw")
     args = parser.parse_args()
     if args.case == "f3":
         if not args.wire or args.markets is None or args.report is None or args.markets == args.report == Path("-"):
             parser.error("supply --wire, --markets and --report with at most one input on stdin")
         sys.exit(checked_f3(args))
-    if args.markets is not None or args.report is not None or args.exact_tail:
-        parser.error("only f3 accepts --markets, --report or --exact-tail")
+    if args.markets is not None or args.report is not None or args.exact_tail or args.compare_pairs:
+        parser.error("only f3 accepts --markets, --report, --exact-tail or --compare-pairs")
     sys.exit(checked_bootstrap(args.expected_sha256, wire=args.wire))

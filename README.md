@@ -197,9 +197,10 @@ gaps and how to build and verify the current edition.
 >   `result.scenario_commands` lists the assignments.
 >   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
 >   [BD-039](docs/haul-paths.md#check-it), [BD-200](#verify-the-december-outage-drill), BD-202,
->   BD-203, [BD-227](#replay-the-installed-f3-mirror), [BD-230](#replay-the-exact-bootstrap-diagnostic)
->   and BD-238 through BD-241 have compiled step inventories. Run
->   `fwaste-verify plan check | jq '.result.scenarios_without_steps'` to see the 34 remaining scenarios.
+>   BD-203, [BD-227](#replay-the-installed-f3-mirror), [BD-229](#replay-the-installed-market-comparison),
+>   [BD-230](#replay-the-exact-bootstrap-diagnostic) and BD-238 through BD-241 have compiled
+>   step inventories. Run `fwaste-verify plan check | jq '.result.scenarios_without_steps'`
+>   to see the 33 remaining scenarios.
 >   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
@@ -3157,6 +3158,35 @@ A mismatch or an unfinished comparison within 250 ms returns
 `FWASTE-REF-531`. Inspect the first affected draw, then omit
 `--compare-pairs` to use the original loop. The comparison is diagnostic
 and cannot authorize a regional claim.
+
+#### Replay the installed market comparison
+
+Use the saved market input and the complete mirror response to check every draw.
+This example uses the synthetic roster. The digest covers 200 consecutive triples,
+one byte per count, in draw order.
+
+```bash
+set -o pipefail
+markets=tests/e2e/bd-227/markets.json
+fwaste-mirror twin-f3-eval --markets "$markets" --compare-pairs |
+  python3 -I -B tools/decision_checks/check.py f3 --markets "$markets" --report - --compare-pairs
+
+bash tests/e2e/bd-229/run.sh --registration
+fwaste-gaterun e2e bd-229 --plan
+```
+
+As for BD-227, install the reviewed mirror and approve the registration first.
+Run `fwaste-gaterun e2e bd-229 --candidate "$pin"` with the selected digest.
+For a standalone run set `FWASTE_MIRROR` to the absolute executable path and
+run `bash tests/e2e/bd-229/run.sh --registered`.
+
+Twenty rotations of each family and 190 swaps of the first produce 58,000
+triples. The last three steps verify the original, refuse one changed count at
+draw 17 (zero based) and accept the original. Both bounds survive that change.
+To reproduce the independent response digests without the mirror, run
+`python3 -I -B tests/e2e/bd-229/pair_reference.py`. Supply `--check "$run_id"`
+and the original ingest test's `--show-output` transcript on stdin to check
+actual worker responses instead. Closure requires the verified BD-227 run.
 
 #### Replay the installed F3 mirror
 

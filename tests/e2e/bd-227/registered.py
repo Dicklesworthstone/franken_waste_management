@@ -61,12 +61,12 @@ def registration():
                 inputs=INPUTS, steps=steps)
 
 
-def run():
+def collect(steps, exercise):
+    """Record responses from one installed F3 exercise in its declared order."""
     mirror = Path(os.environ["FWASTE_MIRROR"])
     if not mirror.is_absolute() or mirror.is_symlink() or not mirror.is_file() or not os.access(mirror, os.X_OK):
         raise ValueError("select the installed mirror by its absolute path")
     run_id = os.environ.get("FWASTE_E2E_RUN_ID") or "local-" + uuid.uuid4().hex
-    steps = registration()["steps"]
     lines, outputs = [], {}
 
     def record(name, raw, duration):
@@ -85,22 +85,33 @@ def run():
         lines.append(f3.canonical(row).decode())
         outputs[name] = raw
 
-    native.run(str(mirror), observe=record)
-    original = outputs["restore-roster"]
-    altered = original.replace(b'"wrong_robust_ub95":"0.0517"', b'"wrong_robust_ub95":"0.0500"')
-    if original == altered:
-        raise ValueError("missing the registered upper bound")
-    for name, raw, status in (("compare", original, 0), ("altered-bound", altered, 8), ("recover", original, 0)):
-        start = time.monotonic_ns()
-        code, out, _, timeout = harness.run(CHECK, 35, input_bytes=raw)
-        duration = (time.monotonic_ns() - start) // 1_000_000
-        if timeout or code != status:
-            raise ValueError(f"{name} returned {code}, expected {status}")
-        record(name, out, duration)
+    exercise(str(mirror), record, outputs)
     if len(lines) != len(steps) or outputs["compare"] != outputs["recover"]:
         raise ValueError("incomplete replay or changed diagnostic after recovery")
     capture_steps(lines, outputs)
     print(*lines, sep="\n")
+
+
+def verify(command, original, altered, fault, record):
+    if original == altered:
+        raise ValueError(f"missing the change for {fault}")
+    for name, raw, status in (("compare", original, 0), (fault, altered, 8), ("recover", original, 0)):
+        start = time.monotonic_ns()
+        code, out, _, timeout = harness.run(command, 35, input_bytes=raw)
+        duration = (time.monotonic_ns() - start) // 1_000_000
+        if timeout or code != status:
+            raise ValueError(f"{name} returned {code}, expected {status}")
+        record(name, out, duration)
+
+
+def run():
+    def exercise(mirror, record, outputs):
+        native.run(mirror, observe=record)
+        original = outputs["restore-roster"]
+        altered = original.replace(b'"wrong_robust_ub95":"0.0517"', b'"wrong_robust_ub95":"0.0500"')
+        verify(CHECK, original, altered, "altered-bound", record)
+
+    collect(registration()["steps"], exercise)
 
 
 if __name__ == "__main__":

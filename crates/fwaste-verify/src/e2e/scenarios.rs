@@ -228,6 +228,14 @@ pub(crate) static REVIEWED: &[Scenario] = &[
         prerequisites: &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")],
     },
     Scenario {
+        task: "BD-229",
+        command: "e2e:bd-229",
+        gate: "GATE-TWIN-01",
+        milestone: "M1",
+        inputs: f3::PAIR_INPUTS,
+        prerequisites: &[("BD-227", "e2e:bd-227")],
+    },
+    Scenario {
         task: "BD-230",
         command: "e2e:bd-230",
         gate: "GATE-TWIN-01",
@@ -314,7 +322,7 @@ pub fn check_selection(
         "BD-001" => mirror::ARGV.to_vec(),
         "BD-018" => vec!["bash", "tests/e2e/gate-data-02/bd-018.sh", "--registered"],
         // The standalone modes also accept operator-selected inputs or seeds.
-        "BD-016" | "BD-039" | "BD-200" | "BD-227" | "BD-230" => {
+        "BD-016" | "BD-039" | "BD-200" | "BD-227" | "BD-229" | "BD-230" => {
             vec!["bash", script.as_str(), "--registered"]
         }
         _ => vec!["bash", script.as_str()],
@@ -360,6 +368,10 @@ impl Scenario {
                 .collect(),
             "BD-200" => outage::steps(),
             "BD-227" => f3::inventory()?.into_iter().map(|row| row.step).collect(),
+            "BD-229" => f3::pair_inventory()
+                .into_iter()
+                .map(|row| row.step)
+                .collect(),
             "BD-230" => bootstrap::inventory()?
                 .into_iter()
                 .map(|row| row.step)
@@ -401,7 +413,7 @@ impl Scenario {
         }
         let expected = self.steps()?;
         let bound = super::registered::bind_triage(&expected, stream)?;
-        checked_lines(stream, run, self.gate, &bound)?;
+        checked_lines(stream, run, self.gate, &bound, &expected)?;
         Ok(())
     }
 }

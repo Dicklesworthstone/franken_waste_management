@@ -72,17 +72,15 @@ def digests():
     return {name: "sha256:" + sha256(raw).hexdigest() for name, raw in responses()}
 
 
-def check(stream, run_id):
+def check_frames(stream, run_id, test, marker, pins, steps):
     """Read the mirror test's --show-output section. Never reconstruct a missing reply."""
-    start = "---- cli_end_to_end_bd_227_registered_roster stdout ----\n"
+    start = f"---- {test} stdout ----\n"
     if stream.count(start) != 1 or not run_id:
         raise ValueError("expected one registered F3 test and its original run ID")
     section = stream.split(start, 1)[1].split("\n---- ", 1)[0].split("\nsuccesses:", 1)[0]
     if not section.endswith("\n"):
         raise ValueError("truncated F3 output")
-    pins = digests()
-    lines, outputs = worker_outputs(section.rstrip("\n").split("\n"), "BD227-OUTPUT", pins)
-    steps = registered.registration()["steps"]
+    lines, outputs = worker_outputs(section.rstrip("\n").split("\n"), marker, pins)
     if len(lines) != len(steps) or len(pins) != len(steps) or list(outputs) != list(pins):
         raise ValueError("missing, repeated or reordered F3 response")
     for line, row in zip(lines, steps):
@@ -94,6 +92,11 @@ def check(stream, run_id):
             raise ValueError(f"changed F3 step or response at {name}")
     capture_steps(lines, outputs)
     print(*lines, sep="\n")
+
+
+def check(stream, run_id):
+    check_frames(stream, run_id, "cli_end_to_end_bd_227_registered_roster", "BD227-OUTPUT",
+                 digests(), registered.registration()["steps"])
 
 
 if __name__ == "__main__":

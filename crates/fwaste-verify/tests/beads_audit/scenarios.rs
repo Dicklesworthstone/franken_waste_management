@@ -62,7 +62,7 @@ impl Case {
             "BD-018" => &[("BD-015", "GATE-LEDGER-01"), ("BD-000", "GATE-DATA-01")],
             "BD-240" => &[("BD-030", "GATE-SURF-01")],
             "BD-241" => &[("BD-011", "GATE-CORE-03")],
-            "BD-227" => &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")],
+            "BD-227" | "BD-229" => &[("BD-011", "GATE-CORE-03"), ("BD-012", "GATE-CORE-01")],
             "BD-230" => &[("BD-012", "GATE-CORE-01")],
             "BD-238" => &[("BD-012", "GATE-CORE-01"), ("BD-030", "GATE-SURF-01")],
             "BD-239" => &[("BD-012", "GATE-CORE-01"), ("BD-015", "GATE-LEDGER-01")],
@@ -79,31 +79,26 @@ impl Case {
             approvals[id] = json!({(gate):pin(&p,id)});
             prerequisites.push(bead(id, id, "closed", gate, false, &reason, None));
         }
-        if task == "BD-018" {
-            // A selected import must carry its own signed header and steps.
-            let import = Self::new("tests/e2e/bd-001/registered.py");
+        if matches!(task.as_str(), "BD-018" | "BD-229") {
+            // A prerequisite scenario needs its own signed header and steps.
+            let (prior, gate, import) = if task == "BD-018" {
+                (
+                    "BD-001",
+                    "GATE-DATA-02",
+                    Self::new("tests/e2e/bd-001/registered.py"),
+                )
+            } else {
+                ("BD-227", "GATE-TWIN-01", f3_case(false))
+            };
+            let prior_command = import.spec["id"].as_str().unwrap();
             let log = import.log(&import.steps);
             let mut signed_body = import.candidate;
             signed_body["log"] = json!(digest(LOG_KIND, log.as_bytes()));
-            let id = signed_with_log(
-                &p.records,
-                "BD-001",
-                signed_body,
-                RUNNER_SEED,
-                log.as_bytes(),
-            );
+            let id = signed_with_log(&p.records, prior, signed_body, RUNNER_SEED, log.as_bytes());
             let reason = format!("gate_record:{id}");
-            approvals["BD-001"] = json!({"e2e:bd-001":pin(&p,"BD-001")});
-            prerequisites.push(bead(
-                "BD-001",
-                "BD-001",
-                "closed",
-                "GATE-DATA-02",
-                false,
-                &reason,
-                None,
-            ));
-            commands.push("e2e:bd-001".into());
+            approvals[prior] = json!({(prior_command):pin(&p,prior)});
+            prerequisites.push(bead(prior, prior, "closed", gate, false, &reason, None));
+            commands.push(prior_command.to_owned());
         }
         if deps.len() == 1 && deps[0].1 != "GATE-CORE-01" {
             // A single prerequisite still needs a trusted, unrelated record for the swap test.
@@ -322,6 +317,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-202", "e2e:bd-202"),
         ("BD-203", "e2e:bd-203"),
         ("BD-227", "e2e:bd-227"),
+        ("BD-229", "e2e:bd-229"),
         ("BD-230", "e2e:bd-230"),
         ("BD-238", "e2e:bd-238"),
         ("BD-239", "e2e:bd-239"),
@@ -572,21 +568,25 @@ fn the_archive_record_needs_the_selected_mirror_and_a_complete_reconciliation() 
     );
 }
 
-#[test]
-fn f3_needs_the_complete_roster_exercise_and_both_core_records() {
-    let mut c = Case::new("tests/e2e/bd-227/registered.py");
+fn f3_case(pairs: bool) -> Case {
+    let (driver, reference, count) = if pairs {
+        (
+            "tests/e2e/bd-229/pair_replay.py",
+            "tests/e2e/bd-229/pair_reference.py",
+            293,
+        )
+    } else {
+        (
+            "tests/e2e/bd-227/registered.py",
+            "tests/e2e/bd-227/reference.py",
+            257,
+        )
+    };
+    let mut c = Case::new(driver);
     // Test signatures only. Compute expectations from the Python evaluator.
     // The separate ingest test runs every actual mirror invocation.
     let out = Command::new("timeout")
-        .args([
-            "-k",
-            "10",
-            "125",
-            "python3",
-            "-I",
-            "-B",
-            "tests/e2e/bd-227/reference.py",
-        ])
+        .args(["-k", "10", "125", "python3", "-I", "-B", reference])
         .current_dir(root())
         .output()
         .unwrap();
@@ -597,12 +597,18 @@ fn f3_needs_the_complete_roster_exercise_and_both_core_records() {
     );
     let mut pins: std::collections::BTreeMap<String, String> =
         serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(c.steps.len(), 257);
+    assert_eq!(c.steps.len(), count);
     for row in &mut c.steps {
         let expected = pins.remove(row["step"].as_str().unwrap()).unwrap();
         row["envelope_digest"] = json!(expected);
     }
     assert!(pins.is_empty());
+    c
+}
+
+#[test]
+fn f3_needs_the_complete_roster_exercise_and_both_core_records() {
+    let c = f3_case(false);
     let log = c.log(&c.steps);
     let (exit, outcome) = c.run("correct-f3", &log, &c.prerequisites, true);
     assert_eq!(exit, 0, "{outcome:?}");
@@ -650,6 +656,65 @@ fn f3_needs_the_complete_roster_exercise_and_both_core_records() {
     refused(
         c.run("twice-f3", &c.log(&duplicate), &c.prerequisites, true),
         "step 2",
+    );
+}
+
+#[test]
+fn pair_count_replay_needs_the_roster_record_and_every_draw_in_order() {
+    let c = f3_case(true);
+    let log = c.log(&c.steps);
+    let (exit, result) = c.run("pairs", &log, &c.prerequisites, true);
+    assert_eq!(exit, 0, "{result:?}");
+    assert_eq!(c.inspect_record("pairs").0, 0);
+    assert_eq!(c.check_record("pairs").0, 0);
+    refused(
+        c.run("no-roster", &log, &c.prerequisites[..2], true),
+        "BD-227",
+    );
+    refused(
+        c.run("no-ancestor", &log, &c.prerequisites[1..], true),
+        "BD-011",
+    );
+    for (i, other) in [
+        (0, 20),
+        (39, 40),
+        (79, 80),
+        (100, 60),
+        (289, 40),
+        (291, 290),
+        (292, 291),
+    ] {
+        let mut changed = c.steps.clone();
+        let digest = &c.steps[other]["envelope_digest"];
+        assert_ne!(changed[i]["envelope_digest"], *digest);
+        changed[i]["envelope_digest"] = digest.clone();
+        let name = format!("wrong-pair-answer-{i}");
+        refused(
+            c.run(&name, &c.log(&changed), &c.prerequisites, true),
+            &format!("step {} (", i + 1),
+        );
+        for (exit, env) in [c.inspect_record(&name), c.check_record(&name)] {
+            assert_eq!(exit, 8, "{env:?}");
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+        }
+    }
+    let mut missing = c.steps.clone();
+    missing.remove(289);
+    refused(
+        c.run("missing-swap", &c.log(&missing), &c.prerequisites, true),
+        "swap-18-19",
+    );
+    let mut duplicate = c.steps.clone();
+    duplicate[1] = duplicate[0].clone();
+    refused(
+        c.run("repeat-order", &c.log(&duplicate), &c.prerequisites, true),
+        "step 2",
+    );
+    let mut foreign = c.steps.clone();
+    foreign[0]["command"] = json!("fwaste-mirror twin-f3-eval --markets /dev/stdin");
+    refused(
+        c.run("ordinary-run", &c.log(&foreign), &c.prerequisites, true),
+        "step 1",
     );
 }
 

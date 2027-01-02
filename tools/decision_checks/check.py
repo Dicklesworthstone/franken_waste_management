@@ -161,6 +161,7 @@ def main():
     parser.add_argument("--report", type=Path, help="stored measurement, transfer, Texas, twin-tasks or twin-f3-eval output, or -")
     parser.add_argument("--markets", type=Path, help="original twin-f3-eval market roster, or - for stdin")
     parser.add_argument("--exact-tail", action="store_true", help="compare the separate exact F3 law when supported")
+    parser.add_argument("--compare-pairs", action="store_true", help="verify every submitted F3 draw")
     task_input = parser.add_mutually_exclusive_group()
     task_input.add_argument("--queue", type=Path, help="original twin-tasks queue for contradictions")
     task_input.add_argument("--scenario", type=Path, help="assumptions for every P02 finding plus other tasks")
@@ -282,8 +283,8 @@ def main():
     if name == "f3":
         if args.markets is None or args.report is None or args.queue is not None:
             parser.error("f3 requires --markets FILE and --report FILE without a task queue")
-    elif args.markets is not None or args.exact_tail:
-        parser.error("--markets and --exact-tail require f3")
+    elif args.markets is not None or args.exact_tail or args.compare_pairs:
+        parser.error("--markets, --exact-tail and --compare-pairs require f3")
     if args.rank_in is not None:
         if (name != "contradictions" or args.report is not None or not (args.queue or args.scenario)):
             parser.error("--rank-in requires contradictions with --queue or --scenario and no --report")
@@ -349,7 +350,7 @@ def main():
         if name == "f3":
             try:
                 result = f3.check(read_input(args.markets, f3.wire.LIMIT), read_input(args.report, f3.wire.LIMIT),
-                                  exact=args.exact_tail)
+                                  exact=args.exact_tail, compare_pairs=args.compare_pairs)
             except OSError as exc:
                 raise texas_source.ghgrp.Refusal(253, 5, "unreadable F3 inputs",
                                                  "Supply readable markets and a complete mirror report.") from exc

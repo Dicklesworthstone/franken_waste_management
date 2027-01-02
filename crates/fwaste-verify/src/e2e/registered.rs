@@ -236,7 +236,7 @@ pub fn check_registered(
     mut read_capture: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<usize, String> {
     let steps = bind_triage(steps, stream)?;
-    let lines = checked_lines(stream, run, gate, &steps)?;
+    let lines = checked_lines(stream, run, gate, &steps, &[])?;
     let mut outputs = Outputs::default();
     for (i, (expected, (line, digest))) in steps.iter().zip(lines).enumerate() {
         let at = |why: &str| format!("{}: {why}", expected.position(i));
@@ -266,6 +266,7 @@ pub(super) fn checked_lines<'a>(
     run: &str,
     gate: &str,
     steps: &[ExpectedStep],
+    public_inventory: &[ExpectedStep],
 ) -> Result<Vec<(&'a str, Value)>, String> {
     if run.trim().is_empty() || gate.trim().is_empty() || steps.is_empty() {
         return Err("missing run, gate or registered steps".into());
@@ -283,7 +284,16 @@ pub(super) fn checked_lines<'a>(
         });
         let reason = first.map_or_else(
             || format!("unexpected output at step {}", steps.len() + 1),
-            |(i, expected)| format!("missing or out of order at {}", expected.position(i)),
+            |(i, expected)| {
+                let mut why = format!("missing or out of order at {}", expected.position(i));
+                // Only the compiled inventory can supply a public remedy. A
+                // runner registration and all submitted rows can be private.
+                if let Some(public) = public_inventory.get(i) {
+                    why.push_str(" — expected ");
+                    why.push_str(&public.name);
+                }
+                why
+            },
         );
         return Err(format!(
             "expected {} registered steps, got {count}: {reason}",
@@ -301,6 +311,8 @@ pub(super) fn checked_lines<'a>(
         Some(("BD-039 pilot", diagnostics::inventory()?))
     } else if steps.iter().any(|step| step.fields["bead"] == "BD-227") {
         Some(("BD-227 F3", f3::inventory()?))
+    } else if steps.iter().any(|step| step.fields["bead"] == "BD-229") {
+        Some(("BD-229 market draw", f3::pair_inventory()))
     } else if steps.iter().any(|step| step.fields["bead"] == "BD-230") {
         Some(("BD-230 bootstrap", bootstrap::inventory()?))
     } else {
@@ -504,4 +516,26 @@ impl ExpectedStep {
         }
         Ok(())
     }
+}
+
+#[test]
+fn missing_step_does_not_echo_private_registration_or_input() {
+    use serde_json::json;
+    let action = |name: &str| {
+        json!({"bead":"BD-012","step":name,"command":"private-command",
+        "verb":null,"exit_code":0,"refusal_codes":[],"next_actions":[]})
+    };
+    let steps = expectations(&json!([action("first"), action("private-name")])).unwrap();
+    let line = json!({"log":"ADR-VER-04","run_id":"r","gate":"GATE-CORE-01","bead":"BD-012",
+        "command":"submitted-command","step":"first","exit_code":0,"duration_ms":1,
+        "envelope_digest":format!("sha256:{}", "a".repeat(64)),"refusal_codes":[],"next_actions":[]});
+    let why = check_registered(&format!("{line}\n"), "r", "GATE-CORE-01", &steps, |_| {
+        panic!("a missing row must fail before reading captures")
+    })
+    .unwrap_err();
+    assert!(
+        why.contains("missing or out of order at step 2 (BD-012, exit 0)"),
+        "{why}"
+    );
+    assert!(!why.contains("private") && !why.contains("submitted"));
 }
