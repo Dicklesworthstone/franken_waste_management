@@ -3904,6 +3904,16 @@ exits, refusals and recovery actions. A scenario can earn credit only for its ow
 It grants no whole-gate credit. The [signed controls](crates/fwaste-verify/tests/beads_audit/scenarios.rs)
 use test keys and synthetic records. Keep the independent run and its trust file separate.
 
+`fwaste-verify record` checks the signed step sequence of a reviewed scenario
+even without `--candidate`. A successful E2E log must be UTF-8 and end in a line
+feed. On a truncated pass, keep the original record and rerun the command
+under a fresh output path. Editing the log invalidates its signature.
+
+Use the plan digest you approved before execution with `--candidate` to check
+that you received the intended run. A complete log alone cannot establish that
+approval. A failed or pending attempt may have stopped mid-line. You can still
+authenticate it and read the diagnosis with `counts: false`.
+
 ### Check a registered step sequence
 
 Use the runner's private `commands.json` to select the step list before a run. The M0 control

@@ -262,6 +262,60 @@ fn a_signed_private_subset_cannot_stand_in_for_an_unreviewed_scenario() {
 }
 
 #[test]
+fn only_passing_e2e_runs_need_a_complete_text_log() {
+    let dir = fresh("step-boundary");
+    let mut policy = trust_json();
+    let diagnostic = "e2e:version-only";
+    policy["commands"] = json!([COMMAND, diagnostic]);
+    let trust = Trust::parse(&serde_json::to_vec(&policy).unwrap()).unwrap();
+    let short = LOG_BYTES.strip_suffix(b"\n").unwrap();
+    let pass = json!({"kind":"pass"});
+    for (command, log, result, problem) in [
+        (diagnostic, LOG_BYTES, pass.clone(), None),
+        (COMMAND, short, pass.clone(), None),
+        (diagnostic, short, pass.clone(), Some("final line feed")),
+        (diagnostic, b"", pass.clone(), Some("final line feed")),
+        (diagnostic, b"\xff\n", pass, Some("non-UTF-8")),
+        (
+            diagnostic,
+            short,
+            json!({"kind":"fail","detail":"short write"}),
+            None,
+        ),
+        (
+            diagnostic,
+            short,
+            json!({"kind":"pending","reason":"FWASTE-REF-536"}),
+            None,
+        ),
+        (
+            diagnostic,
+            short,
+            json!({"kind":"pass_self_verified"}),
+            None,
+        ),
+    ] {
+        let mut record = body(result);
+        record["command"] = json!(command);
+        record["log"] = json!(digest(LOG_KIND, log));
+        write_signed(&dir, &record, RUNNER_SEED, log);
+        let raw = verify_record(&dir, GATE, CHECKOUT, &trust).unwrap();
+        assert_eq!(raw.counts, record["result"]["kind"] == "pass");
+        let pin = gates::candidate_digest(&raw.body, &raw.signer).unwrap();
+        for outcome in [
+            gates::verify_registered(&dir, GATE, CHECKOUT, &trust),
+            gates::verify_candidate(&dir, GATE, CHECKOUT, &trust, &pin),
+        ] {
+            if let Some(why) = problem {
+                refused(outcome, why);
+            } else {
+                assert_eq!(outcome.unwrap(), raw);
+            }
+        }
+    }
+}
+
+#[test]
 fn candidate_matches_the_selected_parameters_and_actual_signer_for_any_outcome() {
     let start = Instant::now();
     let d = fresh("selected");

@@ -231,13 +231,25 @@ impl RecordReport {
     }
 }
 
-/// Verify the gate record in `dir` as evidence for `gate` at `checkout`, against `trust`.
+/// Authenticate the record in `dir` against `trust`. Here `counts` describes
+/// the signed outcome alone. Use [`verify_registered`] for gate evidence.
 pub fn verify_record(
     dir: &Path,
     gate: &str,
     checkout: &str,
     trust: &Trust,
 ) -> Result<RecordReport, VerifyError> {
+    authenticated(dir, gate, checkout, trust).map(|(report, _)| report)
+}
+
+// Hand the policy checks the same bytes we authenticated. Do not reopen a
+// record directory supplied by another process after accepting its digest.
+fn authenticated(
+    dir: &Path,
+    gate: &str,
+    checkout: &str,
+    trust: &Trust,
+) -> Result<(RecordReport, Vec<u8>), VerifyError> {
     if !dir.is_dir() {
         return Err(VerifyError::Usage(format!(
             "{}: no such record directory",
@@ -274,17 +286,24 @@ pub fn verify_record(
     let mut f = Vec::new();
     check_body(body, gate, checkout, trust, &mut f);
     check_attestation(&rec["body"], body, att, trust, &mut f);
-    check_log(dir, body, &mut f);
+    let log = match check_log(dir, body) {
+        Ok(bytes) => bytes,
+        Err(why) => {
+            f.push(why);
+            return Err(refuse(f));
+        }
+    };
     if !f.is_empty() {
         return Err(refuse(f));
     }
     let counts = body["result"]["kind"] == "pass";
-    Ok(RecordReport {
+    let report = RecordReport {
         record: digest(RECORD_KIND, &bytes),
         body: body.clone(),
         signer: att["key"].as_str().expect("checked attestation").to_owned(),
         counts,
-    })
+    };
+    Ok((report, log))
 }
 
 fn check_body(
@@ -486,19 +505,16 @@ fn check_attestation(
     }
 }
 
-fn check_log(dir: &Path, body: &Map<String, Value>, f: &mut Vec<String>) {
+fn check_log(dir: &Path, body: &Map<String, Value>) -> Result<Vec<u8>, String> {
     let signed = body.get("log").and_then(Value::as_str).unwrap_or("");
-    match std::fs::read(dir.join(LOG)) {
-        Err(e) => f.push(format!("{LOG}: {e}")),
-        Ok(bytes) => {
-            let d = digest(LOG_KIND, &bytes);
-            if d != signed {
-                f.push(format!(
-                    "the log's digest is {d}, the record signs {signed}: the log is not the one the runner signed"
-                ));
-            }
-        }
+    let bytes = std::fs::read(dir.join(LOG)).map_err(|e| format!("{LOG}: {e}"))?;
+    let d = digest(LOG_KIND, &bytes);
+    if d != signed {
+        return Err(format!(
+            "the log's digest is {d}, the record signs {signed}: the log is not the one the runner signed"
+        ));
     }
+    Ok(bytes)
 }
 
 /// The runner and verifier accept the same signed dates. Only the whole
@@ -584,14 +600,9 @@ pub fn verify_registered(
     checkout: &str,
     trust: &Trust,
 ) -> Result<RecordReport, VerifyError> {
-    let report = verify_record(dir, gate, checkout, trust)?;
+    let (report, log) = authenticated(dir, gate, checkout, trust)?;
     let mut findings = register_findings(&report.body);
-    // A signature from an older runner still authenticates the attempt.
-    // Never count a private subset in place of a required integration run.
-    // Keep failures and pending outcomes available to the history reader.
-    if report.counts
-        && let Err(why) = crate::plan::scenarios::require_inventory(report.field("command"))
-    {
+    if let Err(why) = report.check_registered_log(&log) {
         findings.push(why);
     }
     if findings.is_empty() {

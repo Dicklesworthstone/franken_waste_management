@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-023 · BD-022 · Check signed scenario logs before counting a pass | Inspect the authenticated bytes once for record, status and closure checks. Reject incomplete E2E passes even without a plan pin. Keep failed attempts available for diagnosis. |
 | Unreleased | 2027-01-01 UTC | BD-023 · BD-201 · [Find the first missing step](README.md#inspect-saved-steps-offline) | Require the last line feed and a local capture directory. Identify the expected exit and refusal at a displaced step without repeating text from the log. |
 | Unreleased | 2027-01-01 UTC | BD-204 · BD-038 · Keep export diagnostics private | Withhold the requested reporter on an unrelated destination. Compare direct and preview replies across sites and identify the failing operation without repeating the private note. |
 | Unreleased | 2027-01-01 UTC | BD-205 · BD-014 · [Locate a missing custody reversal](README.md#repeat-the-installed-demonstration) | Check a two-entry ledger against the three verified receipts before and after the reversal. Independently derive the printed read pin and compare the recovered key and root. |

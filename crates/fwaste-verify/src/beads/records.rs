@@ -138,12 +138,6 @@ impl<'a> RecordIndex<'a> {
                         why.push(format!("{check} record {id} differs from the approved plan. Expected {}, verified {actual}", pins[&check]));
                         continue;
                     }
-                    if pins.is_some()
-                        && let Err(reason) = r.check_selected_log(&dir.join(&attempt.dir))
-                    {
-                        why.push(format!("{check} record {id}: {reason}"));
-                        continue;
-                    }
                     let found = by_build.entry(r.build()).or_default();
                     found.entry(check).or_insert_with(|| r.record.clone());
                 }

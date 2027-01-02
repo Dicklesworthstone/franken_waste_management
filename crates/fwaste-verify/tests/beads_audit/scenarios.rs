@@ -252,6 +252,22 @@ impl Case {
         verify(name, &args)
     }
 
+    fn inspect_record(&self, name: &str) -> (i32, Envelope) {
+        verify(
+            &format!("{name}-inspect"),
+            &[
+                "record",
+                s(&self.p.records.join(name)),
+                "--gate",
+                self.spec["gate"].as_str().unwrap(),
+                "--checkout",
+                CHECKOUT,
+                "--trust",
+                s(&self.p.trust_file),
+            ],
+        )
+    }
+
     fn check_record(&self, name: &str) -> (i32, Envelope) {
         verify(
             &format!("{name}-record"),
@@ -396,6 +412,9 @@ fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() 
         assert_eq!(report["standing"], c.prerequisites.len() + 1);
         assert_eq!(report["closures"][0]["records"][0]["check"], c.spec["id"]);
         assert_eq!(c.check_record("all-checks").0, 0);
+        let (exit, inspected) = c.inspect_record("all-checks");
+        assert_eq!(exit, 0, "{inspected:?}");
+        assert_eq!(inspected.result.unwrap()["counts"], true);
         refused(
             c.run("no-selection", &log, &c.prerequisites, false),
             "--plans",
@@ -610,6 +629,11 @@ fn fresh_signatures_do_not_excuse_changed_steps_or_crossed_input_headers() {
         let (exit, env) = c.check_record(name);
         assert_eq!(exit, 8, "{name}: {env:?}");
         assert_eq!(env.refusals[0].code, "FWASTE-REF-536");
+        let (exit, plain) = c.inspect_record(name);
+        assert_eq!(exit, 8, "{name}: {plain:?}");
+        assert_eq!(plain.refusals[0].code, "FWASTE-REF-536");
+        assert_eq!(plain.refusals[0].evidence, env.refusals[0].evidence);
+        assert!(!plain.next_actions.is_empty());
         assert!(
             env.refusals[0].evidence.join(" ").contains(why),
             "{name}: {env:?}"
@@ -619,6 +643,11 @@ fn fresh_signatures_do_not_excuse_changed_steps_or_crossed_input_headers() {
         "without-custody",
         c.log(&c.steps[..6]),
         "7 registered steps",
+    );
+    reject(
+        "missing-terminator",
+        log.strip_suffix('\n').unwrap().into(),
+        "final line feed",
     );
     let mut reordered = c.steps.clone();
     reordered.swap(0, 1);
