@@ -171,6 +171,8 @@ def main():
                           help="compare registry IDs using another local copy of the pinned ECHO archive")
     registry.add_argument("--frs-pages", type=Path,
                           help="compare registry IDs from the mirror in a separate private response directory")
+    parser.add_argument("--echo-observation", nargs=2, metavar=("DIR", "SHA256"), action="append", default=[],
+                        help="site only, compare a later ECHO capture at --as-of, repeat in acquisition order")
     parser.add_argument("--as-of", help="capture cut in UTC, YYYY-MM-DDTHH:MM:SSZ")
     parser.add_argument("--report", type=Path, help="stored measurement, transfer, Texas, twin-tasks or twin-f3-eval output, or -")
     parser.add_argument("--markets", type=Path, help="original twin-f3-eval market roster, or - for stdin")
@@ -226,6 +228,8 @@ def main():
             parser.error("use national --from-mirror STORE --pages DIR --as-of UTC together")
         if args.warc or args.lmop_warc or args.stage:
             parser.error("--from-mirror cannot be combined with --warc, --lmop-warc or --stage")
+    if args.echo_observation and (name != "site" or not args.as_of or not (args.echo or args.frs_pages)):
+        parser.error("--echo-observation requires site, --as-of and --check-frs, --echo-warc or --frs-pages")
     if args.lmop_id is not None and not re.fullmatch("[0-9]+", args.lmop_id):
         parser.error("expected a numeric LMOP landfill ID")
     if (args.compare_states or args.history) and (name != "national" or not any(
@@ -409,7 +413,8 @@ def main():
             result = site_card.challenge(filings, args.swis_warc or california.SWIS,
                                          ids=args.facility_id, name=args.name, state=args.state,
                                          as_of=args.as_of, threshold=int(args.threshold_st) if args.threshold_st else None,
-                                         echo=args.echo, frs_pages=args.frs_pages)
+                                         echo=args.echo, frs_pages=args.frs_pages,
+                                         observations=[(Path(d), pin) for d, pin in args.echo_observation])
         elif name in california_cases:
             result = california.challenge(filings, args.swis_warc or california.SWIS,
                                           owners=name == "california-owners", basis=name == "california-basis",

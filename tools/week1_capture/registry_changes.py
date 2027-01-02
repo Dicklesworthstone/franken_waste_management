@@ -187,6 +187,14 @@ def compare_support(result, observations):
                   known_from=max(result["known_from"], releases[-1][2]["known_from"]))
 
 
+def registry_releases(sites, echo):
+    """Read each complete population before a caller selects individual reporters."""
+    prior = None
+    for paths, batches, summary in refresh.ordered_observations("echo", echo):
+        prior = read_registry(sites, paths, batches, summary, prior)
+        yield prior
+
+
 def compare(root, pin, cut, states, swis_observation=None, *, prior_echo=(), prior_swis=()):
     if (prior_swis or swis_observation) and not states:
         raise ValueError("a SWIS observation requires local state review")
@@ -198,13 +206,7 @@ def compare(root, pin, cut, states, swis_observation=None, *, prior_echo=(), pri
     sites = frs.ghgrp.read_sites(frs.ghgrp.WARC, include_parents=True)
     baseline = frs.compare(sites, frs.WARC)
 
-    def releases():
-        prior = None
-        for paths, batches, summary in refresh.ordered_observations("echo", echo):
-            prior = read_registry(sites, paths, batches, summary, prior)
-            yield prior
-
-    result = compare_releases(sites, baseline, releases(), cut, states)
+    result = compare_releases(sites, baseline, registry_releases(sites, echo), cut, states)
     if swis:
         compare_support(result, swis)
     return result

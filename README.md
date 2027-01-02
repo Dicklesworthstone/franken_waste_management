@@ -2726,6 +2726,34 @@ newest for a separate local comparison. Each `swis_review[].steps[]` pairs the
 two federal IDs with that state release. Its `known_from` is the later of the
 two availability times. Keep every work directory private.
 
+### Check a site against later registry releases
+
+Use the same pinned directories with `site` to see which selected reporters
+need another state lookup. Supply one `--echo-observation` per release, oldest
+first. The cutoff must include the last one. This example checks Texas.
+
+```bash
+python3 -I -B tools/decision_checks/check.py site --state TX --check-frs \
+  --as-of "$cut" --echo-observation "$prior_input" "$prior_pin" \
+  --echo-observation "$echo_input" "$pin" |
+  jq '.result | {registry_review, releases: [.registry_history[] |
+       {known_from, changed_ids, newly_flagged, no_longer_flagged, registry_review}]}'
+```
+
+The original cards and top-level `registry_review` keep the December 1 comparison.
+Each release tracks changes since the preceding one. Look up a reporter under
+`registry_history[].sites` to see its filing ID, ECHO ID and the local records
+that support each. An ID can change without adding a review. A persistent
+disagreement appears in `registry_review` at each cut and in `newly_flagged`
+only when it first appears or returns.
+
+Use `--state CA` for California or repeat `--facility-id` for individual reporters.
+To read the baseline from the mirror, replace `--check-frs` with
+`--hh-store "$store" --pages "$pages" --frs-pages "$frs_pages"`. Use separate
+directories for filings and registry responses. Later captures still come from
+the pinned directories. This check holds the state evidence, grades and amounts
+fixed. It cannot determine current ownership or grant export permission.
+
 ### Find the source records behind the contradiction queue
 
 ```bash

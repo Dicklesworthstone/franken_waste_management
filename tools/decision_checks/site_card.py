@@ -8,6 +8,7 @@ from math import ceil, floor, prod
 import california as ca
 import texas_source as tx
 import frs
+import registry_changes
 from ghgrp import Refusal, verified
 from federal_mirror import filing_sites, registry_reader, with_filing_source
 
@@ -104,6 +105,15 @@ def permit_cases(key, links, amounts, threshold):
                 attributed_bounds_st=bounds, assignments=cases)
 
 
+def registries(result, key):
+    """Check the same local records under every observed federal key."""
+    card = result["sites"][key]
+    if "registry" in card:
+        yield card["registry"]
+    for release in result.get("registry_history", ()):
+        yield release["sites"][key]["registry"]
+
+
 def texas_support(registry, programs, permits):
     """Check the known P02 chains under both keys. ECHO itself has no TX-TCEQ ACR program."""
     for source in ("hh", "echo"):
@@ -135,9 +145,10 @@ def texas_cards(sites, result, *, ranges=False):
     result["digest_sha256"].update({path.name: digest for path, digest in tx.DIGESTS.items()})
     result["texas"] = dict(measurement_date="2024-08-31", p02_release="2026-11-30",
                            extrapolation="8/12 of the 2023 annual rate")
-    for card in cards.values():
-        if card["state"] == "TX" and "registry" in card:
-            texas_support(card["registry"], programs, permits)
+    for key, card in cards.items():
+        if card["state"] == "TX":
+            for link in registries(result, key):
+                texas_support(link, programs, permits)
     rows = {r["permit"]: (i, r) for i, r in enumerate(permits, 2)}
     amounts = {}
     for permit, (_, row) in rows.items():
@@ -250,8 +261,8 @@ def california_cards(sites, result, swis, as_of, *, ranges=False):
         counted = {a["row"] for a in link["cy"]}
         activities = [a for a in records if a["swis"] in link["swis"]]
         members = [activity_member(a, counted) for a in activities]
-        if "registry" in card:
-            california_support(card["registry"], activities)
+        for registry in registries(result, key):
+            california_support(registry, activities)
         card.update(grade=row["grade"], excluded_for=row["excluded_for"], activities=members,
                     frs_conflict=row["frs_conflict"], measurement_dates=row["activity_dates"])
         if key in roles["sites"]:
@@ -279,7 +290,45 @@ def compare_states(sites, result, swis, as_of, *, ranges=False):
         texas_cards(sites, result, ranges=ranges)
 
 
-def investigate(sites, keys, swis, as_of, threshold, echo=None, *, recover_registry=None):
+def attach_registry_history(result, releases, as_of):
+    """Keep later registry evidence separate from the frozen P02 match and amounts."""
+    previous = result["sites"]
+    received = frs.CAPTURED
+    history = []
+    for meta, rows in releases:
+        stamp = meta["known_from"]
+        if stamp <= received:
+            raise Refusal(208, 3, "overlapping registry observations", "Supply distinct ECHO captures in order.")
+        if as_of is None or stamp > as_of:
+            raise Refusal(253, 5, "ECHO observation not yet available", f"Use --as-of {stamp} or later.")
+        selected = {}
+        changed = []
+        for key, card in previous.items():
+            row = rows[key]
+            # The support checks annotate these two members. A repeated ZIP
+            # shares the federal join but must keep separate local evidence.
+            registry = dict(row, hh=row["hh"].copy(), echo=row["echo"].copy())
+            selected[key] = dict(state=card["state"], registry=registry)
+            if card["registry"]["echo"]["frs_id"] != row["echo"]["frs_id"]:
+                changed.append(key)
+        history.append(dict(meta, previous_known_from=received, sites=selected, changed_ids=sorted(changed)))
+        previous, received = selected, stamp
+    if history:
+        result["registry_history"] = history
+        result["known_from"] = max(result["known_from"], received)
+
+
+def review_registries(result):
+    """Flag a new lookup only when it was absent from the preceding observation."""
+    previous = result["registry_review"] = registry_review(result["sites"])
+    for release in result.get("registry_history", ()):
+        review = registry_review(release["sites"])
+        release.update(registry_review=review, newly_flagged=sorted(review.keys() - previous.keys()),
+                       no_longer_flagged=sorted(previous.keys() - review.keys()))
+        previous = review
+
+
+def investigate(sites, keys, swis, as_of, threshold, echo=None, *, recover_registry=None, releases=()):
     latest = max(page["captured_at"] for site in sites.values() for page in site["pages"])
     if as_of is not None and as_of < latest:
         raise Refusal(253, 5, "incomplete federal evidence at this cut",
@@ -308,22 +357,29 @@ def investigate(sites, keys, swis, as_of, threshold, echo=None, *, recover_regis
         result["national_frs"] = national
         for key, card in cards.items():
             card["registry"] = links[key]
+        attach_registry_history(result, releases, as_of)
     compare_states(sites, result, swis, as_of)
     if echo is not None or recover_registry is not None:
         result["known_from"] = max(result["known_from"], frs.CAPTURED)
-        result["registry_review"] = registry_review(cards)
+        review_registries(result)
     result["as_of"] = as_of or result["known_from"]
     return result
 
 
-def challenge(path, swis, *, ids, name, state, as_of, threshold, echo=None, frs_pages=None):
+def challenge(path, swis, *, ids, name, state, as_of, threshold, echo=None, frs_pages=None, observations=()):
     try:
+        if observations:
+            if as_of is None or (echo is None and frs_pages is None):
+                raise ValueError("later ECHO observations need an explicit cut and baseline")
+            registry_changes.checked_cuts(observations, (), as_of)
         registry = None
         if frs_pages is not None:
             registry = registry_reader(path.store, path.binary, as_of, path.pages, frs_pages)
         sites, receipt = filing_sites(path, include_parents=True)
         keys = select(sites, ids, name, state)
-        result = investigate(sites, keys, swis, as_of, threshold, echo, recover_registry=registry)
+        releases = registry_changes.registry_releases(sites, observations) if observations else ()
+        result = investigate(sites, keys, swis, as_of, threshold, echo,
+                             recover_registry=registry, releases=releases)
         return with_filing_source(result, receipt)
     except Refusal as exc:
         if exc.code == 530:
