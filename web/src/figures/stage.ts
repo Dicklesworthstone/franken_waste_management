@@ -167,18 +167,28 @@ export function stage(root: HTMLElement, o: Options): Stage | undefined {
   let free = "";
   let stale = true;
   /** Measuring lays the page out, so it is done when something has changed size, and before that is drawn. */
+  let reporting = false;
   const resized = new ResizeObserver(() => {
-    stale = true;
-    if (shown) label(0);
-    // Before the scene takes over, only the room the panels leave is measured, for the hint and the buttons over the
-    // still picture. Placed when the scene first drew, they jumped as it did.
-    else obstacles();
+    reporting = true;
+    try {
+      stale = true;
+      if (shown) label(0);
+      // Before the scene takes over, only the room the panels leave is measured, for the hint and the buttons over the
+      // still picture. Placed when the scene first drew, they jumped as it did.
+      else obstacles();
+    } finally {
+      reporting = false;
+    }
   });
   const watched = new WeakSet<Element>();
   const watch = (el: Element | null) => {
     if (!el || watched.has(el)) return;
     watched.add(el);
-    resized.observe(el);
+    // Watched from inside a report, its own first report would wait for the next frame anyway, and WebKit calls that
+    // an error ("ResizeObserver loop completed with undelivered notifications"). Watched from the next frame, it
+    // reports then all the same.
+    if (reporting) requestAnimationFrame(() => resized.observe(el));
+    else resized.observe(el);
   };
   let taken: Box[] = [];
   let sizes: (readonly [left: number, top: number, wide: number, tall: number])[] = [];
