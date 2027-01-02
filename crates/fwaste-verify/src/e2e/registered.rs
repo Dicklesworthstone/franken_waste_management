@@ -2,12 +2,15 @@
 //! alone cannot tell whether a script lost its last step or substituted a different successful command.
 
 use super::check_steps;
-use super::scenarios::{atlas::Recovery, paid_stop::PaidStop, quotes::QuotePairs, site, trace};
+use super::scenarios::{
+    atlas::Recovery, install, paid_stop::PaidStop, quotes::QuotePairs, site, trace,
+};
 use fwaste_core::registry;
 use fwaste_wire::canonical::from_strict_json;
 use fwaste_wire::envelope::{ExitCode, NextAction};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// All invariant step fields, plus the verb of a single FMT-ENV-1 response. A null verb is for
@@ -177,6 +180,37 @@ fn task_number(s: &str) -> bool {
         && s.as_bytes()[3..].iter().all(u8::is_ascii_lowercase)
 }
 
+/// Bare triage reads the clock before it can propose any commands. Resolve
+/// only the four reviewed steps, from one validated UTC second. All three
+/// recoveries and the original envelope must independently agree with it.
+pub(super) fn bind_triage<'a>(
+    steps: &'a [ExpectedStep],
+    stream: &str,
+) -> Result<Cow<'a, [ExpectedStep]>, String> {
+    if !steps
+        .first()
+        .is_some_and(|s| s.fields["bead"] == "BD-203" && s.name == "bare-triage")
+    {
+        return Ok(Cow::Borrowed(steps));
+    }
+    let prefix = expectations(&install::orientation(install::CLOCK))?;
+    let rest = steps
+        .strip_prefix(prefix.as_slice())
+        .ok_or("unreviewed bare triage commands")?;
+    let row: Value = from_strict_json(stream.lines().next().ok_or("no triage")?.as_bytes())
+        .map_err(|_| "malformed first installation step")?;
+    let cut = row["next_actions"][0]["argv"][2]
+        .as_str()
+        .ok_or("missing triage time")?;
+    fwaste_wire::envelope::check_as_of(cut).map_err(|_| "invalid triage time")?;
+    if row["duration_ms"].as_u64().is_none_or(|ms| ms > 1000) {
+        return Err("bare triage exceeded the one-second budget".into());
+    }
+    let mut bound = expectations(&install::orientation(cut))?;
+    bound.extend_from_slice(rest);
+    Ok(Cow::Owned(bound))
+}
+
 /// Check the complete registered stream before a PASS. Each private capture is the exact line the
 /// harness wrote, a line feed, and the child's original stdout. Diagnostics never echo those bytes.
 pub fn check_registered(
@@ -186,7 +220,8 @@ pub fn check_registered(
     steps: &[ExpectedStep],
     mut read_capture: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<usize, String> {
-    let lines = checked_lines(stream, run, gate, steps)?;
+    let steps = bind_triage(steps, stream)?;
+    let lines = checked_lines(stream, run, gate, &steps)?;
     let mut outputs = Outputs::default();
     for (i, (expected, (line, digest))) in steps.iter().zip(lines).enumerate() {
         let captured = read_capture(&expected.name)?;
@@ -273,6 +308,7 @@ pub(super) fn checked_lines<'a>(
 #[derive(Default)]
 struct Outputs {
     atlas: Recovery,
+    install: install::Tour,
     site: site::Rebuild,
     quotes: QuotePairs,
     paid: PaidStop,
@@ -329,6 +365,7 @@ impl ExpectedStep {
             (Some("BD-240"), "site.rebuild" | "quote.special") => site::response(&self.name, env)?,
             (Some("BD-241"), "atlas.rehearsal") => outputs.atlas.response(&self.name, env)?,
             (Some("BD-238"), "quote.special") => outputs.quotes.check(&self.name, env)?,
+            (Some("BD-203"), _) => outputs.install.response(&self.name, env)?,
             (Some("BD-239"), "reference.paid-stop") => {
                 outputs.paid.report(&self.name, output, env)?
             }

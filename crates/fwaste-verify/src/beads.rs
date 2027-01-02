@@ -280,55 +280,86 @@ impl Check {
         }
     }
 }
-/// The number and letter of a known answer: `64b` is `(64, "b")`.
-fn ka_number(s: &str) -> Option<(u32, &str)> {
+/// Consume only the number and optional letter, keeping the remaining list.
+fn ka_number(s: &str) -> Option<((u32, &str), &str)> {
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     let letters = s[digits..]
         .bytes()
         .take_while(u8::is_ascii_lowercase)
         .count();
-    (letters <= 1).then_some(())?;
-    Some((s[..digits].parse().ok()?, &s[digits..digits + letters]))
+    let rest = &s[digits + letters..];
+    if letters > 1 || rest.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some((
+        (s[..digits].parse().ok()?, &s[digits..digits + letters]),
+        rest,
+    ))
 }
 
-/// The registered ids that `KA-64/64b, 60–66 and 92` names. A range takes the lettered rows inside it.
+fn range_end(s: &str) -> Option<&str> {
+    s.strip_prefix('–')
+        .or_else(|| s.strip_prefix(".."))
+        .or_else(|| {
+            s.strip_prefix('-')
+                .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()))
+        })
+}
+
+/// Expand each item once, in first mention order. Number ranges include
+/// the lettered cases at either end. A lone number names its base case.
 fn known_answers(line: &str) -> Result<Vec<&'static str>, String> {
-    let register: Vec<(u32, &str, &'static str)> = KA_REGISTER
+    let register: Vec<_> = KA_REGISTER
         .lines()
-        .filter_map(|l| l.strip_prefix("id = \"")?.strip_suffix('"'))
-        .filter_map(|id| {
-            let (n, letter) = ka_number(id.strip_prefix("KA-WST-")?)?;
-            Some((n, letter, id))
+        .filter_map(|l| {
+            let id = l.strip_prefix("id = \"")?.strip_suffix('"')?;
+            let (number, "") = ka_number(id.strip_prefix("KA-WST-")?)? else {
+                return None;
+            };
+            Some((number, id))
         })
         .collect();
+    let lookup = |text| {
+        let (key, rest) =
+            ka_number(text).ok_or("expected a known-answer number and optional letter")?;
+        let Some(i) = register.iter().position(|&(row, _)| row == key) else {
+            return Err(format!(
+                "KA {}{} is not in registries/ka.toml",
+                key.0, key.1
+            ));
+        };
+        Ok((i, rest))
+    };
     let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
     for (at, _) in line.match_indices("KA-") {
         let mut rest = &line[at + 3..];
         rest = rest.strip_prefix("WST-").unwrap_or(rest);
-        let mut from = None;
-        while let Some((n, letter)) = ka_number(rest) {
-            let first = from.take().unwrap_or(n);
-            let found: Vec<_> = register
-                .iter()
-                .filter(|(m, l, _)| {
-                    if first == n {
-                        (*m, *l) == (n, letter)
-                    } else {
-                        (first..=n).contains(m)
+        while rest.starts_with(|c: char| c.is_ascii_digit()) {
+            let (start, tail) = lookup(rest)?;
+            let mut last = start;
+            rest = tail;
+            if let Some(bound) = range_end(tail) {
+                let (end, after) = lookup(bound)?;
+                let (number, letter) = register[end].0;
+                last = end;
+                if letter.is_empty() {
+                    while register
+                        .get(last + 1)
+                        .is_some_and(|&((n, _), _)| n == number)
+                    {
+                        last += 1;
                     }
-                })
-                .map(|(_, _, id)| *id)
-                .collect();
-            if found.is_empty() {
-                return Err(format!("KA {n}{letter} is not in registries/ka.toml"));
+                }
+                if last < start || range_end(after).is_some() {
+                    return Err("expected a single ascending known-answer range".into());
+                }
+                rest = after;
             }
-            out.extend(found);
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            rest = &rest[digits + letter.len()..];
-            if let Some(end) = rest.strip_prefix('–') {
-                from = Some(n);
-                rest = end;
-                continue;
+            for &(_, id) in &register[start..=last] {
+                if seen.insert(id) {
+                    out.push(id);
+                }
             }
             let Some(next) = ["/", ", and ", ", ", " and "]
                 .iter()
@@ -584,6 +615,58 @@ mod tests {
         let text = format!("## Done when (closing evidence)\n{line}\n");
         let checks = closes_on(&text).unwrap_or_else(|e| panic!("{line}: {e}"));
         checks.iter().map(Check::name).collect()
+    }
+
+    #[test]
+    fn ranges_are_complete_and_stable_on_the_compiled_route() {
+        let range = known_answers("KA-60–66").unwrap();
+        assert_eq!(range.len(), 11);
+        for other in [
+            "KA-WST-60..66",
+            "KA-60-66",
+            "KA-60–64, 64–66 and KA-61b",
+            "KA-60/61/61b/61c, 62, 63, 64, 64b, 64c, 65 and 66",
+        ] {
+            assert_eq!(known_answers(other).unwrap(), range, "{other}");
+        }
+        assert_eq!(known_answers("KA-64").unwrap(), ["KA-WST-64"]);
+        assert_eq!(
+            known_answers("KA-64b–64c").unwrap(),
+            ["KA-WST-64b", "KA-WST-64c"]
+        );
+        assert_eq!(
+            known_answers("KA-92 and KA-76 and KA-92").unwrap(),
+            ["KA-WST-92", "KA-WST-76"]
+        );
+        for text in [
+            "KA-66–60",
+            "KA-60–",
+            "KA-60–9999999",
+            "KA-60–61d",
+            "KA-60–61b2",
+            "KA-60–61–62",
+            "KA-78–80",
+            "KA-60–79",
+            "KA-64cc",
+            "KA-60..",
+        ] {
+            assert!(known_answers(text).is_err(), "{text}");
+        }
+        // Check every contiguous range of the installation suite against
+        // the independently enumerated single identifiers above.
+        for first in 60..=66 {
+            for last in first..=66 {
+                let want: Vec<_> = range
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        let n = id[7..9].parse::<u32>().unwrap();
+                        (first..=last).contains(&n)
+                    })
+                    .collect();
+                assert_eq!(known_answers(&format!("KA-{first}–{last}")).unwrap(), want);
+            }
+        }
     }
 
     /// Closing lines copied from the tracker, with every check each one asks for.

@@ -50,12 +50,16 @@ pub(super) fn requirements(bead: &Bead, selected: bool) -> Result<Vec<Check>, St
             "{id} needs the dated signed record and its authorized check (§57.71)"
         )),
         _ => {
-            if let Some(&(_, name)) = REVIEWED
-                .iter()
-                .flat_map(|s| s.prerequisites)
-                .find(|(task, _)| *task == id)
-            {
-                let mut required = vec![gate(name, None)?];
+            let mut required = Vec::new();
+            for &(task, name) in REVIEWED.iter().flat_map(|s| s.prerequisites) {
+                if task == id {
+                    let check = gate(name, None)?;
+                    if !required.contains(&check) {
+                        required.push(check);
+                    }
+                }
+            }
+            if !required.is_empty() {
                 // Keep extra historical rerun checks for provisional bundles.
                 if !selected && let Ok(extra) = closes_on(&bead.description) {
                     for item in extra {
@@ -71,10 +75,39 @@ pub(super) fn requirements(bead: &Bead, selected: bool) -> Result<Vec<Check>, St
     }
 }
 
+/// Only unconditional proofs can start a chain. A scenario is available to its
+/// dependents once all its own prerequisites have been proved. Export order
+/// cannot make a missing ancestor (or a cycle of signatures) admissible.
+fn supported(
+    candidates: Vec<(String, String)>,
+    scenarios: &[super::Scenario],
+) -> BTreeSet<(String, String)> {
+    let mut proved = BTreeSet::new();
+    loop {
+        let before = proved.len();
+        for pair in &candidates {
+            if proved.contains(pair) {
+                continue;
+            }
+            if let Some(s) = scenarios.iter().find(|s| s.task == pair.0)
+                && s.prerequisites
+                    .iter()
+                    .any(|&(task, check)| !proved.contains(&(task.to_owned(), check.to_owned())))
+            {
+                continue;
+            }
+            proved.insert(pair.clone());
+        }
+        if proved.len() == before {
+            return proved;
+        }
+    }
+}
+
 /// A prerequisite needs its own approved closure in the supplied export.
 /// Open tasks, bootstrap claims and self-verified passes are not records.
 pub(super) fn require_prerequisites(closed: &mut [Audited]) {
-    let matched: BTreeSet<_> = closed
+    let candidates = closed
         .iter()
         .filter_map(|b| {
             let Standing::Record { records, .. } = &b.standing else {
@@ -88,6 +121,7 @@ pub(super) fn require_prerequisites(closed: &mut [Audited]) {
         })
         .flatten()
         .collect();
+    let matched = supported(candidates, REVIEWED);
     for b in closed {
         if !matches!(b.standing, Standing::Record { .. }) {
             continue;
@@ -181,5 +215,100 @@ pub(super) fn require_one_build(closed: &mut [Audited]) {
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::e2e::scenarios::Scenario;
+
+    fn requirements_for(task: &str) -> Vec<String> {
+        let bead = Bead {
+            id: task.into(),
+            title: format!("{task} shortened title"),
+            status: "open".into(),
+            epic: false,
+            description: "GATE-SURF-01".into(),
+            close_reason: String::new(),
+            parent: None,
+        };
+        requirements(&bead, true)
+            .unwrap()
+            .iter()
+            .map(Check::name)
+            .collect()
+    }
+
+    #[test]
+    fn the_installation_needs_both_refusal_gates_and_all_known_answers() {
+        assert_eq!(requirements_for("BD-014"), ["GATE-CORE-02", "GATE-CORE-03"]);
+        assert_eq!(requirements_for("BD-084a"), ["GATE-DECIDE-01 (M0 arm)"]);
+        assert_eq!(
+            requirements_for("BD-024"),
+            [
+                "KA-WST-01",
+                "KA-WST-02",
+                "KA-WST-03",
+                "KA-WST-60",
+                "KA-WST-61",
+                "KA-WST-61b",
+                "KA-WST-61c",
+                "KA-WST-62",
+                "KA-WST-63",
+                "KA-WST-64",
+                "KA-WST-64b",
+                "KA-WST-64c",
+                "KA-WST-65",
+                "KA-WST-66",
+                "KA-WST-76",
+                "KA-WST-92",
+            ]
+        );
+        let tour = REVIEWED.iter().find(|s| s.task == "BD-203").unwrap();
+        for &(task, check) in tour.prerequisites {
+            assert!(
+                requirements_for(task).iter().any(|s| s == check),
+                "{task} requires {check}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_fully_supported_scenarios_can_satisfy_the_tour() {
+        let tour = REVIEWED.iter().find(|s| s.task == "BD-203").unwrap();
+        let key = (tour.task.to_owned(), tour.command.to_owned());
+        let mut checks = vec![key.clone()];
+        for s in REVIEWED
+            .iter()
+            .filter(|s| matches!(s.task, "BD-203" | "BD-027" | "BD-238"))
+        {
+            for &(task, name) in s.prerequisites {
+                checks.push((task.to_owned(), name.to_owned()));
+            }
+        }
+        checks.sort();
+        checks.dedup();
+        for _ in 0..2 {
+            checks.reverse();
+            let proved = supported(checks.clone(), REVIEWED);
+            assert!(proved.contains(&key));
+            for i in 0..checks.len() {
+                let mut partial = checks.clone();
+                let missing = partial.remove(i);
+                assert!(
+                    !supported(partial, REVIEWED).contains(&key),
+                    "accepted without {missing:?}"
+                );
+            }
+        }
+        // A dependency back to its own parent cannot bootstrap either scenario.
+        let cycle = Scenario {
+            prerequisites: &[("BD-203", "e2e:bd-203")],
+            ..*REVIEWED.iter().find(|s| s.task == "BD-027").unwrap()
+        };
+        let proved = supported(checks, &[*tour, cycle]);
+        assert!(!proved.contains(&key));
+        assert!(!proved.contains(&("BD-027".into(), "e2e:bd-027".into())));
     }
 }

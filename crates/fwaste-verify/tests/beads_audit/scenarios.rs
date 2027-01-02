@@ -231,6 +231,7 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
         ("BD-084", "GATE-DECIDE-01 (M1 arm)"),
         ("BD-024", "KA-WST-64c"),
         ("BD-152", "dated signed record"),
+        ("BD-203", "e2e:bd-203"),
         ("BD-238", "e2e:bd-238"),
         ("BD-239", "e2e:bd-239"),
         ("BD-240", "e2e:bd-240"),

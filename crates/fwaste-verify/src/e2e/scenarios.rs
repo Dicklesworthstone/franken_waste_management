@@ -8,6 +8,7 @@ use fwaste_wire::canonical::from_strict_json;
 use serde_json::{Value, json};
 
 pub(super) mod atlas;
+pub(super) mod install;
 pub(super) mod paid_stop;
 pub(super) mod quotes;
 pub(super) mod site;
@@ -38,6 +39,44 @@ pub(crate) static REVIEWED: &[Scenario] = &[
             ("BD-012", "GATE-CORE-01"),
             ("BD-015", "GATE-LEDGER-01"),
             ("BD-021", "GATE-VERIFY-01"),
+        ],
+    },
+    Scenario {
+        task: "BD-203",
+        command: "e2e:bd-203",
+        gate: "GATE-SCOPE-02",
+        milestone: "M0",
+        inputs: &[
+            "registries/ka.toml",
+            "registries/ka.lock",
+            "registries/verbs.toml",
+            "tests/e2e/gate-decide-01-m0-arm/e124.json",
+            "tests/e2e/bd-203/tour.py",
+            "tests/e2e/bd-203/offers.py",
+            "tests/e2e/bd-203/relay.py",
+            "tests/e2e/bd-238/replay.py",
+            "tools/decision_checks/e124.py",
+            "tools/decision_checks/measurement.py",
+            "tests/e2e/harness.py",
+            "tests/e2e/step_log.py",
+            "tests/e2e/bd-027/card_check.js",
+            "tests/e2e/bd-027/check_trace.py",
+            CARD,
+            REFUSALS,
+        ],
+        prerequisites: &[
+            ("BD-014", "GATE-CORE-02"),
+            ("BD-014", "GATE-CORE-03"),
+            // BD-024 standing requires the complete §57.12 set, including this row.
+            ("BD-024", "KA-WST-60"),
+            ("BD-025", "GATE-SCOPE-02"),
+            ("BD-027", "e2e:bd-027"),
+            ("BD-030", "GATE-SURF-01"),
+            ("BD-031", "GATE-SURF-01"),
+            ("BD-032", "GATE-SURF-01"),
+            ("BD-050", "GATE-MAT-01"),
+            ("BD-084a", "GATE-DECIDE-01 (M0 arm)"),
+            ("BD-238", "e2e:bd-238"),
         ],
     },
     Scenario {
@@ -148,6 +187,11 @@ impl Scenario {
             "BD-241" => atlas::steps(),
             "BD-239" => paid_stop(),
             "BD-238" => quotes::steps(),
+            "BD-203" => {
+                let mut rows = install::steps(install::CLOCK)?;
+                rows.extend(thin_trace()?);
+                rows
+            }
             "BD-027" => thin_trace()?,
             _ => return Err(format!("{} has no step inventory", self.command)),
         };
@@ -173,7 +217,9 @@ impl Scenario {
                 self.command
             ));
         }
-        checked_lines(stream, run, self.gate, &self.steps()?)?;
+        let expected = self.steps()?;
+        let bound = super::registered::bind_triage(&expected, stream)?;
+        checked_lines(stream, run, self.gate, &bound)?;
         Ok(())
     }
 }

@@ -191,9 +191,9 @@ gaps and how to build and verify the current edition.
 >   tools and their prerequisites from §57, adds the day-one capture and checks these 11 tasks against
 >   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. The checker pairs
 >   all 46 integration rows in §57.21 with their scenario sections and required commands.
->   `result.scenario_commands` lists the assignments. BD-238 through BD-241 have compiled
+>   `result.scenario_commands` lists the assignments. BD-203 and BD-238 through BD-241 have compiled
 >   step inventories. Run `fwaste-verify plan check | jq '.result.scenarios_without_steps'`
->   to see which scenarios still need one (currently 42). `fwaste-gaterun`
+>   to see which scenarios still need one (currently 41). `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
@@ -3187,6 +3187,34 @@ jq -en --slurpfile c core-plan.json --slurpfile l ledger-plan.json --slurpfile p
     "BD-239":{"e2e:bd-239":$p[0].plan_digest}}' > paid-approved.json
 fwaste-verify beads audit paid.jsonl --records "$records" --trust "$trust_file" --plans paid-approved.json
 ```
+
+BD-203 starts outside the repository with bare triage. It follows the printed
+commands through 31 CLI responses, then checks the nine steps of the ticket
+trace. To review the proposed sequence before a local exercise, run
+
+```bash
+bash tests/e2e/bd-203/run.sh --registration | jq '{id, gate, steps: (.steps | length)}'
+bash tests/e2e/bd-203/run.sh
+```
+
+The [tour](tests/e2e/bd-203/tour.py) checks the one-second triage budget and
+uses a fixed date for the quotes. It distinguishes $85.00/st at break-even from
+a profitable $85.01/st at zero discount. A synthetic determination in the example
+lets the run test the recovery after a refusal. No operator approval is inferred.
+To check just the 31 installed commands, run the following from the project root
+with `fwaste` on your path. The script extracts W0 into an empty directory. It
+checks the installed density table before changing a different material, then
+restores the exact original bytes. The pinned conversion must refuse the changed
+pack even though the one-cubic-meter answer stayed the same.
+
+```bash
+python3 -I -B tests/e2e/bd-203/tour.py --binary "$(command -v fwaste)"
+```
+
+For credit, select `e2e:bd-203` under GATE-SCOPE-02. The audit checks the whole
+chain of prerequisites, including both GATE-CORE-02 and GATE-CORE-03 for BD-014.
+Listing a parent before the child in the export cannot hide a missing record.
+A circular set of citations cannot support itself.
 
 For the 74-step BD-238 quote comparison, use `e2e:bd-238` on the M0 arm of
 `GATE-DECIDE-01`. Review the proposal with
