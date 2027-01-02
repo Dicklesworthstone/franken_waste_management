@@ -74,6 +74,42 @@ fn search_result_actions_need_permission_to_open_the_dated_filing() {
 }
 
 #[test]
+fn search_keeps_the_record_pins_but_grants_no_state_read() {
+    let scratch = fresh("paired-search-grant");
+    let dir = &scratch.0;
+    let files = state::flags();
+    let words = ["site", "search", "--id", "lmop:24"];
+    permit(dir, &["site.search"]);
+    let limited = ask(dir, "paired-search-only", &words, &files, 0);
+    assert!(cmd_argvs(&limited).is_empty() && why(&limited).contains("site.show"));
+    let report = limited.result.unwrap();
+    assert_eq!(report["search"]["hits"][0]["id"], "lmop:24");
+    assert!(report.get("site").is_none());
+    assert!(report.get("owner").is_none());
+    assert!(!report.to_string().contains("Example Operator LLC"));
+    permit(dir, &["site.search", "site.show"]);
+    let found = ask(dir, "paired-search", &words, &files, 0);
+    assert_eq!(found.next_actions.len(), 1);
+    let next = &found.next_actions[0];
+    for pair in files.as_chunks::<2>().0 {
+        assert_eq!(next.argv.windows(2).filter(|w| *w == pair).count(), 1);
+    }
+    let shown = follow(dir, "paired-open", next, &found, 0);
+    assert!(cmd_argvs(&shown).is_empty());
+    assert!(why(&shown).contains("set.show") && why(&shown).contains("owner.show"));
+    let value = shown.result.unwrap();
+    assert_eq!(value["site"]["id"], "lmop:24");
+    assert_eq!(
+        value["site"]["remaining"]["state_evidence"]["comparison"]["gap_st"],
+        "856"
+    );
+    permit(dir, &["site.search"]);
+    let denied = follow(dir, "paired-revoked", next, &found, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    assert!(denied.result.is_none());
+}
+
+#[test]
 fn a_site_review_keeps_both_pins_and_only_the_applicable_conditions() {
     let scratch = fresh("site-evidence-grant");
     let dir = &scratch.0;

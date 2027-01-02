@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-204 · BD-032 · [Find the dated card](docs/state-records.md#ask-about-a-site) | Carry the checked state file and its pin from search to the selected listing. The installed tour opens the same filing by either route and rechecks the grant. |
 | Unreleased | 2027-01-01 UTC | BD-046 · [Read dated roles](docs/state-records.md#ask-about-a-site) | Separate reporting parents, operators and owners. Trace name and brand clues to the cited rows and distinguish an announced start from an earlier filing. |
 | Unreleased | 2026-12-31 UTC | BD-200 · BD-028 · [Verify the outage drill](README.md#verify-the-december-outage-drill) | Recompute ten responses from the two public archives. Bind the approved mirror and retained inputs, check the five refusals and require separate proof of weekly coverage. |
 | Unreleased | 2026-12-31 UTC | BD-200 · BD-002 · [Restore two observations](README.md#restore-two-observations-of-the-same-url) | Keep the first release readable through a partial import. Check every restored count and tie each native read to the cited capture, even when two releases have identical bodies. |

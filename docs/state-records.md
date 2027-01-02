@@ -78,10 +78,17 @@ Set `INDEX`, `PIN`, `CARDS` and `CARDS_PIN` to the two files and their pins. The
 `tools/decision_checks/site_index.py`.
 
 ```bash
+fwaste site search --id 1000046 --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
 fwaste site show 1000046 --set --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
 fwaste set show remaining:hh:1000046 --members --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
 fwaste owner show 1000046 --index "$INDEX" --pin "$PIN" --cards "$CARDS" --cards-pin "$CARDS_PIN"
 ```
+
+Search matches federal records. Include both state flags to check the card file
+and carry it into the suggested `site show --set` commands. The hits stay the
+same, including sites without a state match. Follow the command for a listing
+to open that exact listing at the search cutoff. Each read checks the file pins
+and the caller's mandate again.
 
 `site show --set` gives the current comparison at the requested date. When the sources can be compared,
 follow its `set show --members` action to see each amount with its release, row, unit, date and notice,

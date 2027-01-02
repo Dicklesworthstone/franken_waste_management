@@ -276,7 +276,13 @@ fn installed_site_investigation_follows_the_state_revision_without_rewriting_his
         let args: Vec<_> = argv[1..].iter().map(String::as_str).collect();
         portable(&dir, step, &args, code)
     };
-    let search = run("find-listing", &steps[0], 0);
+    // A federal-only search must still open the listing without any state input.
+    let mut federal = steps[0].clone();
+    for flag in ["--cards", "--cards-pin"] {
+        let i = federal.iter().position(|s| s == flag).unwrap();
+        federal.drain(i..i + 2);
+    }
+    let search = run("find-listing", &federal, 0);
     assert_eq!(search.next_actions.len(), 1);
     let open = run("open-listing", &search.next_actions[0].argv, 0);
     assert_eq!(open.as_of, search.as_of);
@@ -285,7 +291,17 @@ fn installed_site_investigation_follows_the_state_revision_without_rewriting_his
     assert_eq!(filing["site"]["reporter"]["id"], "hh:2000004");
     assert_eq!(filing["index_digest"], examples["sites"]["sha256"]);
     assert!(filing.get("state_file").is_none());
+    let paired = run("find-listing-with-cards", &steps[0], 0);
+    assert_eq!(paired.next_actions.len(), 1);
+    assert_eq!(
+        paired.result.as_ref().unwrap()["search"],
+        search.result.unwrap()["search"]
+    );
+    assert_eq!(paired.next_actions[0].argv, steps[1]);
+    let linked = run("open-listing-with-cards", &paired.next_actions[0].argv, 0);
     let early = run("filing-gap", &steps[1], 0);
+    assert_eq!(linked.result, early.result);
+    assert_eq!(linked.next_actions, early.next_actions);
     let late = run("filing-overlap", &steps[2], 0);
     assert_eq!(early.as_of, search.as_of);
     assert_eq!(late.as_of, "2026-12-20T20:36:25Z");
@@ -345,6 +361,20 @@ fn installed_site_investigation_follows_the_state_revision_without_rewriting_his
         let recorded = owner.result.unwrap();
         assert_eq!(recorded["owner"]["site"]["id"], "lmop:24");
         assert_eq!(recorded["current_control_claim"], false);
+        let roles = &recorded["owner"];
+        let swis = roles["statements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["source"] == "ca.swis" && s["role"] == "owner")
+            .unwrap();
+        if n == 1 {
+            assert_eq!(swis["parent_comparison"]["signal"], "normalized_name");
+            assert_eq!(roles["earlier"], json!([]));
+        } else {
+            assert_eq!(swis["parent_comparison"]["signal"], "unresolved");
+            assert_eq!(roles["earlier"][0]["changed_roles"], json!(["owner"]));
+        }
     }
     assert_eq!(run("filing-gap-again", &steps[1], 0).result, early.result);
 
@@ -377,6 +407,30 @@ fn installed_site_investigation_follows_the_state_revision_without_rewriting_his
         fs::write(dir.0.join(path), examples[name]["text"].as_str().unwrap()).unwrap();
     }
     assert_eq!(run("reopen-local-files", &files, 0).result, late.result);
+
+    // A search checks the pins and so does the card, even if the file was replaced between calls.
+    let mut local = steps[0].clone();
+    let state = local.iter().position(|s| s == "--cards").unwrap();
+    let pin = local.iter().position(|s| s == "--cards-pin").unwrap();
+    local[state + 1] = "local state_cards.json".into();
+    for (step, remove) in [("only-card", pin), ("only-card-pin", state)] {
+        let mut half = local.clone();
+        half.drain(remove..remove + 2);
+        let denied = run(step, &half, 2);
+        assert!(denied.result.is_none());
+        assert!(!denied.next_actions.is_empty());
+    }
+    let found = run("verified-search", &local, 0);
+    fs::write(dir.0.join(&local[state + 1]), b"changed").unwrap();
+    for (step, call) in [
+        ("stale-search", &local),
+        ("stale-open", &found.next_actions[0].argv),
+    ] {
+        let mismatch = run(step, call, 8);
+        assert_eq!(mismatch.refusals[0].code, "FWASTE-REF-530");
+        assert!(mismatch.result.is_none());
+        assert!(!mismatch.next_actions.is_empty());
+    }
 }
 
 #[test]

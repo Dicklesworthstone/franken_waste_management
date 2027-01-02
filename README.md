@@ -535,6 +535,7 @@ tour="$(fwaste robot-docs tour)"
 sites="$(printf '%s' "$tour" | jq -er '.result.examples.sites.sha256')"
 cards="$(printf '%s' "$tour" | jq -er '.result.examples.state_cards.sha256')"
 fwaste site search --name 'Listed four' --index fwaste:example/sites --pin "$sites" \
+  --cards fwaste:example/state-cards --cards-pin "$cards" \
   --as-of 2026-12-20T20:36:24Z | jq '{hits: .result.search.hits, next: .next_actions}'
 for cut in 2026-12-20T20:36:24Z 2026-12-20T20:36:25Z; do
   fwaste site show lmop:24 --set --index fwaste:example/sites --pin "$sites" \

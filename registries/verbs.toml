@@ -1415,7 +1415,7 @@ id = "site.search"
 words = ["site", "search"]
 milestone = "M0"
 section = "36.5"
-flags = ["--index <file>", "--pin <digest>", "--id <id>", "--name <text>", "--near <lat,lon,meters>", "--state <state>"]
+flags = ["--index <file>", "--pin <digest>", "--id <id>", "--name <text>", "--near <lat,lon,meters>", "--state <state>", "--cards <file>", "--cards-pin <digest>"]
 required = ["--index", "--pin"]
 
 [[verb]]

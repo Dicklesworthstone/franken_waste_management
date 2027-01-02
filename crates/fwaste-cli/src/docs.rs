@@ -168,8 +168,8 @@ pub fn tour() -> Value {
             {
                 "step": 13,
                 "title": "Find a synthetic landfill by its program listing",
-                "argv": ["fwaste", "site", "search", "--name", "Listed four", "--index", SITES.name, "--pin", SITES.pin(), "--as-of", "2026-12-20T20:36:24Z"],
-                "why": "Follow the matched listing to its federal filing. A link does not establish ownership."
+                "argv": ["fwaste", "site", "search", "--name", "Listed four", "--index", SITES.name, "--pin", SITES.pin(), "--cards", STATE_CARDS.name, "--cards-pin", STATE_CARDS.pin(), "--as-of", "2026-12-20T20:36:24Z"],
+                "why": "Follow the matched listing to the federal and state filings in the next step. A site link cannot establish ownership."
             },
             {
                 "step": 14,

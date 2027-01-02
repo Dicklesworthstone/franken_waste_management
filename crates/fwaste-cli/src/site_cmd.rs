@@ -521,12 +521,12 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
                 env.next_actions.push(denied);
                 break;
             }
-            env.next_actions.push(NextAction::cmd(
-                &[
-                    "fwaste", "site", "show", &id, "--set", "--index", path, "--pin", pin,
-                ],
+            let mut next = NextAction::cmd(
+                &["fwaste", "site", "show", &id, "--set"],
                 "Inspect the dated source records, candidate links and any gaps in the filing.",
-            ));
+            );
+            next.argv.extend_from_slice(&rerun);
+            env.next_actions.push(next);
         }
         report["search"] = hits;
     } else {
