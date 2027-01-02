@@ -230,6 +230,61 @@ def current_vector():
 
 
 class Quote(unittest.TestCase):
+    def test_portable_preview_checks_command_authority_and_human_advice_before_pricing(self):
+        # Independent boundary vectors. The installed test also checks real process replies.
+        def reviewed(name="offer.json", grant="local grant.json", volume=None):
+            env = dict(current_vector(), principal="buyer", mandate="read")
+            args = ["fwaste", "--world", "sim", "--principal", "buyer", "--mandate", grant,
+                    "quote", "special"]
+            flags = {"--profile": name}
+            if volume:
+                flags["--annual-cy"] = volume
+                args.extend(["--annual-cy", volume])
+            args.extend(["--profile", name, "--as-of", env["as_of"]])
+            fields = ("verb", "world", "principal", "mandate", "result", "next_actions", "as_of", "receipts")
+            expected = {k: env[k] for k in fields}
+            expected.update(argv=args, args=[], flags=flags)
+            encoded = json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+            pin = "sha256:" + hashlib.sha256(b"fwaste\0read_result\0v1\0" + encoded).hexdigest()
+            env["result"]["plan"]["read_pin"] = pin
+            args[-2:-2] = ["--read-pin", pin]
+            env["next_actions"].insert(0, dict(kind="cmd", argv=args, why=e124.PORTABLE))
+            return env
+
+        pair = encode(reviewed())
+        original = encode(current_vector())
+        expected = e124.analyze(RAW, original)
+        self.assertEqual(expected["quote_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertNotEqual(expected["quote_sha256"], hashlib.sha256(pair).hexdigest())
+        self.assertEqual(e124.analyze(RAW, pair), dict(expected, quote_sha256=hashlib.sha256(pair).hexdigest()))
+        for i, word in enumerate(reviewed()["next_actions"][0]["argv"]):
+            bad = reviewed()
+            bad["next_actions"][0]["argv"][i] += "x"
+            with self.subTest(i=i, word=word), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(RAW, encode(bad))
+        for name in ["../profile", "/some/offer", "./local", "..", "C:\\profile", "a\nb", "<file>"]:
+            for bad in [reviewed(name=name), reviewed(grant=name)]:
+                with self.subTest(name=name), self.assertRaises(e124.QuoteMismatch):
+                    e124.analyze(RAW, encode(bad))
+        for path in [("result", "verdict"), ("result", "plan", "read_pin"),
+                     ("next_actions", 1, "why"), ("next_actions", 0, "why"),
+                     ("next_actions", 0, "kind"), ("mandate",), ("as_of",)]:
+            bad = reviewed()
+            target = bad
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = "changed"
+            with self.subTest(path=path), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(RAW, encode(bad))
+        annual = encode(reviewed(volume="1000000"))
+        self.assertEqual(e124.read_quote(annual, annual_cy="1000000")["next_actions"],
+                         current_vector()["next_actions"])
+        for volume in (None, "1000001"):
+            with self.assertRaises(e124.QuoteMismatch):
+                e124.read_quote(annual, annual_cy=volume)
+        with self.assertRaises(e124.QuoteMismatch):
+            e124.analyze(RAW + b" ", pair)
+
     def test_plans_and_examples_bind_the_file_not_just_its_amounts(self):
         env = current_vector()
         card = env["result"]

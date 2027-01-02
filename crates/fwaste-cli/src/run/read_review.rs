@@ -7,17 +7,58 @@ use fwaste_wire::canonical::to_canonical_bytes;
 use serde_json::json;
 
 pub(super) fn applies(call: &Call) -> bool {
+    if call.verb.id == "quote.special" {
+        return call.has("--portable") || call.has("--read-pin");
+    }
     call.verb
         .flags
         .iter()
         .any(|f| crate::grammar::split_flag(f).0 == "--read-pin")
 }
 
+// Every filename in a portable action must resolve from the recipient's
+// own working directory. Keep the grant, but never copy it for them.
+fn portable_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && !matches!(name, "." | "..")
+        && !name.contains(['/', '\\', ':', '<', '>'])
+        && !name.chars().any(char::is_control)
+}
+
+pub(super) fn quote_inputs(call: &Call, globals: &super::Globals, as_of: &str) -> Option<Envelope> {
+    let profile = call.flag("--profile")?;
+    if call.has("--portable") && !globals.plan {
+        return Some(usage(
+            call.verb.id,
+            as_of,
+            "Use --portable with --plan to prepare a quote for a second reader.".into(),
+            Vec::new(),
+        ));
+    }
+    if (profile != super::PROFILE.name && !portable_name(profile))
+        || globals
+            .mandate
+            .as_deref()
+            .is_some_and(|p| !portable_name(p))
+        || globals
+            .principal
+            .as_deref()
+            .is_some_and(|p| !portable_name(p))
+    {
+        return Some(usage(
+            call.verb.id, as_of,
+            "Use local filenames for the profile and grant. Omit paths from the caller and filenames.".into(),
+            Vec::new(),
+        ));
+    }
+    None
+}
+
 pub(super) fn finish(
     call: &Call,
     context: ReadContext<'_>,
     world: World,
-    read: Envelope,
+    mut read: Envelope,
 ) -> Envelope {
     let ReadContext {
         globals,
@@ -39,6 +80,15 @@ pub(super) fn finish(
     };
     let mut request = call.clone();
     request.flags.remove("--read-pin");
+    request.flags.remove("--portable");
+    // A time-dependent quote must carry the effective cut through to
+    // the new machine. Journal readers use the explicit record cut.
+    let quote = verb == "quote.special";
+    let cut = if quote {
+        Some(as_of)
+    } else {
+        globals.as_of.as_deref()
+    };
     // The read resolved FWASTE_LEDGER_DIR. Carry that exact path to a
     // process with a different environment. Never look up the default twice.
     if matches!(verb, "effect.status" | "forecast.leaderboard") && !call.has("--run") {
@@ -52,14 +102,23 @@ pub(super) fn finish(
         };
         request.flags.insert("--run", Some(run.to_owned()));
     }
-    // Omit the wall-clock envelope timestamp. The explicit reporting cut
-    // and transaction-time flags still belong to the request.
-    let bytes = to_canonical_bytes(&json!({
+    let mut reviewed = json!({
         "verb":verb, "args":request.args, "flags":request.flags,
         "world":world, "principal":globals.principal,
-        "mandate":mandate.map(|m| &m.id), "as_of":globals.as_of,
+        "mandate":mandate.map(|m| &m.id), "as_of":cut,
         "result":result, "receipts":read.receipts
-    }));
+    });
+    if quote {
+        // Bind the grant filename and the actual human review instructions
+        // as well as the inputs. A second reader can check this offline.
+        let action = repeat_action(&request, globals, cut, false, "Reopen this quote.");
+        if action.kind != super::NextActionKind::Cmd {
+            return usage(verb, as_of, action.why, Vec::new());
+        }
+        reviewed["argv"] = json!(action.argv);
+        reviewed["next_actions"] = json!(read.next_actions);
+    }
+    let bytes = to_canonical_bytes(&reviewed);
     let Ok(bytes) = bytes else {
         return usage(
             verb,
@@ -71,10 +130,13 @@ pub(super) fn finish(
     let pin = fwaste_verify::digest("read_result", &bytes);
     if expected.is_some_and(|e| e != pin) {
         let mut env = monitor::mismatch(verb, as_of, "read matching --read-pin");
+        if quote {
+            request.flags.insert("--portable", None);
+        }
         let action = repeat_action(
             &request,
             globals,
-            globals.as_of.as_deref(),
+            cut,
             true,
             "Review the current answer under the same authority. Check the changed evidence before accepting the new pin.",
         );
@@ -83,6 +145,48 @@ pub(super) fn finish(
         }
         env.next_actions = vec![action];
         return env;
+    }
+    if quote {
+        // Preserve the complete card and human review requirements.
+        // The extra command carries no authorization to accept an offer.
+        let Some(body) = read
+            .result
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return usage(
+                verb,
+                as_of,
+                "Check the quote card before preparing a portable command.".into(),
+                Vec::new(),
+            );
+        };
+        if globals.plan {
+            let Some(plan) = body
+                .get_mut("plan")
+                .filter(|plan| plan["profile_sha256"].is_string())
+            else {
+                return usage(
+                    verb,
+                    as_of,
+                    "Check the profile digest before preparing a portable command.".into(),
+                    Vec::new(),
+                );
+            };
+            plan["read_pin"] = json!(pin);
+            request.flags.insert("--read-pin", Some(pin));
+            let reopen = repeat_action(
+                &request,
+                globals,
+                cut,
+                false,
+                "Reopen this quote with the same profile and caller at the reviewed time. Use your authorized local files.",
+            );
+            read.next_actions.insert(0, reopen);
+        } else {
+            body.remove("plan");
+        }
+        return read;
     }
     if !globals.plan {
         return read;

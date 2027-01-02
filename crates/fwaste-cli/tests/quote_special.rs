@@ -7,6 +7,8 @@
 
 #[path = "support/cli_step.rs"]
 mod cli_step;
+#[path = "quote_special/transfer.rs"]
+mod transfer;
 
 use fwaste_core::claim::{Estimation, EvidenceClass, KnowledgeStatus};
 use fwaste_wire::claimcheck;

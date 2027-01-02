@@ -6,6 +6,7 @@ import json
 from math import ceil, floor
 from pathlib import Path
 import re
+import unicodedata
 
 import measurement
 
@@ -208,7 +209,83 @@ def check_components(card, q, densities, pv_tons):
         raise QuoteMismatch("quote annuity, offer PV, airspace or displaced contribution differs from the profile")
 
 
-def read_quote(raw, *, limit=LIMIT):
+PORTABLE = ("Reopen this quote with the same profile and caller at the reviewed time. "
+            "Use your authorized local files.")
+
+
+def portable_card(env, annual_cy):
+    """Validate a printed portable read before comparing its original card and human advice."""
+    plan = dict(env["result"]["plan"])
+    pin = plan.pop("read_pin")
+    actions = env["next_actions"]
+    if (not isinstance(pin, str) or not isinstance(actions, list) or not actions
+            or not isinstance(actions[0], dict) or not isinstance(argv := actions[0].get("argv"), list)
+            or not all(isinstance(word, str) for word in argv)
+            or actions[0] != dict(kind="cmd", argv=argv, why=PORTABLE) or argv[:1] != ["fwaste"]):
+        raise QuoteMismatch("expected one printed portable quote command")
+    rest = iter(argv[1:])
+    bad = "unexpected portable quote command, path, caller or annual volume"
+
+    def take(word):
+        if next(rest, None) != word:
+            raise QuoteMismatch(bad)
+
+    def filename(flag):
+        token = next(rest, "")
+        if token == flag:
+            value = next(rest, "")
+            if value.startswith("--") or value == "-h":
+                raise QuoteMismatch(bad)
+        elif token.startswith(flag + "="):
+            value = token[len(flag) + 1:]
+            if not value.startswith("--") and value != "-h":
+                raise QuoteMismatch(bad)
+        else:
+            raise QuoteMismatch(bad)
+        if flag == "--profile" and value == "fwaste:example/e124":
+            return value
+        if (not value.strip() or value in (".", "..")
+                or re.search(r"[/\\:<>\x00-\x1f\x7f-\x9f]", value)):
+            raise QuoteMismatch(bad)
+        return value
+
+    if argv[1:2] == ["--world"]:
+        take("--world")
+        take(env["world"])
+    if env["principal"] is not None and filename("--principal") != env["principal"]:
+        raise QuoteMismatch(bad)
+    if env["mandate"] is not None:
+        filename("--mandate")
+    take("quote")
+    take("special")
+    flags = {}
+    if annual_cy is not None:
+        take("--annual-cy")
+        take(annual_cy)
+        flags["--annual-cy"] = annual_cy
+    flags["--profile"] = filename("--profile")
+    if (flags["--profile"] == "fwaste:example/e124") != ("example" in env["result"]):
+        raise QuoteMismatch("unexpected portable example")
+    if list(rest) != ["--read-pin", pin, "--as-of", env["as_of"]]:
+        raise QuoteMismatch(bad)
+    # Recreate the unhashed request and response. Only after this check
+    # can the two existing numerical readers consume the ordinary card.
+    original = dict(env, result=dict(env["result"], plan=plan), next_actions=actions[1:])
+    fields = ("verb", "principal", "world", "mandate", "as_of", "result", "receipts", "next_actions")
+    request = dict({k: original[k] for k in fields}, args=[], flags=flags, argv=argv[:-4] + argv[-2:])
+    try:
+        text = json.dumps(request, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        if not unicodedata.is_normalized("NFC", text):
+            raise QuoteMismatch("portable inputs must use NFC")
+        checked = sha256(b"fwaste\0read_result\0v1\0" + text.encode("utf-8")).hexdigest()
+    except UnicodeError as exc:
+        raise QuoteMismatch(bad) from exc
+    if pin != "sha256:" + checked:
+        raise QuoteMismatch("portable command or reviewed quote differs from its pin")
+    return original
+
+
+def read_quote(raw, *, limit=LIMIT, annual_cy=None):
     """Shared read-only boundary for the decision card and annual comparison."""
     try:
         env = document(raw, limit=limit)
@@ -235,6 +312,8 @@ def read_quote(raw, *, limit=LIMIT):
     card = env.get("result")
     if not isinstance(card, dict):
         raise QuoteMismatch("missing special-waste card")
+    if isinstance(card.get("plan"), dict) and "read_pin" in card["plan"]:
+        return portable_card(env, annual_cy)
     return env
 
 

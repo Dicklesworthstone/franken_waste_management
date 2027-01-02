@@ -3296,6 +3296,26 @@ Even a trailing newline changes the digest. An ordinary file quote without a pla
 the economic inputs but no digest of the original file. These checks do not authenticate
 the author, certify λ or validate approvals.
 
+### Reopen the quote on another machine
+
+From a private directory containing the approved profile, use its local filename.
+For the [installed example](#try-the-installed-cli-from-any-directory), run
+
+```bash
+fwaste quote special --profile 'reviewed offer.json' --portable --plan |
+  jq '{pin: .result.plan.read_pin, reopen: .next_actions[0].argv}'
+```
+
+Keep the original command separately from the offer. Give the second reader the
+unchanged profile under the same name. Run the printed arguments from the new
+directory. The read preserves the effective time, annual volume and caller. A
+missing profile gives exit 5. Different bytes can give exit 8 even if the price
+still agrees. A withdrawn approval still stops the quote.
+
+Use a local filename for any required mandate. Each reader supplies their own
+authorized copy and needs current access. The command conveys no credentials
+or permission to accept the waste.
+
 ### Compare the years of lost contribution
 
 An offer can crowd out existing business before the last year of a landfill’s life.

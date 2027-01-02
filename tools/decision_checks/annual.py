@@ -161,7 +161,7 @@ def verify(profile, answer, annual_cy, cut):
     if flow <= 0:
         raise ValueError("--annual-cy must be positive")
     digest = sha256(profile).hexdigest()
-    env = e124.read_quote(answer, limit=ANSWER_LIMIT)
+    env = e124.read_quote(answer, limit=ANSWER_LIMIT, annual_cy=annual_cy)
     require(env["as_of"] == cut, "annual cut differs")
     require(env["next_actions"] == [dict(kind="human", argv=[], why=REVIEW)], "expected a human review")
     result = env["result"]

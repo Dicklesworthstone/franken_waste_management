@@ -481,6 +481,12 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
     };
 
+    if verb.id == "quote.special"
+        && (call.has("--portable") || call.has("--read-pin"))
+        && let Some(problem) = read_review::quote_inputs(&call, &globals, &as_of)
+    {
+        return stamp(problem, world, principal_opt, None);
+    }
     // A plain link comparison is public. Saving a local assignment is a
     // governed Sim evidence request, never a change to the identity spine.
     let save_review = crate::link_cmd::saving(&call);
@@ -757,7 +763,9 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "forecast.score" => forecast_score(&call, &globals, caller, now, &as_of, None),
         "forecast.leaderboard" => forecast_leaderboard(&call, context),
         "gate.status" => gate_status(&call, &as_of),
-        "quote.special" => quote_special(&call, &as_of, globals.plan),
+        // Hash the profile bytes in both phases, even when a different
+        // file with the same prices would produce an identical card.
+        "quote.special" => quote_special(&call, &as_of, globals.plan || review_read),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
         "wastedb.parity" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::parity()),
