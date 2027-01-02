@@ -3222,6 +3222,34 @@ For synthetic examples of both file formats run
 `python3 -I -B tests/e2e/bd-228/archives.py MI receipt` and repeat with
 `labels`. Those records are for the generated example only.
 
+#### Replay the regional decision
+
+Keep the original `--compare-pairs` response in the restricted directory with
+the prediction file, witness receipt and state labels. Supply the same external
+pins and dates used for the join. This command runs without a mirror process,
+network or author store.
+
+```bash
+python3 -I -B tools/decision_checks/f3_review.py review "$predictions" \
+  --receipt "$receipt" --receipt-pin "$receipt_pin" --registered-by "$registered_by" \
+  --labels "$labels" --labels-pin "$labels_pin" --as-of "$review_cut" \
+  --report "$mirror_reply"
+```
+
+Retain the entire response. To check a transferred review, add
+`--check-review "$archived_review"` to the same command. Success reproduces
+the review. A changed draw, omitted pair, substituted source, expired
+authorization or missing input withholds the claim and returns a next action.
+A refusal supplies no scientific verdict.
+
+In `.result.result`, the pair endpoints and the 20 indices in each draw
+refer to `ordered_ids`, starting at zero. Inspect `exact` before comparing
+rounded percentages. The report includes the typed empties, retained
+unknowns and all decisions. A failed comparison against the scientific
+thresholds retains the catalogue and state evidence. Rankings remain
+available only for publishing states. A successful protocol check alone
+provides no publication authority.
+
 #### Check the dated state table
 
 Keep the state files and replies in a local T3 directory outside the checkout.
