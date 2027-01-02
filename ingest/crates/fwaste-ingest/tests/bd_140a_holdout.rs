@@ -1,11 +1,11 @@
 //! BD-140a integration test suite: Holdout-state adapters (`Michigan EGLE` with `ADR-DATA-03` dialect
-//! fixture + `North Carolina DEQ` posted tipping fees `E208`), state capacity table reproduction (`E209`:
-//! 22.6M cy, 18% import, 14% Canada), boundary `FWASTE-REF-231` staleness propagation, and `INV-P13`.
+//! fixture + North Carolina DEQ posted tipping fees), synthetic capacity and origin checks,
+//! boundary `FWASTE-REF-231` staleness propagation and `INV-P13`.
 
 use fwaste_core::time::{Date, TxTime};
 use fwaste_ingest::compile::holdout::{
     MiCapacityTableSummary, parse_mi_egle_with_dialect, parse_nc_deq_csv,
-    reproduce_mi_capacity_table, strict_parse_mi_egle_csv,
+    reproduce_mi_capacity_table, reproduce_nc_capacity_table, strict_parse_mi_egle_csv,
 };
 use fwaste_ingest::refusals::{IngestRefusal, codes};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
@@ -73,11 +73,11 @@ fn bd_140a_mi_egle_dialect_capacity_table_nc_deq_and_boundary_ref_231() {
     let d_valid = Date::new(2026, 2, 15).unwrap();
     let t_known = TxTime::parse(as_of).unwrap();
 
-    // Realistic Michigan EGLE FY2025 export with real format quirks:
+    // Synthetic volume extract for the Michigan dialect:
     // - "FY2025" fiscal-year strings
     // - Comma-formatted gate cubic yards + trailing " cy" / " gate cy" tags
     // - "Unreported" / "N/A" closure year sentinels
-    // - Reproduces E209 statewide totals: 22,600,000 cy landfilled, 18.00% imported, 14.00% from Canada!
+    // - The FY2025 disposal totals are in tons. This fixture tests volume arithmetic only.
     let mi_csv = "\
 facility_id,site_name,county,fiscal_year,annual_disposal_cy,in_state_cy,other_us_import_cy,canada_import_cy,remaining_capacity_cy,closure_year,owner_name
 MI-82-001,Carleton Farms Landfill,Wayne,FY2025,\"6,400,000 gate cy\",\"4,160,000\",\"320,000\",\"1,920,000\",\"42,000,000 cy\",2044,Republic Services
@@ -92,7 +92,7 @@ MI-41-005,Autumn Hills Recycling & Disposal,Ottawa,FY2025,\"3,000,000\",\"3,000,
         strict_parse_mi_egle_csv(mi_csv, "snap:mi-fy25", d_valid, t_known).unwrap_err();
     assert_eq!(strict_err.refusal().unwrap().code, codes::REF_QUARANTINED);
 
-    // 2. Explicit MI dialect parser succeeds and reproduces MI's exact FY25 capacity & origin table!
+    // 2. Explicit MI dialect parser succeeds on the synthetic input.
     let started = Instant::now();
     let mi_rows = parse_mi_egle_with_dialect(mi_csv, "snap:mi-fy25", d_valid, t_known).unwrap();
     assert_eq!(mi_rows.len(), 5);
@@ -106,7 +106,7 @@ MI-41-005,Autumn Hills Recycling & Disposal,Ottawa,FY2025,\"3,000,000\",\"3,000,
     assert_eq!(summary.site_count, 5);
     assert_eq!(summary.total_disposal_cy.to_string(), "22600000");
     assert_eq!(summary.total_remaining_cy.to_string(), "145000000");
-    // Exact E209 import shares: (320k+584k + 1920k+1244k) = 4,068,000 / 22,600,000 = 18.00%;
+    // Fixture import shares: (320k+584k + 1920k+1244k) = 4,068,000 / 22,600,000 = 18.00%;
     // Canada share: 3,164,000 / 22,600,000 = 14.00%!
     assert_eq!(summary.import_share_pct.to_string(), "18.00");
     assert_eq!(summary.canada_share_pct.to_string(), "14.00");
@@ -239,5 +239,140 @@ proptest! {
 
         let seen_later = reproduce_mi_capacity_table(&rows, d_query, t_later, 365).unwrap();
         prop_assert_eq!(seen_later.total_remaining_cy.to_string(), rem_v2.to_string());
+    }
+}
+
+const NC_HEADER: &str = "permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_tons_st,posted_tip_usd_per_st,owner_name";
+const MI_HEADER: &str = "facility_id,site_name,county,fiscal_year,annual_disposal_cy,in_state_cy,other_us_import_cy,canada_import_cy,remaining_capacity_cy,closure_year,owner_name";
+
+#[test]
+fn capacity_is_for_one_visible_year_and_retains_fractional_units() {
+    let valid = Date::new(2026, 2, 15).unwrap();
+    let known = TxTime::parse("2026-03-15T00:00:00Z").unwrap();
+    let mi = format!(
+        "{MI_HEADER}\n\
+        old,Old,Fair,FY2024,900,900,0,0,10000,,A\n\
+        m,New,Fair,FY2024,100,100,0,0,7000,,B\n\
+        m,New,Fair,FY2025,10.50,7.00,2.25,1.25,\"3,014.5 cy\",,B\n"
+    );
+    let rows = parse_mi_egle_with_dialect(&mi, "snap:mi", valid, known).unwrap();
+    let summary = reproduce_mi_capacity_table(&rows, valid, known, 0).unwrap();
+    assert_eq!((summary.fiscal_year, summary.site_count), (2025, 1));
+    assert_eq!(summary.total_remaining_cy.to_string(), "3014.5");
+    assert_eq!(summary.total_disposal_cy.to_string(), "10.50");
+    assert_eq!(summary.total_import_cy.to_string(), "3.50");
+    assert_eq!(summary.canada_import_cy.to_string(), "1.25");
+    assert_eq!(summary.import_share_pct.to_string(), "33.33");
+    assert_eq!(summary.canada_share_pct.to_string(), "11.90");
+
+    let nc = format!(
+        "{NC_HEADER}\n\
+        a,A,Fair,FY2024,9900,40000,$12.20,A\n\
+        a,A,Fair,FY2025,\"1,234.56\",\"3,333.2\",$0.00,A\n\
+        b,B,Fair,FY2025,0.125,0.01,N/A,B\n\
+        c,C,Fair,FY2025,0,0,,C\n"
+    );
+    let rows = parse_nc_deq_csv(&nc, "snap:nc", valid, known).unwrap();
+    assert_eq!(
+        rows[1].posted_tip_usd_per_st,
+        Some(Decimal::parse("0.00").unwrap())
+    );
+    assert!(rows[2].posted_tip_usd_per_st.is_none() && rows[3].posted_tip_usd_per_st.is_none());
+    let summary = reproduce_nc_capacity_table(&rows, valid, known, 0).unwrap();
+    assert_eq!((summary.fiscal_year, summary.permit_count), (2025, 3));
+    assert_eq!(summary.total_annual_tons_st.to_string(), "1234.685");
+    assert_eq!(summary.total_remaining_tons_st.to_string(), "3333.21");
+    assert_eq!(summary.permits_with_posted_tip, 1);
+}
+
+#[test]
+fn no_fresh_neighbor_hides_a_stale_permit_or_ambiguous_revision() {
+    let valid = Date::new(2026, 2, 15).unwrap();
+    let later = Date::new(2026, 2, 16).unwrap();
+    let known = TxTime::parse("2026-03-15T00:00:00Z").unwrap();
+    let revised = TxTime::parse("2026-03-16T00:00:00Z").unwrap();
+    let nc = format!("{NC_HEADER}\na,A,Fair,FY2025,20,102,$40,X\nb,B,Fair,FY2025,30,80,N/A,Y\n");
+    let mut rows = parse_nc_deq_csv(&nc, "snap:v1", valid, known).unwrap();
+    rows[1].valid_from = later;
+    let first = reproduce_nc_capacity_table(&rows, valid, known, 0).unwrap();
+    assert_eq!(first.permit_count, 1);
+    let stale = reproduce_nc_capacity_table(&rows, later, known, 0).unwrap_err();
+    assert_eq!(stale.refusal().unwrap().code, codes::REF_STALE_SOURCE);
+    let both = reproduce_nc_capacity_table(&rows, later, known, 1).unwrap();
+    assert_eq!(both.total_remaining_tons_st.to_string(), "182");
+
+    let mut correction = rows[0].clone();
+    correction.remaining_tons_st = Decimal::parse("12").unwrap();
+    rows.push(correction.clone());
+    for _ in 0..2 {
+        rows.reverse();
+        let err = reproduce_nc_capacity_table(&rows, later, known, 1).unwrap_err();
+        assert_eq!(err.refusal().unwrap().code, codes::REF_SEMANTIC_DRIFT);
+    }
+    correction.known_from = revised;
+    rows.push(correction);
+    let latest = reproduce_nc_capacity_table(&rows, later, revised, 1).unwrap();
+    assert_eq!(latest.total_remaining_tons_st.to_string(), "92");
+    rows.reverse();
+    assert_eq!(
+        reproduce_nc_capacity_table(&rows, later, revised, 1).unwrap(),
+        latest
+    );
+    assert!(reproduce_nc_capacity_table(&rows, later, known, 1).is_err());
+}
+
+#[test]
+fn malformed_numbers_units_and_columns_do_not_change_capacity_silently() {
+    let valid = Date::new(2026, 2, 15).unwrap();
+    let known = TxTime::parse("2026-03-15T00:00:00Z").unwrap();
+    let nc = format!("{NC_HEADER}\na,A,Fair,FY2025,1200,8000,$43.50,X\n");
+    for csv in [
+        nc.replace("1200", "\"12,00\""),
+        nc.replace("1200", "\"1.2,000\""),
+        nc.replace("8000", "$8000"),
+        nc.replace("8000", "\"8,00,0\""),
+        nc.replace("FY2025", "FY+2025"),
+        nc.replace("FY2025", "FY25"),
+        nc.replace("$43.50", "4$3.50"),
+        nc.replace("$43.50", "$$43.50"),
+        nc.replace("county", " PERMIT_ID "),
+    ] {
+        let err = parse_nc_deq_csv(&csv, "snap:nc", valid, known).unwrap_err();
+        assert_eq!(err.refusal().unwrap().code, codes::REF_QUARANTINED);
+    }
+    let mi = format!("{MI_HEADER}\na,A,Fair,FY2025,1200,1200,0,0,8000,,X\n");
+    for csv in [
+        mi.replace("8000", "\"80,00 cy\""),
+        mi.replace("8000", "8.0 st"),
+        mi.replace("owner_name", "facility_id"),
+        mi.replace("FY2025", "FY0000"),
+    ] {
+        let err = parse_mi_egle_with_dialect(&csv, "snap:mi", valid, known).unwrap_err();
+        assert_eq!(err.refusal().unwrap().code, codes::REF_QUARANTINED);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn a_later_survey_year_is_invisible_until_both_cuts_admit_it(remaining in 0..5_000_000u64) {
+        let valid = Date::new(2026,2,15).unwrap();
+        let later = Date::new(2026,3,15).unwrap();
+        let known = TxTime::parse("2026-04-15T00:00:00Z").unwrap();
+        let revised = TxTime::parse("2026-05-01T00:00:00Z").unwrap();
+        let first = format!("{NC_HEADER}\na,A,Fair,FY2024,1200,8000,$43.5,X\n");
+        let next = format!("{NC_HEADER}\nb,B,Fair,FY2025,1200,{remaining},,Y\n");
+        let mut rows = parse_nc_deq_csv(&first,"snap:one",valid,known).unwrap();
+        let old = reproduce_nc_capacity_table(&rows,later,known,60).unwrap();
+        rows.extend(parse_nc_deq_csv(&next,"snap:two",later,revised).unwrap());
+        for _ in 0..2 {
+            rows.reverse();
+            prop_assert_eq!(reproduce_nc_capacity_table(&rows,later,known,60).unwrap(),old.clone());
+            let prev = reproduce_nc_capacity_table(&rows,valid,revised,60).unwrap();
+            prop_assert_eq!(prev.fiscal_year,2024);
+            let current = reproduce_nc_capacity_table(&rows,later,revised,60).unwrap();
+            prop_assert_eq!(current.permit_count,1);
+            prop_assert_eq!(current.total_remaining_tons_st.to_string(),remaining.to_string());
+        }
     }
 }

@@ -3140,6 +3140,21 @@ arithmetic cannot establish when the holdout was chosen or authorize publication
 `bash tests/e2e/bd-227/native.sh` with `FWASTE_MIRROR` set to the installed binary to exercise
 226 reorderings, invalid inputs, an altered bound and recovery.
 
+#### Read one year of holdout data
+
+The Michigan volume and North Carolina short-ton readers select the most
+recent fiscal year available at both the valid date and the knowledge cut.
+A permit absent from that year contributes nothing from prior years. Within
+that year, a later filing replaces an earlier one. Two conflicting filings
+at the same latest knowledge time require a correction. Every included
+record must meet the age limit.
+
+Use `twin-parse-mi --mi-egle` only with a cubic-yard extract and a stated
+volume basis. The five-row example in the dialect tests is synthetic.
+Michigan's [FY2025 report](https://www.michigan.gov/egle/-/media/Project/Websites/egle/Documents/Legislative/MMD/Part-115/Report-FY25-Landfilled-Solid-Waste.pdf?rev=3f1b35b6d7b745a58d5584698068a971)
+gives disposal by origin in tons. Table 4 uses cubic yards for capacity.
+Never put the disposal totals in a volume column.
+
 #### Check the market draws
 
 Add `--compare-pairs` to `fwaste-mirror twin-f3-eval --markets "$markets"`.
