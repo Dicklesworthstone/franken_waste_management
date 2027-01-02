@@ -278,8 +278,17 @@ function* covering(pixels: ArrayLike<number>, size: number, land: Land, autumn: 
     const [green, blue] = [(g - r) / bright, (b - g) / bright];
     const deep = one > 0.44 && bright < 0.26 * all.length && blue > (green > 0.1 || green < -0.25 ? 0.5 : 0.15);
     // Levelled water, unless it is the red of ploughed soil, or green and so small that a field could be as level. By
-    // October the corn is straw, and a pond whose height falls between two decimetres counts as well.
-    const level = green > 0.1 && !autumn ? one >= 0.985 && blue > -0.75 && all.length * patch * patch > 1500 : one >= (autumn ? 0.6 : 0.97) && (green > -0.25 || one === 1);
+    // October the corn is straw, and a pond whose height falls between two decimetres counts as well. But a lidar survey
+    // levels only ponds of 2 acres (8,094 m²) and more, and a 1 m survey finds ploughed ground as level as any pond: on
+    // the Texas coast a field is one height for 400 m² at a time. So a smaller piece has to look like water as well: as
+    // dark as a pixel that is not blue must be to count at all (0.34), or as much bluer than red as water is at the
+    // labelled spots (0.19). A pond the survey did not level is a decimetre higher in places, and one that is nine
+    // tenths one height counts if it is both.
+    const [dim, tinted] = [bright < 0.34 * all.length, (b - r) / bright >= 0.19];
+    const level =
+      green > 0.1 && !autumn
+        ? one >= 0.985 && blue > -0.75 && all.length * patch * patch > 1500
+        : (autumn ? one >= 0.6 : all.length * patch * patch > 8094 ? one >= 0.97 : (one >= 0.97 && (dim || tinted)) || (one >= 0.9 && dim && tinted)) && (green > -0.25 || one === 1);
     wet.push(deep || level);
   }
   yield;
