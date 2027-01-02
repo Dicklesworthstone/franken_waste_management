@@ -234,8 +234,8 @@ gaps and how to build and verify the current edition.
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 19 have a
->   runner declaration, including the unresolved case 76. The other 61 still need one.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 21 have a
+>   runner declaration, including the unresolved case 76. The other 59 still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -3165,6 +3165,8 @@ timeout -k 10 1800 cargo +1.99.0 build --locked --target "$target" -p xtask --ex
 export PATH="$PWD/target/$target/debug/examples:$PATH"
 timeout -k 10 90 ka_select --stream
 timeout -k 10 90 ka_select --stream KA-WST-91 1
+timeout -k 10 90 ka_select --airspace
+timeout -k 10 90 ka_select --airspace KA-WST-05 4
 timeout -k 10 90 ka_select --assignments
 ```
 
@@ -3173,6 +3175,20 @@ Case 80 accounts separately for 85 short tons of wet stock and 16 short tons of 
 Case 81 bills 10 and 12 loose cubic yards at $20 each and refuses both mass conversions.
 Case 91 reads 200 ticket rows, finds three billing problems and shows a 4,000 lb shortfall
 on March 14. A later correction clears the shortfall. The earlier view still shows it.
+
+The two airspace cases use one year of synthetic inputs. Case 05 revision 4 computes
+volume from the mass and waste density, then adds cover and accounts separately for
+settlement. Dividing by a rounded factor changes the result. Case 06 takes the same
+unrounded rates into the next cell. Compare 600,000 cubic yards with a nine-month lead.
+
+| Volume counted | Years left at the site | Months left in the cell | Time beyond the lead |
+|---|---:|---:|---:|
+| Waste plus cover | 11.25 | 8.10 | −0.90 months |
+| Net apparent change | 12.51 | 9.01 | +0.01 months |
+| Waste only | 13.00 | 9.36 | +0.36 months |
+
+The timing remains indeterminate across these definitions. The site total cannot
+establish that a particular cell is ready for waste.
 
 `--assignments` reads the plan, active revisions and verb registry. Each entry gives the
 units, module, milestone target and either a runner declaration or the module that still

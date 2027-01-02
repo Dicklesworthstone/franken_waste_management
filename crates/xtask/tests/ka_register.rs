@@ -11,6 +11,9 @@
 //!   the §57.12 matrix. Their execution belongs to tests/e2e/bd-024.
 //! - KA-WST-80, 81 and 91 exercise separate mass and carbon accounts, volume billing and a synthetic ticket replay.
 //!
+//! - KA-WST-05 and 06 use the same surveyed year for the whole site and the constructed cell. Only the
+//!   display assertions round the annual volumes and the construction window.
+//!
 //! Each test prints one ADR-VER-04 step line.
 
 use fwaste_cli::special;
@@ -190,7 +193,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 19));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 21));
     let mut executable = reg
         .rows()
         .iter()
@@ -204,6 +207,8 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-01",
             "KA-WST-02",
             "KA-WST-03",
+            "KA-WST-05",
+            "KA-WST-06",
             "KA-WST-60",
             "KA-WST-61",
             "KA-WST-61b",
@@ -979,6 +984,9 @@ fn ka_wst_62() {
     step("ka_wst_62", started, log.join(" ").as_bytes(), &[]);
 }
 
+#[path = "ka_register/airspace.rs"]
+mod airspace;
+
 #[path = "ka_register/stream.rs"]
 mod stream;
 
@@ -1091,10 +1099,10 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let inventory = reg.assignments_at(&root()).unwrap();
     assert_eq!(inventory["M1"]["base_numbers"], 76);
     assert_eq!(inventory["M1"]["cases"], 80);
-    assert_eq!(inventory["M1"]["declared"], 19);
+    assert_eq!(inventory["M1"]["declared"], 21);
     assert_eq!(
         inventory["M1"]["without_runner"].as_array().unwrap().len(),
-        61
+        59
     );
     assert_eq!(inventory["M1"]["without_module"], json!([]));
     assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");

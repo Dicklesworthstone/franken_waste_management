@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-024 · [Carry the measured fill rates into cell timing](README.md#inspect-the-active-known-answers) | Execute cases 05 and 06 on the active revisions. Preserve all three volume definitions and compare the exact cell life with the construction lead before rounding. |
 | Unreleased | 2026-12-30 UTC | BD-016 · [Check a forecast-backed claim after a breach](README.md#check-a-forecast-backed-claim-after-a-breach) | Follow the linked registration across revisions, keep the first actionable breach on its own scoring basis and check a superseding estimate. Pin the store, monitor and ledger prefix on a preview. |
 | Unreleased | 2026-12-30 UTC | BD-024 · [Explain the California comparison](docs/twin-known-answers.md#which-comparisons-change) | Trace all 190 eligible pairs through the two density assumptions and seven missing site-years. Keep the detailed comparisons local and the aggregate counts in case 76. The locked short-ton answer still fails. |
 | Unreleased | 2026-12-30 UTC | BD-236 · [Reprice a checked pair of readings](README.md#check-a-saved-comparison-and-interpret-readings) | Show the last losing cent, first break-even or better price and first strictly positive margin over the joint ranges. Indicate when a limiting density is excluded and no exact tie is possible. Keep the original quote and the measurement budget unchanged. |

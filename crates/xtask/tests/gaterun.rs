@@ -1454,7 +1454,27 @@ fn a_passing_subset_is_not_the_m1_matrix() {
     assert_eq!(coverage["offline_verified"], false);
     assert_eq!(coverage["unexpected"], json!([]));
     assert_eq!(coverage["failed"], json!([]));
-    assert_eq!(coverage["without_runner"].as_array().unwrap().len(), 61);
+    // Verify the actual missing identities against the raw active
+    // declarations at the requested commit. A count alone misses swaps.
+    let registry: toml::Value = toml::from_str(&files[0].1).unwrap();
+    let undeclared: Vec<_> = registry["ka"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row.get("milestone").and_then(toml::Value::as_str) == Some("M1"))
+        .filter(|row| {
+            row["revision"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .get("runner")
+                .is_none()
+        })
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(coverage["without_runner"], json!(undeclared));
+    assert_eq!(coverage["without_runner"].as_array().unwrap().len(), 59);
     let missing = coverage["missing"].as_array().unwrap();
     assert_eq!(missing.len(), 79);
     for omitted in ["KA-WST-61b", "KA-WST-61c", "KA-WST-64b", "KA-WST-64c"] {

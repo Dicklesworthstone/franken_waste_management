@@ -131,6 +131,9 @@ text = [
   "**KA-WST-05 rev 4** (bead review). Rev 2 and rev 3 misstate the division: 500,000 / 0.5623 = 889,205.05 and 500,000 / 0.562284 = 889,230.35. The gross volume comes from the unrounded inputs: V_w + V_c = 769,230.77 + 120,000 = 889,230.77 cy (shown 889,231). â = 500,000 / 889,230.77 = 0.5622837 is shown as 0.562284 or 0.5623; a printed AUF is a display assertion, never a divisor in the fixture.",
 ]
 units = "st, cy, st/cy, yr"
+inputs = { annual_waste_st = "500000", waste_density_st_per_cy = "0.65", cover_cy = "120000", settlement_cy = "90000", site_cy = "10000000" }
+expected = { waste_only_cy = "769230.77", gross_cy = "889230.77", net_apparent_cy = "799230.77", gross_st_per_cy = "0.562284", gross_st_per_cy_4dp = "0.5623", net_apparent_st_per_cy = "0.6256", waste_only_st_per_cy = "0.6500", gross_years = "11.25", net_apparent_years = "12.51", waste_only_years = "13.00" }
+runner = "fwaste-gaterun ka run KA-WST-05"
 
 [[ka]]
 id = "KA-WST-06"
@@ -144,6 +147,9 @@ text = [
   "**KA-WST-06** (B1). 600,000 cy constructed at the KA-05 rate, 9-month lead time. Exhaustion: 8.10 / 9.01 / 9.36 months, a slack of −0.90 / +0.01 / +0.36 months.",
 ]
 units = "cy, months"
+inputs = { basis = "KA-WST-05", basis_revision = "4", constructed_cy = "600000", lead_months = "9" }
+expected = { gross_months = "8.10", net_apparent_months = "9.01", waste_only_months = "9.36", gross_slack_months = "-0.90", net_apparent_slack_months = "0.01", waste_only_slack_months = "0.36", timing = "indeterminate" }
+runner = "fwaste-gaterun ka run KA-WST-06"
 
 [[ka]]
 id = "KA-WST-07"

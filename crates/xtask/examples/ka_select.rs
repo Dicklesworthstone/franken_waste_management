@@ -1,4 +1,4 @@
-//! BD-024. Resolve a locked §57.12 fixture without linking ingest, or run the synthetic stream cases.
+//! BD-024. Resolve a locked §57.12 fixture or run the synthetic stream and airspace cases.
 use fwaste_core::refusal::{RefCode, Refusal};
 use serde_json::json;
 use std::io::{self, Read};
@@ -46,18 +46,26 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Refusal> {
         return register.assignments_at(Path::new("."));
     }
     if let [option, rest @ ..] = args
-        && option == "--stream"
+        && matches!(option.as_str(), "--stream" | "--airspace")
     {
-        let usage = || Refusal::new(RefCode::Ref541, "expected --stream [KA-WST-id [revision]]");
+        let usage = || {
+            Refusal::new(
+                RefCode::Ref541,
+                format!("expected {option} [KA-WST-id [revision]]"),
+            )
+        };
         let selected = match rest {
             [] => None,
             [id] => Some((id.as_str(), None)),
             [id, rev] => Some((id.as_str(), Some(rev.parse().map_err(|_| usage())?))),
             _ => return Err(usage()),
         };
-        return register
-            .stream_answers(selected)
-            .map(serde_json::Value::Array);
+        let answers = if option == "--stream" {
+            register.stream_answers(selected)
+        } else {
+            register.airspace_answers(selected)
+        };
+        return answers.map(serde_json::Value::Array);
     }
     Ok(json!(select(&register, args)?))
 }

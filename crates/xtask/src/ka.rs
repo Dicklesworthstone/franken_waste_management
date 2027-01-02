@@ -33,8 +33,10 @@ use std::path::Path;
 
 pub use fwaste_verify::plan::{Bullet, appendix_k, ids_in, is_ka_id};
 
+mod airspace;
 mod assignments;
 mod stream;
+pub use airspace::AIRSPACE_IDS;
 pub use stream::STREAM_IDS;
 
 pub const REGISTER: &str = "registries/ka.toml";
@@ -115,6 +117,31 @@ pub struct Fixture<'a> {
 }
 
 impl<'a> Fixture<'a> {
+    /// Compare the entire set, including keys a candidate silently omitted
+    /// or added. Numeric values here are exact display strings.
+    fn check_values(
+        self,
+        label: &str,
+        declared: &BTreeMap<String, String>,
+        measured: &serde_json::Value,
+    ) -> Result<(), Refusal> {
+        for (key, value) in declared {
+            if measured[key].as_str() != Some(value) {
+                return Err(inconsistent(format!(
+                    "{} rev {} {label} {key}: expected {value:?}, obtained {}",
+                    self.id, self.revision, measured[key]
+                )));
+            }
+        }
+        if measured.as_object().map(|o| o.len()) != Some(declared.len()) {
+            return Err(inconsistent(format!(
+                "{} has an incomplete {label} set",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+
     /// A missing input at the process boundary is an inconsistent register.
     pub fn try_input(&self, name: &str) -> Result<&'a str, Refusal> {
         self.inputs.get(name).map(String::as_str).ok_or_else(|| {
