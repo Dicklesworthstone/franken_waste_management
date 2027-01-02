@@ -1,13 +1,13 @@
 //! Build an offline, release-bound source catalog without linking ingest into the agent.
 use super::{Flags, err_envelope, ok_envelope};
-use fwaste_ingest::licence::{IntendedUse, RightsRegistry, ServiceRoute, evaluate_use};
+use fwaste_ingest::licence::RightsRegistry;
 use fwaste_ingest::mirror::{DB_FILE, MirrorStore};
 use fwaste_ingest::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier, SourceSnapshot};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
 use fwaste_wire::source::{
-    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, USES,
+    Catalog, FORMAT, MAX_FILE_BYTES, Release, Rights, Snapshot, Status, rights_source,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -23,51 +23,19 @@ fn release(registry: &RightsRegistry, snap: &SourceSnapshot) -> IngestResult<Rel
         )
         .with_arg("<src>", &snap.source)
         .with_arg("<u>", "internal_t1_lane")
+        .with_evidence(format!("source={}", snap.source))
     };
     let record = registry.get(&snap.rights_ref).ok_or_else(denied)?;
-    if !snap
-        .rights_ref
-        .starts_with(&format!("rights:{}@", snap.source))
+    if rights_source(&snap.rights_ref) != Some(snap.source.as_str())
         || record.tier_summary != snap.tier
         || record.tenant_confidential
         || snap.tier == LicenceTier::T4
     {
         return Err(denied().into());
     }
-    let local = if record.t3_isolated_lane {
-        IntendedUse::InternalT3IsolatedLane
-    } else {
-        IntendedUse::InternalT1Lane
-    };
-    let obligations = evaluate_use(record, &snap.source, local)?;
-    let mut permitted_uses = Vec::new();
-    for name in USES {
-        let usage = IntendedUse::parse(name)?;
-        match evaluate_use(record, &snap.source, usage) {
-            Ok(_) => permitted_uses.push(name.to_owned()),
-            Err(IngestError::Refused(r))
-                if matches!(r.code, codes::REF_RIGHTS_DENIED | codes::REF_T3_ISOLATED) => {}
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(Release {
-        source: snap.source.clone(),
-        release: record.release.clone(),
-        theme: record.theme.clone(),
-        licence: record.licence.as_str().to_owned(),
-        tier: snap.tier.as_str().to_owned(),
-        permitted_uses,
-        route: match obligations.route {
-            ServiceRoute::StandardPermissive => "standard_permissive",
-            ServiceRoute::IsolatedT3Lane => "isolated_t3_lane",
-            ServiceRoute::IsolatedOpenRoadOdbl => "isolated_open_road_odbl",
-        }
-        .to_owned(),
-        attributions: obligations.attributions.into_iter().collect(),
-        share_alike_odbl: obligations.share_alike_odbl,
-        open_geo_1_review_required: obligations.open_geo_1_review_required,
-        t3_isolated_lane: obligations.t3_isolated_lane,
-    })
+    record
+        .catalog_release(&snap.source)
+        .map_err(IngestError::from)
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> IngestResult<()> {
@@ -88,7 +56,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> IngestResult<()> {
 
 pub(super) fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     let verb = "mirror.export-catalog";
-    let mut as_of = format!("{}T00:00:00Z", super::DEFAULT_AS_OF);
+    let mut as_of = super::instant(super::DEFAULT_AS_OF);
     let result =
         Flags::parse(args, &["store", "source", "as-known-at", "out"], &[]).and_then(|f| {
             let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
@@ -99,8 +67,7 @@ pub(super) fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         Ok(result) => ok_envelope(verb, &as_of, result),
         Err(error) => {
             let (code, mut env) = err_envelope(verb, &as_of, error);
-            if let Some(result) = &mut env.result {
-                result["kind"] = json!("report");
+            if env.result.is_some() {
                 env.next_actions = vec![NextAction::human(
                     "Check the mirror, UTC cut, source and new output directory with fwaste-mirror help.",
                 )];
@@ -135,13 +102,14 @@ fn export(f: &Flags, cut: KnownAtCut) -> IngestResult<Value> {
         // Validate every binding even when another row used the same reference.
         rights.insert(snap.rights_ref.clone(), release(&registry, &snap)?);
         let expired = store.expiry_for(&snap.cas_digest)?.is_some();
-        let payload_sha256 = if snap.status.is_readable() && !expired {
+        let effective = snap.effective_status();
+        let payload_sha256 = if effective.is_readable() && !expired {
             store.read_payload(&snap)?;
             Some(snap.payload_sha256)
         } else {
             None
         };
-        let status = match snap.status {
+        let status = match effective {
             FetchStatus::Admitted => Status::Admitted,
             FetchStatus::ValidButContradictory => Status::ValidButContradictory,
             FetchStatus::FetchFailed => Status::FetchFailed,

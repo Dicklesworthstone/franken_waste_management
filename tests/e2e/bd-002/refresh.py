@@ -7,14 +7,42 @@ import sys
 import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "tools/week1_capture"), str(ROOT / "tests/e2e")]
+sys.path[:0] = [str(ROOT / "tools/week1_capture"), str(ROOT / "tools/decision_checks"), str(ROOT / "tests/e2e")]
 import admission
 from admission import canonical, require
+import california
 from mirror_steps import import_args, run_step
 import payload
 import refresh
 import stage
 import swis_refresh
+
+
+def check_activity(run, binary, store, output, rows, summary, index):
+    """Read the exact activity payload and reconcile the native adapter on the private host."""
+    activity, = (row for row in rows if row["url"] == california.URL)
+    cut = summary["known_from"]
+    require(activity["source"] == swis_refresh.SOURCE and activity["tier"] == "T3"
+            and activity["known_from"] == cut, "activity source or cut changed")
+    result = run_step(run, f"activity-read-{index}", [
+        binary, "read", "--store", store, "--source", swis_refresh.SOURCE, "--snapshot-id", activity["id"],
+        "--as-known-at", cut, "--out", output,
+    ], bead="BD-002", as_of=activity["valid_from"] + "T00:00:00Z")
+    require(canonical(result) == canonical(dict(as_known_at=cut, byte_len=activity["byte_len"],
+                                               written_to=str(output), snapshot=activity)),
+            "activity read returned the wrong snapshot")
+    body = payload.verified(output, activity["payload_sha256"], 16 << 20)
+    require(len(body) == activity["byte_len"] and "sha256:" + payload.cas_hex(body) == activity["cas_digest"],
+            "activity payload changed")
+    records, count = california.disposal_rows(body)
+    require(count == summary["records"]["SiteActivityExports"]
+            and len(records) == summary["disposal_activities"], "activity counts changed")
+    parsed = run_step(run, f"activity-parse-{index}", [
+        binary, "twin-parse-ca", "--swis", output, "--source-snapshot", activity["id"],
+        "--valid-from", activity["valid_from"], "--known-from", cut,
+    ], bead="BD-002", as_of=cut)
+    payload.verified(output, activity["payload_sha256"], 16 << 20)
+    return swis_refresh.compare_native(records, activity, parsed)
 
 
 def replay(scope, work, observations, binary, fetch=None):
@@ -73,6 +101,8 @@ def replay(scope, work, observations, binary, fetch=None):
                 require(staged["responses"] == len(rows) and staged["bytes"] == size, f"{label} incomplete stage")
             expected.extend(rows)
             args = import_args(first, path, digest, len(rows))
+            if any(r["valid_from"] != first["valid_from"] for r in rows):
+                args.append("--retrieval-days")
             report = dict(source=first["source"], warc_path=str(path), warc_sha256=digest,
                           snapshots_imported=len(rows), total_bytes=size,
                           snapshot_ids=[r["id"] for r in rows])
@@ -101,6 +131,9 @@ def replay(scope, work, observations, binary, fetch=None):
                 sample = rows[0]
             read(f"read-{i}-{name}", sample, cut)
             read(f"reopen-{i}-{name}", sample, latest)
+            if isolated:
+                checks[i]["native"] = check_activity(
+                    run, binary, store, work / str(i) / "activity.bin", rows, summary, i)
             history.extend(rows)
         admission.verify(call(f"history-{i}", "snapshots", "--as-known-at", cut), history, cut)
         require(admission.prefix(history) == checks[i]["prefix_digest"], "prior prefix changed")

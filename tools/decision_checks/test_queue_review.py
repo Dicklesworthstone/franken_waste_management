@@ -5,20 +5,24 @@ import runpy
 import subprocess
 import sys
 import unittest
+from contextlib import redirect_stdout
 from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
+from io import StringIO
 from itertools import combinations
 from math import ceil, floor
 from pathlib import Path
 from random import Random
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check
 import contradictions as audit
 import queue_review as bridge
 import texas
 import texas_review as reader
-from test_e124 import PROFILE, RAW, vector
+import texas_source
+from test_e124 import PROFILE, RAW, current_vector, vector
 
 SCENARIO = Path(__file__).resolve().parents[2] / "tests/e2e/bd-234/scenario.json"
 
@@ -93,6 +97,15 @@ class Assembly(unittest.TestCase):
         self.spec["other_tasks"][0]["task"]["cost_lo_usd"] = "251"
         with self.assertRaisesRegex(ValueError, "economics"):
             bridge.rank(self.source, None, **{**args, "scenario": wire(self.spec)})
+
+    def test_a_quote_later_on_the_mirror_date_cannot_move_an_earlier_review(self):
+        at = "2026-12-02T00:00:01Z"
+        args = RAW, wire(dict(vector(), as_of=at)), "task:example-e124", 1
+        with self.assertRaises(bridge.Refusal) as refused:
+            bridge.lifetime_measurement(*args, cut="2026-12-02T00:00:00Z")
+        self.assertEqual((refused.exception.code, refused.exception.status), (253, 5))
+        self.assertIn(at, refused.exception.remedy)
+        self.assertEqual(bridge.lifetime_measurement(*args, cut=at), bridge.lifetime_measurement(*args))
 
     def test_lifetime_only_fills_the_named_unpriced_scenario_task(self):
         # These quote vectors exercise arithmetic. The e2e script uses the real binary.
@@ -188,6 +201,10 @@ class Assembly(unittest.TestCase):
 
     def test_lifetime_never_turns_a_heuristic_or_a_wrong_quote_into_evidence(self):
         key = "task:example-e124"
+        planned = dict(current_vector(), as_of="2026-12-01T00:00:00Z")
+        planned["next_actions"][-1]["why"] = "Counter at $61.77/st for a guaranteed gain."
+        with self.assertRaisesRegex(bridge.e124.QuoteMismatch, "counter"):
+            bridge.lifetime_measurement(RAW, wire(planned), key, 1)
         with self.assertRaisesRegex(bridge.e124.QuoteMismatch, "postdates"):
             bridge.lifetime_measurement(RAW, wire(vector()), key, 1)
         quote = dict(vector(), as_of="2026-12-01T00:00:00Z")
@@ -418,6 +435,56 @@ class Companion(unittest.TestCase):
         self.assertEqual(matched[4]["review_sites"], ["site:ghgrp-1002514"])
         self.assertEqual(len(matched[4]["sites"]), 2)
         self.assertEqual(wire(ranked), before)
+
+    def test_proposed_queue_links_do_not_change_the_other_choice_or_the_ranking(self):
+        items = audit.parse(SCENARIO.read_bytes())["other_tasks"]
+        ranked = [
+            {"rank": i + 1, "tier": -audit.priority(item)[0], "item": item}
+            for i, item in enumerate(sorted(items, key=audit.priority))
+        ]
+        original = wire(ranked)
+        proposal = ["1006538", "1002514", "1003044"]
+        args = dict(reviews=3, method="optimal", stress_pct=0, saved=self.saved)
+        reference = bridge.annotate(self.sites, ranked, **args)
+        with_proposal = bridge.annotate(self.sites, ranked, proposed=proposal, **args)
+        self.assertEqual(with_proposal["request"].pop("compare_sites"), sorted(proposal))
+        other = with_proposal["review"].pop("proposal")
+        self.assertEqual(other["both_count"], 22)
+        self.assertEqual(with_proposal["review"].pop("balance_basis"), "retained_cumulative_whole_tonnes")
+        self.assertEqual(with_proposal, reference)
+        allowed = {"site:ghgrp-" + k for k in proposal + reference["mandatory"]}
+        expected = [r["rank"] for r in ranked if allowed.intersection(r["item"]["task"]["sites"])]
+        self.assertTrue(expected)
+        self.assertEqual([r["rank"] for r in other["linked_tasks"]], expected)
+        for options in ({"milliseconds": 0}, {"costs": wire({**self.prices, "1006538": "10"})}):
+            withdrawn = bridge.annotate(self.sites, ranked, proposed=proposal, **args, **options)
+            self.assertNotIn("review", withdrawn)
+            self.assertIn("unavailable", withdrawn)
+            self.assertEqual(withdrawn["request"]["compare_sites"], sorted(proposal))
+            self.assertEqual(withdrawn["mandatory"], reference["mandatory"])
+        self.assertEqual(original, wire(ranked))
+
+    def test_hashing_a_withdrawal_does_not_certify_either_site_review(self):
+        source = {}
+        balances = texas.read_pinned()
+        texas_source.review_balances(source, balances, balances, 3, 0, "optimal", seconds=0)
+        for case, result in [
+            ("texas-source", source),
+            ("contradictions", {"texas_review": self.view(milliseconds=0)}),
+            ("contradictions", {"texas_review": self.view(costs=wire({**self.prices, "1002514": "50.01"}))}),
+        ]:
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(check.emit(case, result), 0)
+            pin = sha256(out.getvalue().encode()).hexdigest()
+            refused = StringIO()
+            with redirect_stdout(refused):
+                self.assertEqual(check.emit(case, result, expected=pin), 8)
+            event = json.loads(refused.getvalue())
+            self.assertEqual(event["refusals"][0]["code"], "FWASTE-REF-531")
+            self.assertIn("100 ms", event["next_actions"][0]["why"])
+            self.assertEqual(event["result"], json.loads(out.getvalue())["result"])
+            self.assertNotIn("observed_sha256", event)
 
     def test_first_incident_site_receives_each_pair_once(self):
         def reach(pairs, choices="ab"):

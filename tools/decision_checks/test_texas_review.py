@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 from fractions import Fraction
+from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
 
@@ -63,6 +64,42 @@ class Review(unittest.TestCase):
         self.assertEqual([r["best_single_reach"] for r in rows], [22, 21, 20, 15])
         self.assertEqual([r["best_single_ids"] for r in rows], [
             ["1002514"], ["1002514", "1006465"], ["1002514", "1006465"], ["1006465"]])
+
+    def test_proposed_sites_partition_strict_pairs_at_each_width(self):
+        _, _, pool = texas_review.read_join(self.raw)
+        graphs = {width: set(texas.conflicts(pool, width)) for width in texas_review.WIDTHS}
+        gaps = ["1006538", "1002514", "1003044"]
+
+        def keys(rows):
+            pairs = {tuple(sorted((r["higher_federal"], r["higher_state"]))) for r in rows}
+            self.assertEqual(len(pairs), len(rows))
+            return pairs
+
+        def touched(selection, edges):
+            return {pair for pair in edges if any(i in pair for i in selection)}
+
+        for cohort in self.report["cohorts"]:
+            width = cohort["stress_pct"]
+            graph = graphs[width]
+            for row in cohort["alternatives"]:
+                proposed = gaps[:row["k"]]
+                for method in texas_review.METHODS:
+                    report = texas_review.explain({}, pool, graph, width, row, method, proposed=proposed[::-1])
+                    proposal = report["proposal"]
+                    selected = row[method]["ids"]
+                    left, right = touched(selected, graph), touched(proposed, graph)
+                    self.assertEqual(proposal["ids"], sorted(proposed))
+                    self.assertEqual(keys(report["reached"]), left)
+                    self.assertEqual(keys(proposal["selected_only"]), left - right)
+                    self.assertEqual(keys(proposal["proposed_only"]), right - left)
+                    self.assertEqual(proposal["both_count"], len(left & right))
+                    self.assertEqual(proposal["neither_count"], len(graph - left - right))
+                    self.assertEqual(proposal["reached_count"], len(right))
+                    self.assertEqual(proposal["shortfall_from_best"], row["optimal"]["reached"] - len(right))
+                    for band, (w, edges) in zip(proposal["fixed_sites_by_stress"], graphs.items(), strict=True):
+                        a, b = touched(selected, edges), touched(proposed, edges)
+                        self.assertEqual(band, dict(stress_pct=w, conflicts=len(edges), selected=len(a),
+                                                    proposed=len(b), both=len(a & b)))
 
     def test_degree_correction_against_every_five_site_graph(self):
         ids = list(range(5))
@@ -156,6 +193,49 @@ class Review(unittest.TestCase):
             return json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             self.fail(f"invalid review output {exc}")
+
+    def test_cli_proposal_uses_the_saved_report_and_keeps_a_tied_alternative(self):
+        raw = json.dumps({"case": "texas", "diagnostic_only": True, "result": self.report}).encode()
+        cli = [*decision_python(), str(Path(__file__).with_name("check.py")), "texas-review", "--report", "-"]
+
+        def read(*args, code=0):
+            job = subprocess.run([*cli, *args], input=raw, capture_output=True, timeout=15, check=False)
+            self.assertEqual(job.returncode, code, job.stderr + job.stdout[:300])
+            return job.stdout
+
+        args = ["--compare-site", "1006465", "--stress-pct", "5"]
+        tied = self.envelope(read(*args))["result"]["review"]
+        self.assertEqual((tied["selected"], tied["optimal_sets"]), (["1002514"], 2))
+        self.assertEqual(tied["proposal"]["shortfall_from_best"], 0)
+        self.assertTrue(tied["proposal"]["proposed_only"])
+        self.assertEqual(tied["proposal"]["fixed_sites_by_stress"][-1]["proposed"], 15)
+        self.assertEqual(tied["balance_basis"], "retained_cumulative_whole_tonnes")
+        third = ["--compare-site", "1003044"]
+        group = [*args, *third, "--compare-site", "1006538"]
+        answer = read(*group)
+        pin = sha256(answer).hexdigest()
+        self.assertEqual(read(*third, "--compare-site", "1006538", *args, "--expected-sha256", pin), answer)
+        bad = self.envelope(read(*args, "--expected-sha256", pin, code=8))
+        self.assertEqual(bad["refusals"][0]["code"], "FWASTE-REF-530")
+
+    def test_invalid_shortlists_do_not_open_the_report_or_start_a_ranking(self):
+        cli = [*decision_python(), str(Path(__file__).with_name("check.py"))]
+        valid = ["--compare-site", "1002514"]
+        for args in [
+            ["texas", *valid], ["texas-source", "--review-ms", "0"],
+            ["texas-source", *valid, *valid], ["texas-source", *valid, "--reviews", "2"],
+            ["texas-review", "--report", "absent", "--compare-site", "1004561"],
+            ["texas-review", "--report", "absent", "--compare-site", "1007276"],
+            ["texas-review", "--report", "absent", "--compare-site", "1000372"],
+            ["texas-source", "--compare-site", "invalid"], ["texas-source", "--compare-site", "9999999"],
+            ["texas-source", *valid, "--compare-site", "1006465", "--compare-site", "1006817",
+             "--compare-site", "1003044"],
+            ["contradictions", "--compare-site", "1007894", "--queue", "absent", "--rank-in", "absent"],
+        ]:
+            with self.subTest(args=args):
+                job = subprocess.run([*cli, *args], capture_output=True, timeout=15, check=False)
+                self.assertEqual((job.returncode, job.stdout), (2, b""), job.stderr)
+                self.assertNotIn(b"Traceback", job.stderr)
 
     def test_zero_budget_withdraws_both_searches_before_verifying_a_pin(self):
         script = Path(__file__).with_name("check.py")

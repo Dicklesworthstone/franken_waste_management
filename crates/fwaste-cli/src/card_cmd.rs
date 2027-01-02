@@ -5,25 +5,20 @@
 //! reader something about the figure. Disposal is the total as filed: carrying it to the state's measurement date
 //! would give the date away.
 //!
-//! The file is written beside its destination and renamed over it, so a reader finds the last complete export or the
-//! new one. Only an export of the same site is ever replaced.
+//! The file is written beside its destination and published whole. A new name must still be
+//! free. Only a reproducible export of the same site is ever replaced.
 use crate::grammar::Call;
-use crate::run::{envelope, usage};
+use crate::local_file::{LARGEST, destination, digest, put, standing};
+use crate::run::{envelope, is_sha256_digest, usage};
 use crate::site_cmd::{filing, qualified};
 use crate::twin_cmd::Study;
 use fwaste_core::{RefCode, Refusal};
-use fwaste_wire::canonical::to_canonical_bytes;
-use fwaste_wire::envelope::{Envelope, ExitCode, NextAction};
+use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
+use fwaste_wire::envelope::{Envelope, ExitCode, NextAction, check_as_of};
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
 use std::path::Path;
 
 const FORMAT: &str = "fwaste-card-export-v1";
-/// Far above any card. A larger file at the destination is something else and isn't read.
-const LARGEST: u64 = 1 << 20;
 /// What a state release can say about a site. The export lists these and gives none of them.
 const WITHHELD: [&str; 5] = [
     "remaining_capacity",
@@ -32,10 +27,6 @@ const WITHHELD: [&str; 5] = [
     "owner_and_operator_names",
     "comparison_with_federal_filing",
 ];
-
-fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
-}
 
 impl Study<'_> {
     /// The federal record of `hh:<key>`, and the state releases it leaves out.
@@ -76,6 +67,25 @@ impl Study<'_> {
             "capacity_disclosure_claim":false,"decision_grade":false})
     }
 
+    /// A matching tag and site ID alone could belong to an annotated file.
+    /// Recreate the earlier export with the two pinned inputs at its original cut.
+    fn reproducible(&self, key: &str, bytes: &[u8]) -> bool {
+        let Ok(card) = from_canonical_json::<Value>(bytes) else {
+            return false;
+        };
+        let Some(as_of) = card["known_at"].as_str() else {
+            return false;
+        };
+        if check_as_of(as_of).is_err()
+            || as_of < self.index.hh_at.as_str()
+            || as_of < self.index.lmop_at.as_str()
+            || as_of > self.as_of
+        {
+            return false;
+        }
+        card == Study { as_of, ..*self }.redacted(key)
+    }
+
     pub(crate) fn export(&self, call: &Call, mut report: Value, preview: bool) -> Envelope {
         let verb = call.verb.id;
         let out = call.flag("--out").expect("--out is a required flag");
@@ -94,39 +104,82 @@ impl Study<'_> {
         };
         let card = self.redacted(key);
         let bytes = to_canonical_bytes(&card).expect("a card of strings, whole numbers and flags");
+        // A successful preview must describe a file that standing() can read back.
+        if bytes.len() as u64 > LARGEST {
+            let why = "The redacted card exceeds 1 MiB. Nothing was written. Check the source notices and linked listings before retrying.";
+            let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, self.as_of);
+            env.next_actions.push(NextAction::human(why));
+            return env;
+        }
         let path = Path::new(out);
-        let replaced = match standing(path, &id) {
+        let replaced = match standing(path) {
+            Ok(Some(prior)) if !self.reproducible(key, &prior) => {
+                // A rejected destination may contain private notes. Keep
+                // both the filename and the requested reporter out of logs.
+                return usage(
+                    verb,
+                    self.as_of,
+                    "The existing file could not be verified as a prior export for this reporter and these inputs. Nothing was written. Choose another --out.".into(),
+                    Vec::new(),
+                );
+            }
             Ok(before) => before,
             Err(why) => {
-                let why = format!("{out} {why}. Nothing was written. Choose another --out.");
+                let why =
+                    format!("The destination {why}. Nothing was written. Choose another --out.");
                 return usage(verb, self.as_of, why, Vec::new());
             }
         };
+        let prior_digest = replaced.as_deref().map(digest);
+        let observed = prior_digest.as_deref().unwrap_or("absent");
+        let changed = || {
+            let why = "The destination changed or differs from --out-pin. Nothing was written. Review the file and run --plan again without --out-pin.";
+            let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, self.as_of);
+            env.next_actions.push(NextAction::human(why));
+            env
+        };
+        if let Some(pin) = call.flag("--out-pin") {
+            if pin != "absent" && !is_sha256_digest(pin) {
+                return usage(
+                    verb,
+                    self.as_of,
+                    "Use --out-pin absent or the sha256 digest from the preview.".into(),
+                    Vec::new(),
+                );
+            }
+            if pin != observed {
+                return changed();
+            }
+        }
         let withheld = card["state"]["withheld"].clone();
         let kept_back = withheld.as_array().is_some_and(|w| !w.is_empty());
         let output = json!({"file":out,"format":FORMAT,"site":id,"digest":digest(&bytes),
-            "bytes":bytes.len(),"replaced":replaced.as_ref().map(|b| digest(b)),"withheld":withheld});
+            "bytes":bytes.len(),"replaced":prior_digest,"withheld":withheld});
         let parent = match destination(path) {
             Ok(parent) => parent,
             Err(e) => {
                 let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
                 env.next_actions.push(NextAction::human(&format!(
-                    "Choose an existing, writable parent directory for {out} ({e}). Nothing was written."
+                    "Choose an existing, writable parent directory for --out ({e}). Nothing was written."
                 )));
                 return env;
             }
         };
         if preview {
             report["plan"] = json!({"verbs":[verb],"effects":[],"admissions":[],
-                "commit_supported":false,"written":false,"export":output});
+                "commit_supported":false,"written":false,"out_pin":observed,"export":output});
             return envelope(verb, self.as_of, ExitCode::Ok, Some(report));
         }
-        if let Err(e) = put(parent, path, &id, replaced.as_deref(), &bytes) {
-            let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
-            env.next_actions.push(NextAction::human(&format!(
-                "Could not finish writing {out} ({e}). Verify the file and its digest before retrying."
-            )));
-            return env;
+        match put(parent, path, replaced.as_deref(), &bytes) {
+            Ok(true) => {}
+            Ok(false) => return changed(),
+            Err(e) => {
+                let mut env = envelope(verb, self.as_of, ExitCode::MissingInput, None);
+                env.next_actions.push(NextAction::human(&format!(
+                    "Could not finish writing the card ({e}). Verify the file and its digest before retrying."
+                )));
+                return env;
+            }
         }
         report["export"] = output;
         let mut env = envelope(verb, self.as_of, ExitCode::Ok, Some(report));
@@ -139,73 +192,4 @@ impl Study<'_> {
         }
         env
     }
-}
-
-/// The export of this site already at `out`, or none if nothing is there. Anything else is an error.
-fn standing(out: &Path, site: &str) -> Result<Option<Vec<u8>>, String> {
-    let about = match fs::symlink_metadata(out) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("could not be looked at ({e})")),
-        Ok(about) => about,
-    };
-    if !about.is_file() {
-        return Err("is not a regular file".into());
-    }
-    if about.len() <= LARGEST {
-        let bytes = fs::read(out).map_err(|e| format!("could not be read ({e})"))?;
-        let card: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-        if card["format"] == FORMAT && card["site"]["id"] == site {
-            return Ok(Some(bytes));
-        }
-    }
-    Err(format!("exists and is not an export of {site}"))
-}
-
-/// Inspect only. A preview cannot reserve a name or guarantee a later write.
-fn destination(out: &Path) -> io::Result<&Path> {
-    if out.file_name().is_none() || out.as_os_str().as_encoded_bytes().ends_with(b"/") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "it names no file",
-        ));
-    }
-    let dir = match out.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir,
-        _ => Path::new("."),
-    };
-    let meta = fs::metadata(dir)?;
-    if !meta.is_dir() || meta.permissions().readonly() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "unwritable parent",
-        ));
-    }
-    Ok(dir)
-}
-
-/// Write `bytes` beside `out`, make them durable, then rename them into place.
-fn put(dir: &Path, out: &Path, site: &str, before: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
-    let name = out.file_name().expect("destination checks the file name");
-    let mut part = OsString::from(".");
-    part.push(name);
-    part.push(format!(".{}.part", std::process::id()));
-    let part = dir.join(part);
-    // Opened outside the cleanup below: a file already there is another run's.
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&part)?;
-    let moved = file
-        .write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| {
-            if standing(out, site).map_err(io::Error::other)?.as_deref() != before {
-                return Err(io::Error::other("the destination changed during export"));
-            }
-            fs::rename(&part, out)
-        });
-    if moved.is_err() {
-        let _ = fs::remove_file(&part);
-    }
-    moved.and_then(|()| File::open(dir)?.sync_all())
 }

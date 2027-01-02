@@ -131,9 +131,8 @@ def ratio(a, b):
     return Fraction(a, b) if b else Fraction()
 
 
-def bounds(twin):
+def triples(twin):
     """Count copies by market independently of the native loop over pairs of positions."""
-    agreements, errors = [], []
     for draw in schedule():
         counts = Counter(draw)
         denominator = (SIZE**2 - sum(c * c for c in counts.values())) // 2
@@ -143,6 +142,12 @@ def bounds(twin):
             determined += n
             if not ok:
                 wrong += n
+        yield [denominator, determined, wrong]
+
+
+def bounds(twin):
+    agreements, errors = [], []
+    for denominator, determined, wrong in triples(twin):
         agreements.append(ratio(determined - wrong, determined))
         errors.append(ratio(wrong, denominator))
     return sorted(agreements)[9], sorted(errors)[190]
@@ -280,10 +285,16 @@ def exact_diagnostic(rows, report):
     return {"pattern": pattern, **law}
 
 
-def check_report(report, expected):
+PAIR_REMEDY = ("Run fwaste-mirror twin-f3-eval --compare-pairs on the original markets. "
+               "Keep the direct result until every draw agrees.")
+
+
+def check_report(report, expected, *, draws=None):
     """Name the first mismatched field without echoing untrusted labels or values."""
     try:
         actual = wire.parse(report)
+        if draws is not None:
+            expected = dict(diagnostic_only=True, report=expected, draws=draws)
         contract = wire.success("twin-f3-eval", expected)
         if (
             not isinstance(actual, dict)
@@ -291,26 +302,43 @@ def check_report(report, expected):
             or not isinstance(actual["result"], dict)
         ):
             raise ValueError("unexpected F3 envelope")
-        if actual["result"].keys() != expected.keys():
+        # Only the archived pre-wire F3 example has a date-only clock. Its
+        # bytes are pinned and all its numerical fields still have to replay.
+        archived = actual["verb"] == "mirror twin-f3-eval"
+        if archived and draws is None:
+            contract.update(verb="mirror twin-f3-eval", as_of=wire.MIRROR_DATE, result=expected)
+        if actual["result"].keys() != contract["result"].keys():
             raise ValueError("unexpected F3 fields")
-        for obj, target in ((actual, contract), (actual["result"], expected)):
+        if draws is not None:
+            submitted = actual["result"]["draws"]
+            if not isinstance(submitted, list) or len(submitted) != DRAWS:
+                raise Refusal(531, 8, "F3 requires 200 market draws", PAIR_REMEDY)
+            for index, (got, target) in enumerate(zip(submitted, draws)):
+                if canonical(got) != canonical(target):
+                    raise Refusal(531, 8, f"F3 replay differs at draw {index} (zero based)", PAIR_REMEDY)
+        for obj, target in ((actual, contract), (actual["result"], contract["result"])):
             for key, value in target.items():
                 if key != "result" and canonical(obj[key]) != canonical(value):
                     raise Refusal(
                         531,
                         8,
                         f"F3 replay differs at {key}",
+                        PAIR_REMEDY if draws is not None else
                         "Run fwaste-mirror twin-f3-eval on the original markets and compare the complete output.",
                     )
+        if archived and sha256(report).hexdigest() != "917fb41a92f0980a6db84516e6f4cc6d737cf3edcb455172bd4d91de8db782a5":
+            raise ValueError("only the original archived F3 response uses this framing")
     except Refusal:
         raise
     except ValueError as exc:
+        if draws is not None:
+            raise Refusal(531, 8, "malformed F3 pair comparison", PAIR_REMEDY) from exc
         raise Refusal(
             531, 8, "malformed F3 report", "Supply the complete JSON envelope from fwaste-mirror twin-f3-eval."
         ) from exc
 
 
-def check(markets, report, *, exact=False):
+def check(markets, report, *, exact=False, compare_pairs=False):
     try:
         rows = roster(markets)
         expected, details = evaluate(rows)
@@ -321,7 +349,8 @@ def check(markets, report, *, exact=False):
             "invalid F3 roster",
             "Check the 20 unique market IDs, holdout and publishing flags, ranks, bases and year intervals.",
         ) from exc
-    check_report(report, expected)
+    draws = list(triples(pairs(rows, "twin_life"))) if compare_pairs else None
+    check_report(report, expected, draws=draws)
     result = {
         "markets_sha256": sha256(markets).hexdigest(),
         "report_sha256": sha256(report).hexdigest(),
@@ -336,6 +365,8 @@ def check(markets, report, *, exact=False):
         "publication_authorized": False,
         "execution_authorized": False,
     }
+    if draws is not None:
+        result["draws_sha256"] = sha256(bytes(n for triple in draws for n in triple)).hexdigest()
     if exact:
         try:
             result["exact_diagnostic"] = exact_diagnostic(rows, expected)

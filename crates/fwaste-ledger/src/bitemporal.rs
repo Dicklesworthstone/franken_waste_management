@@ -18,7 +18,9 @@
 
 use crate::digest::Digest;
 use crate::error::LedgerError;
-use crate::forecast_registry::{ForecastRecord, ForecastView, Registered, known_at, register};
+use crate::forecast_registry::{
+    ForecastRecord, ForecastView, Registered, register, views_in_prefix,
+};
 use crate::identity::{OccurrenceId, StateRoot};
 use crate::journal::{self, Writer};
 use fwaste_core::ratio::{Ratio, Rounding, pow10};
@@ -30,7 +32,7 @@ use fwaste_wire::exact::{Decimal, Exact};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 const REVISIONS_FILE: &str = "revisions.jsonl";
@@ -211,9 +213,84 @@ fn revision_digest(rev: &ObservationRevision) -> Result<Digest, LedgerError> {
 #[derive(Debug, Clone)]
 pub struct RevisionStore {
     path: PathBuf,
+    history: History,
+    committed: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct History {
     revisions: Vec<ObservationRevision>,
     latest_by_cell: BTreeMap<CellKey, u32>,
     frontier: Option<TxTime>,
+}
+
+impl History {
+    fn check_monotonic(&self, rev: &ObservationRevision) -> Result<(), LedgerError> {
+        let key = rev.cell_key();
+        // Checked across the whole store, not per cell: a revision of a cell never seen before, known before what is
+        // already committed, would change a read as known at an earlier cut just as a backdated revision of an old
+        // cell would. Every calibration also carries the digest of the whole snapshot at its cut.
+        if let Some(frontier) = self.frontier
+            && rev.known_from < frontier
+        {
+            return Err(LedgerError::refused(
+                RefCode::Ref208,
+                format!(
+                    "backdated knowledge path for {:?} [{}..{}): known_from {} precedes the store's latest \
+                     known_from {}; an append cannot be known before what is already committed",
+                    key.series,
+                    key.valid_from,
+                    key.valid_end,
+                    rev.known_from.unix_seconds(),
+                    frontier.unix_seconds()
+                ),
+            ));
+        }
+        if let Some(&prev_vintage) = self.latest_by_cell.get(&key)
+            && rev.vintage <= prev_vintage
+        {
+            return Err(LedgerError::Usage(format!(
+                "revision vintage {} must exceed previous vintage {} for {:?}",
+                rev.vintage, prev_vintage, key.series
+            )));
+        }
+        Ok(())
+    }
+
+    fn record_in_memory(&mut self, rev: ObservationRevision) -> Result<(), LedgerError> {
+        self.check_monotonic(&rev)?;
+        let key = rev.cell_key();
+        self.latest_by_cell.insert(key, rev.vintage);
+        self.frontier = Some(
+            self.frontier
+                .map_or(rev.known_from, |f| f.max(rev.known_from)),
+        );
+        self.revisions.push(rev);
+        Ok(())
+    }
+
+    fn as_known_at(&self, cut: TxTime) -> BTreeMap<CellKey, ObservationRevision> {
+        let mut out: BTreeMap<CellKey, ObservationRevision> = BTreeMap::new();
+        for rev in &self.revisions {
+            if rev.known_from > cut || !rev.admitted {
+                continue;
+            }
+            let key = rev.cell_key();
+            let replace = match out.get(&key) {
+                None => true,
+                Some(prev) => (rev.known_from, rev.vintage) > (prev.known_from, prev.vintage),
+            };
+            if replace {
+                out.insert(key, rev.clone());
+            }
+        }
+        out
+    }
+}
+
+fn revision_io(path: &Path) -> impl Fn(std::io::Error) -> LedgerError + '_ {
+    move |e| LedgerError::Io(format!("{}: {e}", path.display()))
 }
 
 impl RevisionStore {
@@ -225,36 +302,45 @@ impl RevisionStore {
     pub fn open(dir: &Path) -> Result<(Self, usize), LedgerError> {
         fs::create_dir_all(dir).map_err(|e| LedgerError::Io(format!("{}: {e}", dir.display())))?;
         let path = dir.join(REVISIONS_FILE);
-        let raw = match fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(LedgerError::Io(format!("{}: {e}", path.display()))),
-        };
+        // Existing, intact stores can be opened with read permission alone.
+        match fs::File::open(&path) {
+            Ok(file) => {
+                file.lock_shared().map_err(revision_io(&path))?;
+                let (store, torn) = Self::read_locked(&path, &file)?;
+                if torn == 0 {
+                    return Ok((store, 0));
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(revision_io(&path)(e)),
+        }
+        // Another process could have finished its append since our first
+        // look. Recheck the entire prefix under the writer lock before repair.
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&path)
+            .map_err(revision_io(&path))?;
+        file.lock().map_err(revision_io(&path))?;
+        let (mut store, torn) = Self::read_locked(&path, &file)?;
+        if torn != 0 {
+            file.set_len(store.committed).map_err(revision_io(&path))?;
+            file.sync_all().map_err(revision_io(&path))?;
+            store.modified = file.metadata().map_err(revision_io(&path))?.modified().ok();
+        }
+        Ok((store, torn))
+    }
 
-        let mut store = Self {
-            path: path.clone(),
-            revisions: Vec::new(),
-            latest_by_cell: BTreeMap::new(),
-            frontier: None,
-        };
-
+    fn read_locked(path: &Path, mut file: &fs::File) -> Result<(Self, usize), LedgerError> {
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw).map_err(revision_io(path))?;
         // Split on '\n': any trailing bytes after the final '\n' are an uncommitted torn tail.
         let (complete, torn_tail_bytes) = match raw.iter().rposition(|&b| b == b'\n') {
             Some(pos) => (&raw[..=pos], raw.len() - (pos + 1)),
             None => (&raw[..0], raw.len()),
         };
-
-        if torn_tail_bytes > 0 {
-            let f = OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
-            f.set_len(complete.len() as u64)
-                .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
-            f.sync_all()
-                .map_err(|e| LedgerError::Io(format!("{}: {e}", path.display())))?;
-        }
-
+        let mut history = History::default();
         if !complete.is_empty() {
             let body = complete.strip_suffix(b"\n").unwrap_or(complete);
             for (line_idx, line) in body.split(|&b| b == b'\n').enumerate() {
@@ -300,55 +386,39 @@ impl RevisionStore {
                         ),
                     ));
                 }
-                store.record_in_memory(env.rev)?;
+                history.record_in_memory(env.rev)?;
             }
         }
-
-        Ok((store, torn_tail_bytes))
+        Ok((
+            Self {
+                path: path.to_owned(),
+                history,
+                committed: complete.len() as u64,
+                modified: file.metadata().map_err(revision_io(path))?.modified().ok(),
+            },
+            torn_tail_bytes,
+        ))
     }
 
-    fn check_monotonic(&self, rev: &ObservationRevision) -> Result<(), LedgerError> {
-        let key = rev.cell_key();
-        // Checked across the whole store, not per cell: a revision of a cell never seen before, known before what is
-        // already committed, would change a read as known at an earlier cut just as a backdated revision of an old
-        // cell would. Every calibration also carries the digest of the whole snapshot at its cut.
-        if let Some(frontier) = self.frontier
-            && rev.known_from < frontier
+    /// A handle may outlive a different writer. Only a verified extension
+    /// of the committed history we already observed can replace its view.
+    fn current_locked(&self, file: &fs::File) -> Result<Self, LedgerError> {
+        let (latest, torn) = Self::read_locked(&self.path, file)?;
+        if torn != 0
+            || !latest
+                .history
+                .revisions
+                .starts_with(&self.history.revisions)
         {
             return Err(LedgerError::refused(
-                RefCode::Ref208,
+                RefCode::Ref530,
                 format!(
-                    "backdated knowledge path for {:?} [{}..{}): known_from {} precedes the store's latest \
-                     known_from {}; an append cannot be known before what is already committed",
-                    key.series,
-                    key.valid_from,
-                    key.valid_end,
-                    rev.known_from.unix_seconds(),
-                    frontier.unix_seconds()
+                    "{}: revision prefix changed or has a partial tail. Reopen for recovery",
+                    self.path.display()
                 ),
             ));
         }
-        if let Some(&prev_vintage) = self.latest_by_cell.get(&key)
-            && rev.vintage <= prev_vintage
-        {
-            return Err(LedgerError::Usage(format!(
-                "revision vintage {} must exceed previous vintage {} for {:?}",
-                rev.vintage, prev_vintage, key.series
-            )));
-        }
-        Ok(())
-    }
-
-    fn record_in_memory(&mut self, rev: ObservationRevision) -> Result<(), LedgerError> {
-        self.check_monotonic(&rev)?;
-        let key = rev.cell_key();
-        self.latest_by_cell.insert(key, rev.vintage);
-        self.frontier = Some(
-            self.frontier
-                .map_or(rev.known_from, |f| f.max(rev.known_from)),
-        );
-        self.revisions.push(rev);
-        Ok(())
+        Ok(latest)
     }
 
     /// Append a new revision durably (`fsync`). Refuses a `known_from` before the store's frontier with
@@ -357,9 +427,22 @@ impl RevisionStore {
     pub fn append(&mut self, rev: ObservationRevision) -> Result<Digest, LedgerError> {
         rev.validate()?;
         let digest = revision_digest(&rev)?;
-
-        // Check monotonicity BEFORE writing to disk so a refused append leaves zero bytes behind.
-        self.check_monotonic(&rev)?;
+        let mut f = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(&self.path)
+            .map_err(revision_io(&self.path))?;
+        f.lock().map_err(revision_io(&self.path))?;
+        let meta = f.metadata().map_err(revision_io(&self.path))?;
+        // Appends always grow the file. Avoid rescanning an unchanged
+        // history for a writer ingesting many rows from one release.
+        if meta.len() != self.committed
+            || self.modified.is_none()
+            || meta.modified().ok() != self.modified
+        {
+            *self = self.current_locked(&f)?;
+        }
+        self.history.check_monotonic(&rev)?;
 
         let env = RevisionEnvelope {
             digest: digest.to_string(),
@@ -368,23 +451,22 @@ impl RevisionStore {
         let mut line = to_canonical_bytes(&env)
             .map_err(|e| LedgerError::Io(format!("canonical envelope encode failed: {e}")))?;
         line.push(b'\n');
-
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|e| LedgerError::Io(format!("{}: {e}", self.path.display())))?;
         f.write_all(&line)
             .map_err(|e| LedgerError::Io(format!("{}: {e}", self.path.display())))?;
         f.sync_all()
             .map_err(|e| LedgerError::Io(format!("{}: {e}", self.path.display())))?;
-        if let Some(parent) = self.path.parent()
-            && let Ok(dir_handle) = fs::File::open(parent)
-        {
-            let _ = dir_handle.sync_all();
+        if let Some(parent) = self.path.parent() {
+            fs::File::open(parent)
+                .and_then(|dir| dir.sync_all())
+                .map_err(revision_io(parent))?;
         }
-
-        self.record_in_memory(rev)?;
+        self.committed += line.len() as u64;
+        self.modified = f
+            .metadata()
+            .map_err(revision_io(&self.path))?
+            .modified()
+            .ok();
+        self.history.record_in_memory(rev)?;
         Ok(digest)
     }
 
@@ -392,31 +474,18 @@ impl RevisionStore {
     ///
     /// Revisions with `known_from > cut` are invisible; non-`admitted` revisions never read as zero or replace
     /// an earlier admitted value.
+    /// This is the handle's snapshot. Cross-store reads check the current file.
     pub fn as_known_at(&self, cut: TxTime) -> BTreeMap<CellKey, ObservationRevision> {
-        let mut out: BTreeMap<CellKey, ObservationRevision> = BTreeMap::new();
-        for rev in &self.revisions {
-            if rev.known_from > cut || !rev.admitted {
-                continue;
-            }
-            let key = rev.cell_key();
-            let replace = match out.get(&key) {
-                None => true,
-                Some(prev) => (rev.known_from, rev.vintage) > (prev.known_from, prev.vintage),
-            };
-            if replace {
-                out.insert(key, rev.clone());
-            }
-        }
-        out
+        self.history.as_known_at(cut)
     }
 
     pub fn total_revisions(&self) -> usize {
-        self.revisions.len()
+        self.history.revisions.len()
     }
 
     /// The latest `known_from` committed, if any. Reads as known at an earlier cut can no longer change.
     pub fn frontier(&self) -> Option<TxTime> {
-        self.frontier
+        self.history.frontier
     }
 
     pub fn path(&self) -> &Path {
@@ -493,9 +562,25 @@ pub fn read_across_stores(
     rev_store: &RevisionStore,
     cut: BitemporalCut,
 ) -> Result<CrossStoreSnapshot, LedgerError> {
+    let file = fs::File::open(&rev_store.path).map_err(revision_io(&rev_store.path))?;
+    file.lock_shared().map_err(revision_io(&rev_store.path))?;
+    let current = rev_store.current_locked(&file)?;
     let journal_cut = journal::as_known_at(ledger_dir, cut.as_known_at)?;
-    let forecasts = known_at(ledger_dir, cut.as_known_at)?;
-    let observations = rev_store.as_known_at(cut.as_known_at);
+    drop(file);
+    snapshot(
+        ledger_dir,
+        &journal_cut,
+        current.as_known_at(cut.as_known_at),
+    )
+}
+
+fn snapshot(
+    ledger_dir: &Path,
+    journal_cut: &journal::KnownAt,
+    observations: BTreeMap<CellKey, ObservationRevision>,
+) -> Result<CrossStoreSnapshot, LedgerError> {
+    let cut = BitemporalCut::new(journal_cut.cut);
+    let forecasts = views_in_prefix(ledger_dir, journal_cut)?;
 
     let mut forecast_summaries = Vec::with_capacity(forecasts.len());
     for f in &forecasts {
@@ -621,15 +706,7 @@ pub fn calibrate_observations(
     let series = spec.series;
     let cal_window = spec.cal_window;
     let val_window = spec.val_window;
-    if cal_window.overlaps(val_window) {
-        return Err(LedgerError::refused(
-            RefCode::Ref207,
-            format!(
-                "calibration window [{}..{}) overlaps validation window [{}..{})",
-                cal_window.start, cal_window.end, val_window.start, val_window.end
-            ),
-        ));
-    }
+    validate_windows(cal_window, val_window)?;
 
     let mut cal_intervals: Vec<(Date, Date)> = Vec::with_capacity(cal_obs.len());
     for c in cal_obs {
@@ -785,15 +862,56 @@ pub fn calibrate_observations(
     })
 }
 
-/// Run an end-to-end cross-store bitemporal calibration at `cut` (GATE-DATA-02).
-pub fn calibrate_as_known_at(
+/// A caller's dated observations for a local replay. The flags and source
+/// digests are the caller's assertions, never an independent admission.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalibrationRequest {
+    pub series: SeriesKey,
+    pub calibration_window: Window,
+    pub validation_window: Window,
+    pub observations: Vec<ObservationRevision>,
+}
+
+/// Replay the journal and a supplied series without opening a writer. Return
+/// the exact journal prefix so a CLI report can show the underlying records
+/// without consulting a newer head. Rows must follow admission order.
+pub fn replay_calibration(
     ledger_dir: &Path,
-    rev_store: &RevisionStore,
     cut: BitemporalCut,
-    series: &SeriesKey,
-    cal_window: Window,
-    val_window: Window,
-) -> Result<CalibrationResult, LedgerError> {
+    request: CalibrationRequest,
+) -> Result<(journal::KnownAt, CalibrationResult), LedgerError> {
+    let CalibrationRequest {
+        series,
+        calibration_window,
+        validation_window,
+        observations,
+    } = request;
+    validate_windows(calibration_window, validation_window)?;
+    let mut history = History::default();
+    for row in observations {
+        row.validate()?;
+        if row.series != series {
+            return Err(LedgerError::Usage(
+                "all supplied observations must match the requested series".into(),
+            ));
+        }
+        history.record_in_memory(row)?;
+    }
+    let journal_cut = journal::replay_at(ledger_dir, cut.as_known_at)?;
+    let snap = snapshot(
+        ledger_dir,
+        &journal_cut,
+        history.as_known_at(cut.as_known_at),
+    )?;
+    let result = calibrate_snapshot(&snap, &series, calibration_window, validation_window)?;
+    Ok((journal_cut, result))
+}
+
+fn validate_windows(cal_window: Window, val_window: Window) -> Result<(), LedgerError> {
+    // A literal or deserialized Window can bypass its checked constructor.
+    Window::new(cal_window.start, cal_window.end)?;
+    Window::new(val_window.start, val_window.end)?;
     if cal_window.overlaps(val_window) {
         return Err(LedgerError::refused(
             RefCode::Ref207,
@@ -803,22 +921,51 @@ pub fn calibrate_as_known_at(
             ),
         ));
     }
+    Ok(())
+}
+
+/// Run an end-to-end cross-store bitemporal calibration at `cut` (GATE-DATA-02).
+pub fn calibrate_as_known_at(
+    ledger_dir: &Path,
+    rev_store: &RevisionStore,
+    cut: BitemporalCut,
+    series: &SeriesKey,
+    cal_window: Window,
+    val_window: Window,
+) -> Result<CalibrationResult, LedgerError> {
+    validate_windows(cal_window, val_window)?;
     let snap = read_across_stores(ledger_dir, rev_store, cut)?;
-    let cal_obs: Vec<ObservationRevision> = snap
-        .observations
-        .values()
-        .filter(|r| &r.series == series && cal_window.contains_interval(r.valid_from, r.valid_end))
-        .cloned()
-        .collect();
-    let val_obs: Vec<ObservationRevision> = snap
-        .observations
-        .values()
-        .filter(|r| &r.series == series && val_window.contains_interval(r.valid_from, r.valid_end))
-        .cloned()
-        .collect();
+    calibrate_snapshot(&snap, series, cal_window, val_window)
+}
+
+fn calibrate_snapshot(
+    snap: &CrossStoreSnapshot,
+    series: &SeriesKey,
+    cal_window: Window,
+    val_window: Window,
+) -> Result<CalibrationResult, LedgerError> {
+    let mut cal_obs = Vec::new();
+    let mut val_obs = Vec::new();
+    for r in snap.observations.values().filter(|r| &r.series == series) {
+        let interval = Window::new(r.valid_from, r.valid_end)?;
+        if cal_window.overlaps(interval) && val_window.overlaps(interval) {
+            return Err(LedgerError::refused(
+                RefCode::Ref207,
+                format!(
+                    "observation {:?} [{}..{}) spans calibration and validation",
+                    r.series, r.valid_from, r.valid_end
+                ),
+            ));
+        }
+        if cal_window.contains_interval(r.valid_from, r.valid_end) {
+            cal_obs.push(r.clone());
+        } else if val_window.contains_interval(r.valid_from, r.valid_end) {
+            val_obs.push(r.clone());
+        }
+    }
 
     let spec = CalibrationSpec {
-        cut,
+        cut: snap.cut,
         ledger_head: snap.ledger_head,
         snapshot_digest: snap.snapshot_digest,
         series,

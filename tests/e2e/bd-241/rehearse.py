@@ -241,12 +241,24 @@ def restore(work, pins):
     report = producer(work, pins["OLD_READER"], ["-c", RESTORE, str(work), old])
     require(report["release"] == atlas.current(root) == old and report["edition"] == "CURRENT",
             "did not restore the prior installation")
-    original = reader.reopen(work, pins["OLD_READER"], old)
-    retained = reader.reopen(work, pins["NEW_READER"], new, work / "attempt.receipt")
+    question = {"options": {"action": "check"}, "tasks": None}
+    original = reader.reopen(work, pins["OLD_READER"], old, capacity=question)
+    retained = reader.reopen(work, pins["NEW_READER"], new, work / "attempt.receipt", capacity=question)
     for result, expected in [(original, old), (retained, new)]:
         entry = root / "releases" / expected / "index.html"
         require(result["url"] == entry.as_uri() and result["edition"] == "SNAPSHOT"
                 and result["export_authorized"] is False, "wrong retained address, role or permission")
+        # The two readers must answer from their own installed studies. Check
+        # both halves of each answer against the independently pinned records.
+        def study(name):
+            raw = payload.verified(entry.parent / (name + ".json"), result["views"][name], atlas.capacity_data.LIMIT)
+            return assets.src.debris.decode_json(raw, name)
+        state = study("capacity")
+        require(canonical(result["result"]) == canonical({
+            "summary": study("intake")["summary"], "findings": len(state["inventory"]["findings"]),
+            "reporters": len(state["sites"]), "texas": state["texas"]["checked"],
+            "california": state["california"]["conditional_airspace"],
+        }), "retained answer differs from the saved studies")
     require(original["views"] == retained["views"] and original["selection"] != retained["selection"],
             "restored study mismatch")
     return {"current": old, "retained": new, "views": original["views"], "export_authorized": False,

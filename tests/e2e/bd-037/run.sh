@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
-# e2e:bd-037. Separate workspaces must agree on the exact two files.
+# The only bytes passed to the second worker are the reviewed synthetic pair.
 set -euo pipefail
-cd "$(dirname "$0")/../../.." || exit 5
+cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 5
+source tests/e2e/bd-027/cargo_wait.sh
+check() {
+    timeout -k 10 60 python3 -I -B tests/e2e/bd-037/check.py "$@"
+}
+if [[ $# == 1 && "$1" == --registration ]]; then
+    check --registration
+    exit 0
+fi
+[[ $# == 0 ]] || { echo 'usage: bash tests/e2e/bd-037/run.sh [--registration]' >&2; exit 2; }
 export FWASTE_E2E_RUN_ID="${FWASTE_E2E_RUN_ID:-bd-037-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+unset FWASTE_E2E_SOURCE_FILES
 export RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID
 cargo_command=(cargo)
 if [[ -n "${FWASTE_CARGO_TOOLCHAIN:-}" ]]; then
@@ -11,16 +21,19 @@ if [[ -n "${FWASTE_CARGO_TOOLCHAIN:-}" ]]; then
 fi
 
 run_handoff() {
-    local lane="$1" output
-    shift
-    if ! output=$(timeout -k 10 1800 "${cargo_command[@]}" test -j 1 --locked \
+    local output
+    if ! output=$(timeout -k 10 "$(fwaste_trace_cargo_seconds)" "${cargo_command[@]}" test -j 1 --locked \
         --config profile.test.debug=false "$@" source_catalog_handoff \
-        -- --exact --show-output --test-threads 1 --color never 2>&1) ||
-        ! printf '%s\n' "$output" | python3 -I -B tests/e2e/bd-037/check.py "$lane"; then
-        printf '%s\n' "$output" | tail -40 >&2
+        -- --exact --show-output --test-threads 1 --color never 2>&1); then
+        printf '%s\n' "$output" | awk '!/^BD037-(OUTPUT|FILES) /' | tail -40 >&2
         exit 8
     fi
+    printf '%s\n' "$output"
 }
 
-run_handoff mirror --manifest-path ingest/Cargo.toml -p fwaste-mirror --test mirror_cli
-run_handoff agent -p fwaste-cli --test source
+mirror=$(run_handoff --manifest-path ingest/Cargo.toml -p fwaste-mirror --test mirror_cli)
+FWASTE_E2E_SOURCE_FILES=$(printf '%s\n' "$mirror" | check --extract)
+export FWASTE_E2E_SOURCE_FILES
+export RCH_ENV_ALLOWLIST=FWASTE_E2E_RUN_ID,FWASTE_E2E_SOURCE_FILES
+agent=$(run_handoff -p fwaste-cli --test source)
+printf '%s\nBD037-READER\n%s\n' "$mirror" "$agent" | check --relay

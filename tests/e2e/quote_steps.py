@@ -26,6 +26,20 @@ def card():
     yield [(f"e124_{case}", f"{offer} e124_{case}.json", 0, None)
            for case in ("life_20_40", "life_8_13", "auf_035_045", "undiscounted")]
     yield [("quantity-claims", f"{offer} quantity-claims.json --plan", 0, None)]
+    annual = "--annual-cy 1000000"
+    at = f"{annual} --as-of 2025-12-31T23:59:59Z"
+    yield [(name, f"{offer} {name}.json {at}{extra}", 0, None) for name, extra in (
+        ("annual-tail", ""), ("annual-tail-plan", " --plan"),
+        ("annual-rate", ""), ("annual-no-discount", ""))]
+    yield [
+        ("annual-corners", f"{offer} annual-corners.json {annual}", 0, None),
+        *((f"annual-invalid-{i}", f"{offer} annual-invalid-{i}.json --annual-cy {value} --plan", 2, None)
+          for i, value in enumerate(("0", "-1", "1e3", "'1 st'"))),
+        ("annual-no-room", f"{offer} annual-no-room.json --annual-cy 100000", 6, 302),
+        ("annual-no-room-plan", f"{offer} annual-no-room-plan.json --annual-cy 100000 --plan", 6, 302),
+        ("annual-mixed-bases", f"{offer} annual-mixed-bases.json {annual}", 3, 122),
+        ("annual-no-approval", f"{offer} annual-no-approval.json {annual}", 3, 808),
+    ]
 
 
 def authorization():
@@ -85,6 +99,9 @@ def remedies():
         "Ask the authorized waste acceptance reviewer for a determination on this profile. "
         "Only if approved, enter the approval reference in determination and request a new quote. "
         "A quote cannot approve waste."))
+    expected[302] = dict(kind="human", argv=[], why=(
+        "Check the placed volume, remaining life and delivery dates. The full offer must fit every "
+        "requested schedule. Do not price a partial delivery as the whole contract."))
     return expected
 
 
@@ -139,6 +156,11 @@ def checked(lines, bead, run):
             direct = actions
         if name == "quote-plan-preview" and actions != direct:
             raise ValueError("preparation changed the quote advice")
+        if name.startswith("annual-") and status == 0:
+            if actions != [dict(kind="human", argv=[], why=(
+                    "Check the delivery dates, incumbent flow and cost coverage against the site records. "
+                    "This timing comparison cannot authorize waste or certify a price."))]:
+                raise ValueError(f"check the limits of the comparison on {name}")
         output.append(line)
     missing = next(pending, None)
     if missing or blocks:

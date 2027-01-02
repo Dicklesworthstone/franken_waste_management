@@ -428,16 +428,26 @@ pub(crate) fn read(
             ));
         }
     };
-    let Some(bytes) = LOADS.read(path, pin) else {
-        let why = "The survey file is missing or is not the one the pin names.";
-        let mut env = Refusal::new(RefCode::Ref530, why).envelope(verb, as_of);
-        review::remedy(
-            &mut env,
-            NextAction::human(
-                "Restore the original survey from its producer and check its recorded SHA-256 against --pin. Review any replacement independently before trusting a new pin.",
-            ),
-        );
-        return env;
+    let bytes = match LOADS.required(path, pin) {
+        Ok(bytes) => bytes,
+        Err(RefCode::Ref253) => {
+            return crate::examples::missing_release(
+                verb,
+                as_of,
+                "Import the approved survey at --survey and retry with the original --pin.",
+            );
+        }
+        Err(code) => {
+            let mut env = Refusal::new(code, "The survey file cannot be verified against its pin.")
+                .envelope(verb, as_of);
+            review::remedy(
+                &mut env,
+                NextAction::human(
+                    "Restore the original survey from its producer and check its recorded SHA-256 against --pin. Review any replacement independently before trusting a new pin.",
+                ),
+            );
+            return env;
+        }
     };
     let file = match from_strict_json::<File>(&bytes) {
         Ok(file) => file,

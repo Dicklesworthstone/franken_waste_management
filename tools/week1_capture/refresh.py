@@ -145,12 +145,19 @@ def capture(root, scope):
 
     if scope in ("counts", "ghgrp"):
         path = collect("counts", count_urls(item))
-        values = counts(item, warcread.responses(path, keep_limit=4096))
+        try:
+            values = counts(item, warcread.responses(path, keep_limit=4096))
+        except warcread.TruncatedResponse as exc:
+            incomplete(f"{scope} counts: {exc}")
         if scope == "ghgrp":
             collect("rows", pages(item, values))
     else:
         collect("fetch", item["urls"])
-    return finish(root, scope, names)
+    # A successful Wget can still contain a short response. Keep the
+    # original files, but only issue a usable receipt after offline checks.
+    receipt = finish(root, scope, names)
+    checked(root, scope, receipt["capture_sha256"])
+    return receipt
 
 
 def finish(root, scope, names):
@@ -288,7 +295,9 @@ def inspect(root, scope, pin):
             incomplete(f"{name} unexpected URL, order or response count")
         stamps = [entry.stamp for entry in index.values()]
         cut = datetime.strptime(stamps[-1], "%Y%m%d%H%M%S").strftime("%Y-%m-%dT%H:%M:%SZ")
-        if stamps != sorted(stamps) or stamps[0][:8] != stamps[-1][:8] or not previous <= cut <= received:
+        # The response carries its own day. Midnight does not publish a
+        # partial download. Every member must still precede the receipt.
+        if stamps != sorted(stamps) or not previous <= cut <= received:
             drift(f"{name} invalid observation chronology")
         batch = []
 
@@ -321,6 +330,8 @@ def inspect(root, scope, pin):
 def checked(root, scope, pin):
     try:
         return inspect(root, scope, pin)
+    except warcread.TruncatedResponse as exc:
+        incomplete(f"{scope} response: {exc}")
     except (EOFError, RecursionError, zlib.error) as exc:
         raise payload.Refusal(531, 8, "invalid archive or manifest", "Restore the verified capture.") from exc
 
@@ -337,11 +348,10 @@ def compare(earlier, later):
                 added=len(after.keys() - before.keys()), removed=len(before.keys() - after.keys()))
 
 
-def series(scope, observations):
-    """Reconstruct the baseline and each supplied observation in acquisition order."""
+def ordered_observations(scope, observations):
+    """Validate complete captures in acquisition order, including the first retrieval of each."""
     if not observations:
         incomplete("no later observations")
-    releases = []
     previous = admission.LAST_CAPTURE
     for root, pin in observations:
         paths, batches, summary = checked(root, scope, pin)
@@ -349,14 +359,21 @@ def series(scope, observations):
         if first <= previous:
             raise payload.Refusal(208, 3, "overlapping or backdated federal observations",
                                   "Supply disjoint complete captures, earliest first.")
+        previous = summary["known_from"]
+        yield paths, batches, summary
+
+
+def series(scope, observations):
+    """Reconstruct the baseline and each supplied observation in acquisition order."""
+    releases = []
+    for paths, batches, summary in ordered_observations(scope, observations):
         if not releases:
             base_paths = {n: payload.archive(n) for n in paths}
             base_batches = {n: admission.release(n, SOURCES[scope]) for n in paths}
-            releases.append((base_paths, base_batches, dict(known_from=previous,
+            releases.append((base_paths, base_batches, dict(known_from=admission.LAST_CAPTURE,
                               report_sha256=payload.REPORT, export_authorized=False)))
         prior = releases[-1][1]
         summary["body_changes"] = {n: compare(prior[n], rows) for n, rows in batches.items()}
-        previous = summary["known_from"]
         releases.append((paths, batches, summary))
     return releases
 

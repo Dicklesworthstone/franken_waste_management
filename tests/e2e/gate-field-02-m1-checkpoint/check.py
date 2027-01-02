@@ -42,7 +42,7 @@ FLAGS = {"waste_acceptance_determination", "regulatory_compliance_claim", "engin
          "execution_authorized", "capacity_disclosure_claim", "competition_law_clearance_claim",
          "emissions_report_claim", "billing_entitlement_determination"}
 ACTIONS = {
-    None: (["fwaste-mirror", "help"], "show valid fwaste-mirror flags and subcommands"),
+    None: ([], "Run fwaste-mirror help to check flags and subcommands."),
     230: (["fwaste", "site", "show", "account:acct:a", "--set"], "`fwaste site show <id> --set`"),
     253: (["fwaste", "source", "status", "sample:cli-2027-03"], "`fwaste source status <src>`"),
     444: (["fwaste", "robot-docs", "study"], "`fwaste robot-docs study`"),
@@ -215,11 +215,11 @@ def envelope(row, step):
         fields(env, "fmt world as_of verb exit ok no_claim receipts plan_digest principal mandate next_actions "
                     "refusals result determinism")
         date = {CLI+"pending": "2027-05-30", CLI+"kill_wedge_data": DEADLINE, CLI+"changed_deadline": "2027-01-15",
-                CLI+"future_receipt": "2027-04-07"}.get(step, "2027-04-11" if cli else "2027-04-11T00:00:00Z")
+                CLI+"future_receipt": "2027-04-07"}.get(step, "2027-04-11") + "T00:00:00Z"
         require(env["fmt"] == "FMT-ENV-1" and env["world"] == "sim" and env["as_of"] == date
                 and env["receipts"] == [] and env["determinism"] == "bitwise"
                 and all(env[k] is None for k in ("plan_digest", "principal", "mandate"))
-                and env["verb"] == ("mirror field-join-report" if cli else "field.join.report")
+                and env["verb"] == ("mirror.field-join-report" if cli else "field.join.report")
                 and type(env["exit"]) is int and env["exit"] == code and env["ok"] is (code == 0)
                 and set(env["no_claim"]) == FLAGS and all(v is False for v in env["no_claim"].values()),
                 "incorrect simulation boundary or cut for "+step)
@@ -228,7 +228,8 @@ def envelope(row, step):
             require(row["next_actions"] == [dict(kind="cmd" if argv else "human", argv=argv, why=why)],
                     "incorrect next action for "+step)
         if step == CLI+"changed_deadline":
-            require(set(env["result"]) == {"error"} and DEADLINE in env["result"]["error"]
+            require(set(env["result"]) == {"kind", "error"} and env["result"]["kind"] == "report"
+                    and DEADLINE in env["result"]["error"]
                     and env["refusals"] == [] and len(row["next_actions"]) == 1,
                     "deadline change must be a usage error")
             return
@@ -240,6 +241,7 @@ def envelope(row, step):
                     "refusal action differs for "+step)
             return
         result = env["result"].copy()
+        require(result.pop("kind", None) == "report", "missing mirror report type")
         require(result.pop("checkpoint_recorded") is False and result.pop("owner_consent_verified") is False,
                 "simulation asserts authority")
     else:

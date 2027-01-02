@@ -56,6 +56,17 @@ pub mod e2e;
 pub mod gates;
 pub mod plan;
 mod presentation;
+mod receipt;
+
+pub use receipt::verify_receipt_bundle;
+
+/// Inspect the directory itself, even with a trailing slash or '/.'.
+/// A metadata lookup on the original spelling could follow a final link.
+fn directory_entry(path: &Path) -> std::io::Result<std::fs::Metadata> {
+    path.components()
+        .collect::<std::path::PathBuf>()
+        .symlink_metadata()
+}
 
 pub const MANIFEST: &str = "MANIFEST.sha256";
 pub const JOURNAL: &str = "journal.jsonl";
@@ -189,6 +200,14 @@ pub fn verify_bundle(bundle: &Path) -> Result<Report, VerifyError> {
 /// only `Ok` is.
 pub fn verify_bundle_with(
     bundle: &Path,
+    on_payload: impl FnMut(&str, &[u8]),
+) -> Result<Report, VerifyError> {
+    verify_contents(bundle, None, on_payload)
+}
+
+fn verify_contents(
+    bundle: &Path,
+    receipt_pin: Option<&str>,
     mut on_payload: impl FnMut(&str, &[u8]),
 ) -> Result<Report, VerifyError> {
     if !bundle.is_dir() {
@@ -202,7 +221,21 @@ pub fn verify_bundle_with(
 
     let mut found = BTreeSet::new();
     walk(bundle, "", &mut found, &mut f);
-    let listed = read_manifest(bundle, &mut f);
+    let listed = if found.contains(MANIFEST) {
+        read_manifest(bundle, receipt_pin, &mut f)
+    } else {
+        // The walk already diagnosed links, FIFOs and other non-files.
+        // In particular, never open one as the manifest.
+        f.bad(format!("{MANIFEST}: missing regular manifest"));
+        BTreeMap::new()
+    };
+    if receipt_pin.is_some() {
+        for required in [JOURNAL, RECEIPTS] {
+            if !listed.contains_key(required) {
+                f.bad(format!("{required}: required in a portable receipt export"));
+            }
+        }
+    }
     for path in found.iter().filter(|p| p.as_str() != MANIFEST) {
         if listed.contains_key(path) {
             continue;
@@ -211,7 +244,9 @@ pub fn verify_bundle_with(
             || [OBJECTS, census::FOLDS, census::CENSUS, census::PROOFS]
                 .iter()
                 .any(|d| path.starts_with(&format!("{d}/")));
-        if read_here {
+        if receipt_pin.is_some() {
+            f.bad(format!("{path}: outside the reviewed receipt manifest"));
+        } else if read_here {
             f.bad(format!(
                 "{path}: present but not in the manifest, and this tool reads it"
             ));
@@ -248,6 +283,15 @@ pub fn verify_bundle_with(
     } else if !receipts.is_empty() {
         f.receipts
             .push(format!("{} receipt(s) but no journal", receipts.len()));
+    }
+    if receipt_pin.is_some()
+        && let Some(n) = report.journal_entries
+        && report.receipts != n
+    {
+        f.receipts.push(format!(
+            "{RECEIPTS}: {} reproduced for {n} journal entries",
+            report.receipts
+        ));
     }
     let folds = census::check_bundle(bundle, &found);
     f.bytes.extend(folds.bytes);
@@ -342,7 +386,7 @@ fn plain_relative(p: &str) -> bool {
         && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
-fn read_manifest(bundle: &Path, f: &mut Findings) -> BTreeMap<String, String> {
+fn read_manifest(bundle: &Path, pin: Option<&str>, f: &mut Findings) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let bytes = match std::fs::read(bundle.join(MANIFEST)) {
         Ok(b) => b,
@@ -351,6 +395,13 @@ fn read_manifest(bundle: &Path, f: &mut Findings) -> BTreeMap<String, String> {
             return out;
         }
     };
+    // Compare the very bytes we parse, including the order and final LF.
+    if let Some(expected) = pin {
+        let actual = format!("sha256:{:x}", Sha256::digest(&bytes));
+        if actual != expected {
+            f.bad(format!("{MANIFEST}: reviewed {expected}, found {actual}"));
+        }
+    }
     let Ok(text) = String::from_utf8(bytes) else {
         f.bad(format!("{MANIFEST}: not UTF-8"));
         return out;
@@ -852,15 +903,10 @@ pub fn envelope(outcome: &Result<Report, VerifyError>, as_of: &str) -> (Envelope
     envelope_with(VERB, outcome.as_ref().map(Report::to_json), as_of)
 }
 
-/// The `FMT-ENV-1` envelope for `verb`'s outcome (its report as JSON, or why it stopped), and the exit code.
-pub fn envelope_with(
-    verb: &str,
-    outcome: Result<Value, &VerifyError>,
-    as_of: &str,
-) -> (Envelope, i32) {
-    let base = |ok: bool, exit: ExitCode, result: Option<Value>| Envelope {
+fn base_envelope(verb: &str, as_of: &str, exit: ExitCode, result: Option<Value>) -> Envelope {
+    Envelope {
         fmt: FmtEnv1,
-        ok,
+        ok: exit == ExitCode::Ok,
         exit,
         verb: verb.to_string(),
         world: World::Sim,
@@ -874,29 +920,39 @@ pub fn envelope_with(
         next_actions: Vec::new(),
         receipts: Vec::new(),
         no_claim: NoClaimFlags::NONE,
-    };
+    }
+}
+
+/// The `FMT-ENV-1` envelope for `verb`'s outcome (its report as JSON, or why it stopped), and the exit code.
+pub fn envelope_with(
+    verb: &str,
+    outcome: Result<Value, &VerifyError>,
+    as_of: &str,
+) -> (Envelope, i32) {
     match outcome {
-        Ok(report) => (base(true, ExitCode::Ok, Some(report)), 0),
+        Ok(report) => (base_envelope(verb, as_of, ExitCode::Ok, Some(report)), 0),
         Err(VerifyError::Refused(r)) => {
             let env = r.envelope(verb, as_of);
             let code = i32::from(env.exit.code());
             (env, code)
         }
         Err(VerifyError::Usage(why)) => {
-            let mut env = base(false, ExitCode::Usage, None);
+            let mut env = base_envelope(verb, as_of, ExitCode::Usage, None);
             env.next_actions.push(NextAction::human(why));
             (env, i32::from(ExitCode::Usage.code()))
         }
     }
 }
 
-pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwaste-verify census <manifest> \
+pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--receipt-pin <digest>] [--as-of <t>] | fwaste-verify census <manifest> \
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
                          [--candidate <digest>] [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
                          [--records <dir> --trust <file> [--plans <file>]] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
-                         [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify plan check \
+                         [--records <dir> --trust <file> [--selected <jsonl>]] [--as-of <t>] | fwaste-verify plan check \
                          [--plan <file>] [--as-of <t>] | fwaste-verify envelope <file> [--as-of <t>] \
-                         | fwaste-verify wording <file> [--as-of <t>]";
+                         | fwaste-verify wording <file> [--as-of <t>] \
+                         | fwaste-verify steps <log> --run-id <id> --captures <dir> \
+                         (--scenario <e2e:name> [--log-pin <digest>] | --log-pin <digest>) [--as-of <t>]";
 
 /// `<path>` then `--flag value` pairs, each flag from `allowed` and at most once.
 fn parse_args<'a>(
@@ -943,6 +999,7 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         Some((v, rest)) if v == "record" => (gates::VERB, rest),
         Some((v, rest)) if v == "census" => (census::VERB, rest),
         Some((v, rest)) if v == "envelope" => (presentation::ENVELOPE, rest),
+        Some((v, rest)) if v == "steps" => (e2e::inspect::VERB, rest),
         Some((v, rest)) if v == "wording" => (presentation::WORDING, rest),
         Some((v, rest)) if v == "beads" => match rest.split_first() {
             Some((a, rest)) if a == "audit" => (beads::VERB, rest),
@@ -954,6 +1011,16 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         &["--as-of", "--gate", "--checkout", "--trust", "--candidate"]
     } else if verb == beads::VERB {
         &["--as-of", "--root", "--records", "--trust", "--plans"]
+    } else if verb == VERB {
+        &["--as-of", "--receipt-pin"]
+    } else if verb == e2e::inspect::VERB {
+        &[
+            "--as-of",
+            "--run-id",
+            "--captures",
+            "--scenario",
+            "--log-pin",
+        ]
     } else {
         &["--as-of"]
     };
@@ -969,8 +1036,14 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         None => utc_now(),
     };
     if verb == VERB {
+        if let Some(pin) = flags.get("--receipt-pin") {
+            return receipt::check_transfer(path, pin, &as_of, rest);
+        }
         let outcome = verify_bundle(Path::new(path));
         return envelope_with(verb, outcome.as_ref().map(Report::to_json), &as_of);
+    }
+    if verb == e2e::inspect::VERB {
+        return e2e::inspect::inspect(path, &flags, &as_of);
     }
     if matches!(verb, presentation::ENVELOPE | presentation::WORDING) {
         let outcome = presentation::check(verb, Path::new(path));
@@ -1067,7 +1140,7 @@ fn beads_audit(path: &str, flags: &BTreeMap<&str, &str>, as_of: &str) -> (Envelo
     envelope_with(beads::VERB, outcome.as_ref().cloned(), as_of)
 }
 
-/// `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>] [--as-of <t>]` ([`gates::gates_view`]).
+/// Add `--selected` to check the saved candidate replies against the complete history.
 fn gates_cli(args: &[String]) -> (Envelope, i32) {
     let verb = gates::GATES_VERB;
     let usage = |why: String| envelope_with(verb, Err(&VerifyError::Usage(why)), &utc_now());
@@ -1076,7 +1149,15 @@ fn gates_cli(args: &[String]) -> (Envelope, i32) {
         let [flag, value] = pair else {
             return usage(format!("{} takes a value; {USAGE}", pair[0]));
         };
-        if !["--milestone", "--records", "--trust", "--as-of"].contains(&flag.as_str()) {
+        if ![
+            "--milestone",
+            "--records",
+            "--trust",
+            "--selected",
+            "--as-of",
+        ]
+        .contains(&flag.as_str())
+        {
             return usage(format!("unknown flag {flag}; {USAGE}"));
         }
         if flags.insert(flag.as_str(), value.as_str()).is_some() {
@@ -1101,11 +1182,19 @@ fn gates_cli(args: &[String]) -> (Envelope, i32) {
         },
         _ => return usage(format!("--records and --trust go together; {USAGE}")),
     };
-    let outcome = gates::gates_view(
+    match gates::gates_envelope(
+        verb,
+        &as_of,
         flags.get("--milestone").copied(),
         trust.as_ref().map(|(d, t)| (*d, t)),
-    );
-    envelope_with(verb, outcome.as_ref().cloned(), &as_of)
+        flags.get("--selected").map(Path::new),
+    ) {
+        Ok(env) => {
+            let code = i32::from(env.exit.code());
+            (env, code)
+        }
+        Err(error) => envelope_with(verb, Err(&error), &as_of),
+    }
 }
 
 /// `fwaste-verify plan check [--plan <file>] [--as-of <t>]` (BD-008; §60.3, GATE-REG-01): the plan's own registries,
@@ -1266,6 +1355,7 @@ mod tests {
         for (name, src) in [
             ("lib.rs", include_str!("lib.rs")),
             ("main.rs", include_str!("main.rs")),
+            ("e2e/inspect.rs", include_str!("e2e/inspect.rs")),
         ] {
             for n in needles {
                 assert!(!src.contains(n), "{name} names {n}");

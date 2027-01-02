@@ -22,7 +22,7 @@
 //! - `fwaste-gaterun init --runner <id> [--home <dir>]`: create the home (0700) and its key (0600). An existing key
 //!   is never replaced.
 //! - `fwaste-gaterun key [--home <dir>]`: the runner id and public key, for the operator's trust file.
-//! - `fwaste-gaterun gate <gate id>`, `ka run <KA id>`, `e2e <name>` and `monitor <name>`, each taking
+//! - `fwaste-gaterun gate <gate id> [--arm <name>]`, `ka run <KA id>`, `e2e <name>` and `monitor <name>`, each taking
 //!   `[--repo <path>] [--commit <sha>] [--out <dir>] [--home <dir>] [--plan | --candidate <digest>]`:
 //!   - `--plan` returns the candidate digest without launching the registered program or signing.
 //!     With `--candidate`, match it before starting. The offline verifier checks the same digest.
@@ -70,8 +70,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod holdout;
+mod locks;
 mod matrix;
 mod steps;
+mod week1;
 
 pub const COMMANDS_FORMAT: &str = "fwaste.gaterun_commands.v1";
 pub const KEY: &str = "key";
@@ -95,6 +98,10 @@ pub enum RunError {
     Missing(String),
     /// An approved plan has changed before execution or publication (REF-539).
     Unapproved(String),
+    /// The selected day-one inputs are absent or disagree with the bundle.
+    Capture(fwaste_core::RefCode, String),
+    /// The retained Michigan release is missing, backdated or unauthorized.
+    Holdout(fwaste_core::RefCode, &'static str),
 }
 
 /// What a registered command is for. Its id is `<kind>:<arg>`, and each kind has its verb (ADR-VER-02).
@@ -158,7 +165,7 @@ pub struct Registered {
     pub rung: String,
     pub argv: Vec<String>,
     pub timeout: Duration,
-    /// Paths inside the checkout whose digests the record's `inputs` binds, in registration order.
+    /// Checkout and named runner inputs in the order bound by the record.
     pub inputs: Vec<String>,
     /// A legacy entry remains readable, but cannot run an e2e script without its independent expectations.
     pub steps: Vec<ExpectedStep>,
@@ -328,7 +335,7 @@ pub fn parse_commands(bytes: &[u8]) -> Result<Vec<Registered>, String> {
         // A gate's own command signs that gate's records, and a record counts only when its class, rung and
         // milestone are a row of the gate register (`fwaste-verify`'s `verify_registered`, REF-536). Refuse a
         // command that could only sign records that never count.
-        if kind == Kind::Gate
+        if (kind == Kind::Gate || week1::uses_mirror(id) || id == "e2e:bd-018")
             && !gates::record_rows(gate, id)
                 .any(|r| (r.class, r.rung, r.milestone) == (class, rung, milestone))
         {
@@ -471,7 +478,7 @@ impl Home {
         &self.commands
     }
 
-    fn command(&self, id: &str) -> Result<(&Registered, Command), RunError> {
+    fn registered(&self, id: &str) -> Result<&Registered, RunError> {
         let Some(cmd) = self.commands().iter().find(|c| c.id == id) else {
             return Err(RunError::Usage(format!(
                 "{id} is not registered in {}; the runner runs registered commands only, never one a checkout supplies",
@@ -483,6 +490,11 @@ impl Home {
                 "{id} has no registered steps. Register the ordered ADR-VER-04 expectations in the runner home."
             )));
         }
+        Ok(cmd)
+    }
+
+    fn command(&self, id: &str) -> Result<(&Registered, Command), RunError> {
+        let cmd = self.registered(id)?;
         let approved = registered_argv(&cmd.argv)
             .map_err(|why| RunError::Usage(format!("{}: {why}", cmd.id)))?;
         let mut command = Command::new(approved.executable);
@@ -643,6 +655,8 @@ fn with_checkout<T>(
 struct Candidate {
     body: serde_json::Map<String, Value>,
     signer: String,
+    dependency_locks: locks::Locks,
+    capture: Option<week1::Capture>,
     input_files: Value,
     preamble: String,
 }
@@ -656,15 +670,12 @@ impl Candidate {
 fn candidate(
     home: &Home,
     cmd: &Registered,
+    repo: &Path,
     work: &Path,
     commit: &str,
     bound: bool,
 ) -> Result<Candidate, RunError> {
-    let lock = read_input(work, "Cargo.lock").map_err(|e| {
-        RunError::Missing(format!(
-            "the checkout at {commit} has no Cargo.lock, so its dependency closure is unknown: {e}"
-        ))
-    })?;
+    let (closure, dependency_locks) = locks::closure(work)?;
     let policy = read_input(&home.dir, COMMANDS).map_err(RunError::Missing)?;
     if digest("gate_commands", &policy) != home.registration {
         return Err(RunError::Missing(
@@ -672,7 +683,8 @@ fn candidate(
                 .into(),
         ));
     }
-    let manifest = input_manifest(cmd, work, commit)?;
+    let manifest = input_manifest(cmd, work, commit, &home.dir)?;
+    let capture = week1::verify(cmd, repo, work, &manifest)?;
     let mut inputs = BTreeSet::new();
     let mut preamble = String::new();
     for (path, d) in &manifest {
@@ -694,7 +706,7 @@ fn candidate(
         inputs.insert(named);
     }
     let body = json!({
-        "checkout": commit, "class": cmd.class, "closure": digest("cargo_lock", &lock),
+        "checkout": commit, "class": cmd.class, "closure": closure,
         "command": cmd.id, "format": gates::RECORD_FORMAT, "gate": cmd.gate,
         "inputs": inputs, "milestone": cmd.milestone, "rung": cmd.rung,
         "runner": home.runner, "toolchain": toolchain(work)?,
@@ -705,6 +717,8 @@ fn candidate(
     Ok(Candidate {
         body,
         signer: hex(&home.public_key()),
+        dependency_locks,
+        capture,
         input_files: json!(manifest),
         preamble,
     })
@@ -736,13 +750,28 @@ fn run_selected(
         )));
     }
     with_checkout(home, repo, &commit, id, |work| {
-        let selected = candidate(home, cmd, work, &commit, expected.is_some())?;
+        let selected = candidate(home, cmd, repo, work, &commit, expected.is_some())?;
         if let Some(approved) = expected
             && approved != selected.id()?
         {
             return Err(RunError::Unapproved("The selected checkout, runner, registration, toolchain or inputs differ from the approved plan. No command ran.".into()));
         }
         let preamble = &selected.preamble;
+        command
+            .stdin(Stdio::null())
+            .env_remove(holdout::KNOWN)
+            .env_remove(holdout::SHA)
+            .env_remove(week1::SOURCE)
+            .env_remove("FWASTE_MIRROR");
+        if let Some(capture) = &selected.capture {
+            command.env(week1::SOURCE, &capture.source);
+        }
+        if week1::uses_mirror(id) {
+            if expected.is_none() {
+                return Err(RunError::Unapproved("Approve the selected inputs and the runner's bin/fwaste-mirror with --plan before replay.".into()));
+            }
+            week1::select_mirror(&mut command, &home.dir, work, &selected.input_files)?;
+        }
         if cmd.kind == Kind::E2e {
             fwaste_verify::e2e::scenarios::check_selection(
                 id,
@@ -753,6 +782,9 @@ fn run_selected(
                 &cmd.steps,
             )
             .map_err(RunError::Unapproved)?;
+        }
+        if id == holdout::ID {
+            holdout::load(&home.dir)?.select(&mut command, &selected.input_files)?;
         }
         let run_id =
             (cmd.kind == Kind::E2e).then(|| format!("{label}-{}-{}", &commit[..12], nanos()));
@@ -783,8 +815,9 @@ fn run_selected(
         // Never attest a moving candidate. Keep the attempted log for diagnosis and leave the
         // record absent, so a new run can use a fresh output without replacing evidence.
         if git(work, &["rev-parse", "HEAD"]).as_deref() != Ok(commit.as_str())
+            || git(work, &["status", "--porcelain=v1", "--untracked-files=no"]).as_deref() != Ok("")
             || !log.starts_with(preamble.as_bytes())
-            || candidate(home, cmd, work, &commit, expected.is_some())? != selected
+            || candidate(home, cmd, repo, work, &commit, expected.is_some())? != selected
         {
             return Err(RunError::Missing("The checkout, toolchain, dependency lock, input manifest or registration changed. Restore the approved inputs and run again with a fresh output.".into()));
         }
@@ -855,35 +888,60 @@ fn input_manifest<'a>(
     cmd: &'a Registered,
     work: &Path,
     commit: &str,
+    home: &Path,
 ) -> Result<Vec<(&'a str, String)>, RunError> {
+    let release = (cmd.id == holdout::ID)
+        .then(|| holdout::load(home))
+        .transpose()?;
     cmd.inputs
         .iter()
         .map(|path| {
+            if let Some((_, hash)) = release
+                .as_ref()
+                .and_then(|r| r.files.iter().find(|(name, _)| *name == path.as_str()))
+            {
+                return Ok((path.as_str(), hash.clone()));
+            }
+            if week1::uses_mirror(&cmd.id) && path == week1::MIRROR {
+                let bytes = week1::mirror_bytes(home)?;
+                return Ok((path.as_str(), digest(INPUT_KIND, &bytes)));
+            }
             let bytes = read_input(work, path).map_err(|e| {
                 RunError::Missing(format!("input {path} in the checkout at {commit}: {e}"))
             })?;
-            Ok((path.as_str(), digest(INPUT_KIND, &bytes)))
+            let hash = digest(INPUT_KIND, &bytes);
+            fwaste_verify::e2e::scenarios::texas::check_input(&cmd.id, path, &hash)
+                .map_err(RunError::Unapproved)?;
+            Ok((path.as_str(), hash))
         })
         .collect()
 }
 
-/// A registered input's bytes from the checkout. No component may be a symbolic link, so an input never leaves it.
-fn read_input(work: &Path, rel: &str) -> Result<Vec<u8>, String> {
-    let mut p = work.to_path_buf();
-    for c in rel.split('/') {
+/// Inspect every component, including the last. Only a genuinely missing
+/// path can be absent from the lock set. Never follow a dangling link.
+fn checked_file(root: &Path, rel: &str) -> Result<Option<PathBuf>, String> {
+    let mut p = root.to_path_buf();
+    let mut components = rel.split('/').peekable();
+    while let Some(c) = components.next() {
         p.push(c);
-        let m = std::fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+        let m = match std::fs::symlink_metadata(&p) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
         if m.file_type().is_symlink() {
             return Err(format!("{c} is a symbolic link"));
         }
+        if components.peek().is_none() && !m.is_file() {
+            return Err("not a regular file".into());
+        }
     }
-    if !std::fs::symlink_metadata(&p)
-        .map_err(|e| e.to_string())?
-        .is_file()
-    {
-        return Err("not a regular file".into());
-    }
-    std::fs::read(&p).map_err(|e| e.to_string())
+    Ok(Some(p))
+}
+
+fn read_input(work: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let p = checked_file(work, rel)?.ok_or_else(|| format!("{rel} is missing"))?;
+    std::fs::read(p).map_err(|e| e.to_string())
 }
 
 /// ADR-VER-04's log schema lives in the verifier, one definition for the runner and every reader of a log.
@@ -909,7 +967,6 @@ fn run_logged(
         .map_err(|e| RunError::Usage(format!("{}: {e}", log.display())))?;
     command
         .current_dir(dir)
-        .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(err));
     if let Some(r) = run_id {
@@ -972,7 +1029,7 @@ fn envelope(
 }
 
 pub const USAGE: &str = "usage: fwaste-gaterun init --runner <id> [--home <dir>] | key [--home <dir>] | \
-                         gate <gate id> | ka run <KA id> | e2e <name> | monitor <name>, each with [--repo <path>] \
+                         gate <gate id> [--arm <name>] | ka run <KA id> | e2e <name> | monitor <name>, each with [--repo <path>] \
                          [--commit <sha>] [--plan | --candidate <digest>] [--out <dir>] [--home <dir>] | \
                          ka run --matrix <milestone> [--repo <path>] [--commit <sha>] [--home <dir>]";
 
@@ -1001,6 +1058,22 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         let (exit, why) = match e {
             RunError::Usage(w) => (ExitCode::Usage, w),
             RunError::Missing(w) => (ExitCode::MissingInput, w),
+            RunError::Capture(code, why) => {
+                let refusal = fwaste_core::Refusal::new(code, why).with_arg("<src>", "BD-000");
+                return (
+                    refusal.envelope(verb, &utc_now()),
+                    i32::from(refusal.exit().code()),
+                );
+            }
+            RunError::Holdout(code, why) => {
+                let refusal = fwaste_core::Refusal::new(code, why)
+                    .with_arg("<src>", "mi.rswl")
+                    .with_arg("<u>", "internal_t3_isolated_lane");
+                return (
+                    refusal.envelope(verb, &utc_now()),
+                    i32::from(refusal.exit().code()),
+                );
+            }
             RunError::Unapproved(why) => {
                 let refusal = fwaste_core::Refusal::new(fwaste_core::RefCode::Ref539, why);
                 return (
@@ -1029,12 +1102,14 @@ pub fn cli(args: &[String]) -> (Envelope, i32) {
         } else {
             false
         };
-        let allowed: &[&str] = if plan {
-            &["--repo", "--commit", "--home"]
-        } else {
-            &["--repo", "--commit", "--out", "--home", "--candidate"]
-        };
-        match flags(&args, allowed) {
+        let mut allowed = vec!["--repo", "--commit", "--home"];
+        if !plan {
+            allowed.extend(["--out", "--candidate"]);
+        }
+        if id.starts_with("gate:") {
+            allowed.push("--arm");
+        }
+        match flags(&args, &allowed) {
             Ok(f) => run_cli(verb, &id, &f, plan).unwrap_or_else(|e| fail(verb, e)),
             Err(e) => fail(verb, RunError::Usage(e)),
         }
@@ -1151,6 +1226,39 @@ fn summary(o: &Outcome) -> Value {
     v
 }
 
+/// The runner owns one registration per id. The selector confirms the row
+/// already bound by the signed class, rung and milestone. It never enters argv.
+fn checked_arm(cmd: &Registered, requested: Option<&str>) -> Result<Option<String>, RunError> {
+    if cmd.kind != Kind::Gate {
+        return Ok(None);
+    }
+    let mut rows = gates::record_rows(&cmd.gate, &cmd.id).filter(|row| {
+        row.class == cmd.class && row.rung == cmd.rung && row.milestone == cmd.milestone
+    });
+    let (Some(row), None) = (rows.next(), rows.next()) else {
+        return Err(RunError::Usage(format!(
+            "{} must identify one registered gate row",
+            cmd.id
+        )));
+    };
+    let arm = row
+        .arm
+        .map(|name| name.to_ascii_lowercase().replace([' ', '.'], "-"));
+    if let Some(wanted) = requested
+        && arm.as_deref() != Some(wanted)
+    {
+        let remedy = match &arm {
+            Some(a) => format!("this registration requires --arm {a}"),
+            None => "this gate has no arm, omit --arm".to_owned(),
+        };
+        return Err(RunError::Usage(format!(
+            "{} cannot run arm {wanted:?}, {remedy}",
+            cmd.gate
+        )));
+    }
+    Ok(arm)
+}
+
 fn run_cli(
     verb: &str,
     id: &str,
@@ -1158,19 +1266,27 @@ fn run_cli(
     plan: bool,
 ) -> Result<(Envelope, i32), RunError> {
     let home = open_home(&home_dir(f)?)?;
+    let cmd = home.registered(id)?;
+    let arm = checked_arm(cmd, f.get("--arm").copied())?;
     let repo = PathBuf::from(f.get("--repo").copied().unwrap_or("."));
     if plan {
-        let (cmd, _) = home.command(id)?;
         let commit = resolve_commit(&repo, f.get("--commit").copied())?;
         let selection = with_checkout(&home, &repo, &commit, id, |work| {
-            candidate(&home, cmd, work, &commit, true)
+            candidate(&home, cmd, &repo, work, &commit, true)
         })?;
         let digest = selection.id()?;
         let mut result = json!({
             "kind":"report", "report":"gate_plan", "candidate":selection.body,
             "key":selection.signer, "registration":home.registration, "input_files":selection.input_files,
+            "dependency_locks":selection.dependency_locks,
             "steps":cmd.steps.len(), "executed":false
         });
+        if let Some(arm) = arm {
+            result["arm"] = json!(arm);
+        }
+        if let Some(capture) = selection.capture {
+            result["retained_capture"] = capture.summary;
+        }
         if cmd.kind == Kind::E2e {
             result["expected_steps"] = cmd.steps.iter().map(ExpectedStep::to_json).collect();
             if let Err(why) = fwaste_verify::e2e::scenarios::check_selection(
@@ -1197,7 +1313,10 @@ fn run_cli(
         f.get("--out").map(Path::new),
         expected,
     )?;
-    let result = summary(&o);
+    let mut result = summary(&o);
+    if let Some(arm) = arm {
+        result["arm"] = json!(arm);
+    }
     let (exit, next) = if o.passed {
         (ExitCode::Ok, Vec::new())
     } else {
@@ -1310,4 +1429,52 @@ fn matrix_cli(
         ),
         i32::from(exit.code()),
     ))
+}
+
+#[test]
+fn documented_gate_selectors_belong_to_exactly_one_registered_row() {
+    use fwaste_core::gates::GATES;
+    let selectors = [
+        ("GATE-DECIDE-01", "M0", "m0-arm"),
+        ("GATE-DECIDE-01", "M1", "m1-arm"),
+        ("GATE-TWIN-09", "M0", "m0-arm"),
+        ("GATE-TWIN-09", "M1", "m1-arm"),
+        ("GATE-MKT-01", "M1", "m1-arm"),
+        ("GATE-MKT-01", "M2", "m2-arm"),
+        ("GATE-TWIN-03", "M1.5", "registration"),
+        ("GATE-TWIN-03", "M2", "m2-scoring"),
+        ("GATE-GYM-04", "M1", "m1-arm"),
+        ("GATE-GYM-04", "M1.5", "m1-5-arm"),
+        ("GATE-AGENT-01", "M1", "dry-run"),
+        ("GATE-AGENT-01", "M2", "exit"),
+        ("GATE-FIELD-02", "standing", "checkpoints-1-and-2"),
+        ("GATE-FIELD-02", "M1", "m1-checkpoint"),
+    ];
+    assert_eq!(
+        GATES.iter().filter(|g| g.arm.is_some()).count(),
+        selectors.len()
+    );
+    for row in GATES {
+        let spec = json!({"format": COMMANDS_FORMAT, "commands":[{
+            "id":format!("gate:{}", row.id), "gate":row.id, "class":row.class,
+            "rung":row.rung, "milestone":row.milestone, "argv":["cmp","a","b"]
+        }]});
+        let entries = parse_commands(spec.to_string().as_bytes()).unwrap();
+        let cmd = &entries[0];
+        let expected = selectors
+            .iter()
+            .find(|(id, milestone, _)| row.id == *id && row.milestone == *milestone)
+            .map(|(_, _, arm)| *arm);
+        assert_eq!(expected.is_some(), row.arm.is_some(), "{}", row.id);
+        assert_eq!(checked_arm(cmd, None).unwrap().as_deref(), expected);
+        for (_, _, arm) in selectors {
+            assert_eq!(
+                checked_arm(cmd, Some(arm)).is_ok(),
+                expected == Some(arm),
+                "{} {} {arm}",
+                row.id,
+                row.milestone
+            );
+        }
+    }
 }

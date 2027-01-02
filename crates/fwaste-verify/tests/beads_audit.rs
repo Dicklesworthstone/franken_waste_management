@@ -24,6 +24,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod bootstrap;
 #[path = "beads_audit/history.rs"]
 mod history;
+#[path = "beads_audit/links.rs"]
+mod links;
 #[path = "beads_audit/scenarios.rs"]
 mod scenarios;
 #[path = "beads_audit/selection.rs"]
@@ -166,7 +168,7 @@ fn trust() -> Trust {
 }
 
 /// Write a record signed with `seed` into `records/<name>/`; return its id.
-/// A record for `gate` at M0, with the class and rung the gate register gives it.
+/// A record on the requested gate's M0 or day-one row.
 fn record(
     records: &Path,
     name: &str,
@@ -188,9 +190,14 @@ fn record_at(
     seed: [u8; 32],
     (checkout, at): (&str, &str),
 ) -> String {
+    let milestone = if gate == "GATE-DATA-01" {
+        "Week 1"
+    } else {
+        "M0"
+    };
     let row = fwaste_core::gates::rows(gate)
-        .find(|g| g.milestone == "M0")
-        .unwrap_or_else(|| panic!("{gate} has no M0 row"));
+        .find(|g| g.milestone == milestone)
+        .unwrap_or_else(|| panic!("{gate} has no {milestone} row"));
     let body = json!({
         "at": at,
         "checkout": checkout,
@@ -201,7 +208,7 @@ fn record_at(
         "gate": gate,
         "inputs": [],
         "log": digest(LOG_KIND, LOG_BYTES),
-        "milestone": "M0",
+        "milestone": milestone,
         "result": result,
         "rung": row.rung,
         "runner": RUNNER,

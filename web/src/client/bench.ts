@@ -1,10 +1,11 @@
 /** Makes the offer workbench live. The build has already drawn it complete for the starting offer. */
 import { $, $$, onWidth } from "../figures/lib";
-import { big, count, curve, E124, FIELDS, offerPrice, pack, points, PRESETS, problems, profile, sweep, unpack, usd, type Frame, type Key, type Offer, type Point } from "../model";
+import { big, count, curve, E124, FIELDS, offerPrice, pack, plain, points, PRESETS, problems, profile, sweep, unpack, usd, type Frame, type Key, type Offer, type Point } from "../model";
 import { answer, quoteCommand } from "../workbench";
-import type { Card, Envelope } from "../engine";
+import { fileJSON, type Card, type Envelope } from "../engine";
 import { dial } from "./dial";
 import { load } from "./engine";
+import { timingPanel } from "./timing";
 
 const APPROVE = "Have the waste profiled and approved first, then switch this back on. A price for waste you can’t legally take isn’t worth much.";
 
@@ -17,6 +18,11 @@ export default async function bench(host: HTMLElement) {
   const live = $(root, "[data-live]");
   const refused = $(root, "[data-refused]");
   const answers = $(root, "[data-answers]");
+  const tools = $(root, ".bench-tools");
+  const response = $(root, "[data-response]");
+  const review = $(root, "[data-review]");
+  const chartTable = root.querySelector<HTMLElement>("[data-chart-table]");
+  const open = root.querySelector<HTMLAnchorElement>("[data-open]");
   let offer: Offer = (page && unpack(location.hash)) || E124;
   let last: Envelope<Card> | undefined;
 
@@ -24,8 +30,9 @@ export default async function bench(host: HTMLElement) {
   const fill = (skip?: Element | null) => {
     for (const [key, input] of inputs) {
       if (input === skip) continue;
-      const v = Number(offer[key].replace(/,/g, ""));
-      input.value = key === "tons" && Number.isFinite(v) ? count(v, 6) : offer[key];
+      const v = plain(offer[key]);
+      input.value = key === "tons" && /^\d+(\.\d{1,6})?$/.test(v) && Number(v) <= FIELDS.tons.max
+        ? count(Number(v), 6) : offer[key];
     }
     approved.setAttribute("aria-pressed", String(offer.approved));
     const match = PRESETS.findIndex((p) => pack(p.offer) === pack(offer));
@@ -68,21 +75,44 @@ export default async function bench(host: HTMLElement) {
     spoken = window.setTimeout(() => (live.textContent = text), 900);
   };
   let spoken = 0;
+  let saved = 0;
   const update = () => {
     queued = 0;
     const found = problems(offer);
     flag(found);
     const wrong = Object.keys(found).length;
-    root.classList.toggle("stale", wrong > 0);
+    response.hidden = tools.hidden = wrong > 0;
     if (wrong) {
-      say(`${wrong === 1 ? "One number needs" : `${wrong} numbers need`} fixing before there is an answer.`);
+      const why = `${wrong === 1 ? "One number needs" : `${wrong} numbers need`} fixing before there is an answer.`;
+      root.dataset.tone = "none";
+      $(root, "[data-word]").textContent = "Check the offer";
+      $(root, "[data-why]").textContent = why;
+      $(root, "[data-json]").textContent = $(root, "[data-command]").textContent = "";
+      refused.hidden = answers.hidden = true;
+      if (chartTable) chartTable.hidden = true;
+      if (open) open.removeAttribute("href");
+      if (page) {
+        // A reload must still ask for the missing inputs, never fall back to the approved example.
+        const draft = { ...offer };
+        for (const key of Object.keys(found) as Key[]) draft[key] = "";
+        history.replaceState(null, "", pack(draft));
+      }
+      say(why);
       return;
     }
-    const e = engine.quote(profile(offer));
+    const p = profile(offer);
+    const e = engine.quote(p);
     last = e;
+    timing?.(e.result ? { profile: p, cut: e.as_of } : undefined);
+    response.inert = tools.inert = false;
+    const hash = pack(offer);
+    if (open) open.href = `/quote/${hash}`;
+    if (page) saved = window.setTimeout(() => history.replaceState(null, "", hash), 350);
     $(root, "[data-json]").textContent = JSON.stringify(e, null, 2);
     $(root, "[data-command]").textContent = quoteCommand(e.as_of);
     const c = e.result;
+    review.hidden = !c;
+    if (chartTable) chartTable.hidden = !c;
     answers.hidden = !c;
     refused.hidden = !!c;
     if (!c) {
@@ -124,16 +154,13 @@ export default async function bench(host: HTMLElement) {
   };
   let queued = 0;
   function soon() {
+    // A click in the same frame as an edit must never save the previous quote.
+    last = undefined;
+    timing?.();
+    response.inert = tools.inert = true;
+    clearTimeout(saved);
     queued ||= requestAnimationFrame(update);
-    const hash = pack(offer);
-    const open = root.querySelector<HTMLAnchorElement>("[data-open]");
-    if (open) open.href = `/quote/${hash}`;
-    if (page) {
-      clearTimeout(saved);
-      saved = window.setTimeout(() => history.replaceState(null, "", hash), 350);
-    }
   }
-  let saved = 0;
 
   $(root, "form").addEventListener("submit", (event) => event.preventDefault());
   for (const [key, input] of inputs) {
@@ -145,7 +172,7 @@ export default async function bench(host: HTMLElement) {
     // Up and down nudge a number, as they do in a spreadsheet.
     input.addEventListener("keydown", (event) => {
       const way = event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
-      const v = Number(input.value.replace(/,/g, ""));
+      const v = Number(plain(input.value));
       if (!way || !Number.isFinite(v)) return;
       event.preventDefault();
       const f = FIELDS[key];
@@ -207,23 +234,27 @@ export default async function bench(host: HTMLElement) {
     live.textContent = text;
     setTimeout(() => (span.textContent = was), 1800);
   };
+  const download = (button: HTMLElement, name: string, body: unknown) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([fileJSON(body)], { type: "application/json" }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    flash(button, `Saved ${name}`);
+  };
+  const timing = page ? timingPanel(root, engine, download) : undefined;
   const actions: Record<string, (b: HTMLElement) => unknown> = {
     link: (b) =>
       navigator.clipboard.writeText(`${location.origin}/quote/${pack(offer)}`).then(
         () => flash(b, "Link copied"),
         () => flash(b, "Couldn’t copy"),
       ),
-    profile: (b) => {
-      if (Object.keys(problems(offer)).length) return flash(b, "Fix the numbers first");
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([`${JSON.stringify(profile(offer), null, 2)}\n`], { type: "application/json" }));
-      a.download = "my-offer.json";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-      flash(b, "Saved my-offer.json");
-    },
+    profile: (b) => download(b, "my-offer.json", profile(offer)),
+    answer: (b) => download(b, "my-quote.json", last),
   };
-  for (const b of $$(root, "[data-do]")) b.addEventListener("click", () => actions[b.dataset.do!]!(b));
+  for (const b of $$(root, "[data-do]")) b.addEventListener("click", () => {
+    if (last) actions[b.dataset.do!]!(b);
+  });
 
   if (page)
     addEventListener("hashchange", () => {
@@ -241,7 +272,6 @@ export default async function bench(host: HTMLElement) {
   });
   live.textContent = "";
   clearTimeout(spoken);
-  soon();
 }
 
 /** The only formatting in a line of advice is the emphasis around a price. */

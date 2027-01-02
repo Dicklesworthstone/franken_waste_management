@@ -8,6 +8,7 @@ from typing import NamedTuple
 
 import site_card
 from texas_source import disposal_years
+import federal_mirror
 import frs
 import ghgrp
 import lmop
@@ -238,18 +239,56 @@ def state_comparison(sites, result, swis, as_of, threshold):
     return pilot
 
 
-def challenge(hh_path, lmop_path, *, stage=None, echo=None, as_of=None, state_check=None,
-              history=False, **selection):
+class Mirror(NamedTuple):
+    store: Path
+    pages: Path
+    binary: str
+    frs_pages: Path | None = None
+
+
+def challenge(hh_path=None, lmop_path=None, *, stage=None, echo=None, as_of=None, state_check=None,
+              history=False, mirror=None, **selection):
     try:
+        recover_registry = None
         if echo is not None and as_of is not None and as_of < frs.CAPTURED:
             raise ghgrp.Refusal(253, 5, "ECHO registry evidence was not yet available",
                                 f"Omit the registry check or select a cut at or after {frs.CAPTURED}.")
-        sites, hh_cut = ghgrp.read_release(hh_path, include_parents=True, stage=stage, history=history)
-        landfills, lmop_cut = lmop.read_landfills(lmop_path, stage=stage, catalogue=True)
+        if mirror is None:
+            sites, hh_cut = ghgrp.read_release(hh_path or ghgrp.WARC, include_parents=True,
+                                               stage=stage, history=history)
+            landfills, lmop_cut = lmop.read_landfills(lmop_path or lmop.WARC, stage=stage, catalogue=True)
+        else:
+            if not as_of or hh_path or lmop_path or stage:
+                raise ValueError("national mirror requires one explicit cut and no archive or stage")
+            try:
+                if mirror.frs_pages is not None:
+                    if echo is not None:
+                        raise ValueError("choose a single registry source")
+                    recover_registry = federal_mirror.registry_reader(
+                        mirror.store, mirror.binary, as_of, mirror.pages, mirror.frs_pages)
+                receipt, records = federal_mirror.read_mirror(
+                    mirror.store, mirror.binary, as_of, mirror.pages, history=history, reuse=True)
+            except ghgrp.Refusal as exc:
+                # The native reader calls the same knowledge cut --as-known-at.
+                raise ghgrp.Refusal(exc.code, exc.status, str(exc),
+                                    exc.remedy.replace("--as-known-at", "--as-of")) from exc
+            except FileNotFoundError as exc:
+                raise ghgrp.Refusal(253, 5, "missing mirror input or page directory parent",
+                                    "Check the BD-001 store, executable and parent of --pages.") from exc
+            sites, landfills, hh_cut, lmop_cut = records
         result = investigate(sites, landfills, hh_cut, lmop_cut, as_of=as_of, **selection)
-        if echo is not None:
+        if mirror is not None:
+            # Preserve both capture times. The mirror admitted the release later.
+            result["federal_mirror"] = receipt
+            result["known_from"] = max(result["known_from"], receipt["known_from"])
+        if echo is not None or recover_registry is not None:
             # Registry IDs can be shared with a reporter outside the requested state or batch.
-            registry = frs.compare(sites, echo, stage=stage)
+            if recover_registry is None:
+                registry = frs.compare(sites, echo, stage=stage)
+            else:
+                registry_receipt, body = recover_registry()
+                registry = frs.compare(sites, None, downloaded=body)
+                registry["mirror"] = registry_receipt
             records = registry.pop("sites")
             for key, card in result["sites"].items():
                 card["registry"] = records[key]

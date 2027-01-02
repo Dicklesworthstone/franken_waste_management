@@ -16,6 +16,46 @@ use std::path::Path;
 pub(super) mod lookup;
 pub(super) mod matdb;
 
+pub(super) fn check_pin(pin: Option<&str>) -> Result<(), &'static str> {
+    if pin.is_some_and(|p| !super::is_sha256_digest(p)) {
+        return Err(
+            "--pin requires the W0 bundle digest, sha256: followed by 64 lowercase hex digits.",
+        );
+    }
+    Ok(())
+}
+
+/// Load the selected installation once. A digest carried by a follow-up
+/// action is an additional constraint on the bytes used for the answer.
+pub(super) fn load_for_read(
+    id: &str,
+    context: ReadContext<'_>,
+    pin: Option<&str>,
+) -> Result<WasteMaterialBundle, Box<Envelope>> {
+    let at = context.as_of;
+    let bundle = match crate::wastedb_cmd::load_bundle() {
+        Ok(bundle) => bundle,
+        Err(e) => {
+            let mut out = e.envelope(id, at);
+            bind_recovery(&mut out, context, false);
+            return Err(Box::new(out));
+        }
+    };
+    // An argv pin is additional to both operator pins checked by load_bundle.
+    if let Some(pin) = pin
+        && let Err(e) = bundle.verify_binding(pin, &bundle.sidecar_root_digest)
+    {
+        let mut out = e.envelope(id, at);
+        let next = NextAction::human(
+            "Restore the reviewed W0 bundle and sidecar matching --pin. Check the installation pins with the release owner before retrying.",
+        );
+        out.refusals[0].next = next.clone();
+        out.next_actions = vec![next];
+        return Err(Box::new(out));
+    }
+    Ok(bundle)
+}
+
 macro_rules! pack {
     ($name:literal) => {
         (

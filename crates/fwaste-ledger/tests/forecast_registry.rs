@@ -9,10 +9,13 @@ use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::forecast_registry::{
     AnchorRef, Audience, CategoryProbability, Distribution, ForecastRecord, Outcome, Purpose,
     QuantilePoint, ResolutionRecord, ScoringRule, Vintage, VintageRule, WitnessStrength,
-    check_prospective_claim, known_at, register, resolve, store_sample,
+    check_prospective_claim, known_at, register, registration_retry, resolution_retry, resolve,
+    store_sample,
 };
 use fwaste_ledger::journal;
-use fwaste_ledger::{EffectKind, Intent, LedgerError, OccurrenceId, StateRoot, Writer};
+use fwaste_ledger::{
+    EffectKind, Fault, Intent, LedgerError, OccurrenceId, Stage, StateRoot, Writer,
+};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
 use fwaste_wire::envelope::{ExitCode, NextActionKind, World};
 use fwaste_wire::exact::Decimal;
@@ -866,6 +869,220 @@ fn malformed_records_are_rejected_before_anything_is_written() {
         b"malformed",
         &[],
     );
+}
+
+// A worker can lose the caller on either side of its final journal sync.
+// An independent reader must never acknowledge a partial row or take a lease.
+#[test]
+fn the_first_durable_forecast_is_the_only_witness_after_restart() {
+    let rec = ForecastRecord {
+        dist: Distribution::Quantiles {
+            points: vec![QuantilePoint {
+                level: dec("0.5"),
+                value: dec("9007199254740993.01"),
+            }],
+        },
+        ..february()
+    };
+    for stage in [
+        Stage::CommitPartial,
+        Stage::CommitWritten,
+        Stage::CommitDurable,
+    ] {
+        let (mut writer, dir) = open("restart");
+        let read = || registration_retry(&dir, occ(1), World::Sim, &rec).unwrap();
+        assert_eq!(read(), None);
+        writer.arm_fault(Fault::Crash(stage));
+        assert!(matches!(
+            register(&mut writer, occ(1), World::Sim, &rec, at(1)),
+            Err(LedgerError::Crashed(at)) if at == stage
+        ));
+        drop(writer);
+        let before = std::fs::read(dir.join(journal::JOURNAL)).unwrap();
+        let recovered = read();
+        assert_eq!(recovered.is_some(), stage.committed(), "{stage:?}");
+        assert_eq!(std::fs::read(dir.join(journal::JOURNAL)).unwrap(), before);
+
+        let (mut writer, recovery) = Writer::open(&dir, "w", at(2), 3600).unwrap();
+        assert_eq!(recovery.truncated_bytes > 0, stage == Stage::CommitPartial);
+        let reg = register(&mut writer, occ(1), World::Sim, &rec, at(3)).unwrap();
+        if let Some(prior) = recovered {
+            assert_eq!(prior, reg);
+            assert_eq!(reg.witness.tx_time, T0 + 1);
+        } else {
+            assert_eq!(reg.witness.tx_time, T0 + 3);
+        }
+        let lease = std::fs::read(dir.join(journal::LEASE)).unwrap();
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let retry = || {
+                ready.wait();
+                read().unwrap()
+            };
+            let other = scope.spawn(retry);
+            assert_eq!(retry(), reg);
+            assert_eq!(other.join().unwrap(), reg);
+        });
+        assert_eq!(std::fs::read(dir.join(journal::LEASE)).unwrap(), lease);
+        journal::verify_receipt(&dir, &reg.receipt).unwrap();
+        assert_eq!(reg.witness.seq, 0);
+        assert_eq!(writer.len(), 1);
+        assert_eq!(known_at(&dir, at(3)).unwrap()[0].record, rec);
+
+        // The original writer still has authority for a distinct admission.
+        let mut changed = rec.clone();
+        changed.model.push('2');
+        for denied in [
+            refusal(registration_retry(&dir, occ(1), World::Sim, &changed)),
+            refusal(registration_retry(&dir, occ(1), World::Shadow, &rec)),
+        ] {
+            assert_eq!(denied.code, RefCode::Ref532);
+            assert!(
+                !denied
+                    .cause
+                    .contains(&reg.receipt.key.payload.0.to_string())
+            );
+            assert!(denied.evidence.is_empty());
+        }
+        register(&mut writer, occ(2), World::Sim, &changed, at(4)).unwrap();
+        drop(writer);
+        let (mut writer, _) = Writer::open(&dir, "later", at(50 * DAY), 3600).unwrap();
+        assert_eq!(
+            register(&mut writer, occ(1), World::Sim, &rec, at(50 * DAY)).unwrap(),
+            reg
+        );
+        assert_eq!(read(), Some(reg));
+        assert_eq!(journal::records(&dir).unwrap().len(), 2);
+
+        // Damage after the matching entry still invalidates the prefix.
+        let path = dir.join(journal::JOURNAL);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let second = bytes.iter().position(|c| *c == b'\n').unwrap() + 1;
+        bytes[second] = b'!';
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            refusal(registration_retry(&dir, occ(1), World::Sim, &rec)).code,
+            RefCode::Ref531
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn a_lost_resolution_reply_retains_its_parent_and_knowledge_cut() {
+    let (mut writer, dir) = open("resolve-retry");
+    let f = register(&mut writer, occ(1), World::Sim, &february(), at(0)).unwrap();
+    drop(writer);
+    let found = known_at(&dir, at(0)).unwrap();
+    let view = &found[0];
+    let when = 50 * DAY;
+    let res = first_release(&f.forecast.to_string(), "10000.01", T0 + when);
+    let read = || resolution_retry(&dir, occ(2), view, &res).unwrap();
+    assert_eq!(read(), None);
+    let (mut writer, _) = Writer::open(&dir, "later", at(when), DAY).unwrap();
+    writer.arm_fault(Fault::Crash(Stage::CommitDurable));
+    assert!(matches!(
+        resolve(&mut writer, occ(2), World::Sim, &res, at(when + 3601)),
+        Err(LedgerError::Crashed(Stage::CommitDurable))
+    ));
+    drop(writer);
+    let lease = std::fs::read(dir.join(journal::LEASE)).unwrap();
+    let original = read().unwrap();
+    assert_eq!(read(), Some(original));
+    assert_eq!(original.seq, 1);
+    assert_eq!(std::fs::read(dir.join(journal::LEASE)).unwrap(), lease);
+    let journal = journal::records(&dir).unwrap();
+    assert_eq!(journal.len(), 2);
+    assert_eq!(journal[1].0.parents, [f.forecast]);
+    assert_eq!(journal[1].1, original.root);
+    assert_eq!(journal[1].0.key(), original.key);
+    assert_eq!(known_at(&dir, at(when + 3600)).unwrap(), found);
+    assert_eq!(
+        known_at(&dir, at(when + 3601)).unwrap()[0].resolutions[0].record,
+        res
+    );
+    let mut other = res.clone();
+    other.retrieved += 1;
+    assert_eq!(
+        refusal(resolution_retry(&dir, occ(2), view, &other)).code,
+        RefCode::Ref532
+    );
+    assert_eq!(
+        refusal(resolution_retry(&dir, occ(1), view, &res)).code,
+        RefCode::Ref532
+    );
+    assert_eq!(read(), Some(original));
+    assert_eq!(journal::records(&dir).unwrap(), journal);
+}
+
+#[test]
+fn a_retry_cannot_restore_collected_data_or_conceal_changed_bytes() {
+    for sample in [false, true] {
+        let (mut writer, dir) = open("retry-retention");
+        let mut rec = february();
+        rec.dist = store_sample(&writer, &[dec("10000"), dec("11000")]).unwrap();
+        let reg = register(&mut writer, occ(1), World::Sim, &rec, at(0)).unwrap();
+        let Distribution::Sample { digest, .. } = &rec.dist else {
+            unreachable!()
+        };
+        let target = if sample {
+            fwaste_ledger::Digest::parse(digest).unwrap()
+        } else {
+            reg.forecast.payload.0
+        };
+        let path = writer.cas().object_path(&target);
+        let retry = || registration_retry(&dir, occ(1), World::Sim, &rec);
+        let saved = std::fs::read(&path).unwrap();
+        let mut damaged = saved.clone();
+        damaged[1] ^= 1;
+        std::fs::write(&path, &damaged).unwrap();
+        assert_eq!(refusal(retry()).code, RefCode::Ref530);
+        assert_eq!(
+            refusal(register(&mut writer, occ(1), World::Sim, &rec, at(1))).code,
+            RefCode::Ref530
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), damaged);
+        std::fs::write(&path, &saved).unwrap();
+        assert_eq!(retry().unwrap(), Some(reg.clone()));
+        writer
+            .expire(&target, "test-policy", "retention period over", at(2))
+            .unwrap();
+        writer.gc().unwrap();
+        assert!(!path.exists());
+        assert_eq!(retry().unwrap(), Some(reg.clone()));
+        assert_eq!(
+            register(&mut writer, occ(1), World::Sim, &rec, at(3)).unwrap(),
+            reg
+        );
+        assert!(!path.exists());
+        assert_eq!(journal::records(&dir).unwrap().len(), 1);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+    // Float conversion would lose both adjacent hundredths here.
+    #[test]
+    fn a_new_hundredth_cannot_reuse_an_occurrence(
+        whole in 9_007_199_254_740_993_i64..9_007_199_254_840_993_i64,
+        fraction in 0_u8..99,
+    ) {
+        let (mut w, dir) = open("changed-quantity");
+        let offered = |part: u8| ForecastRecord {
+            dist: Distribution::Quantiles {
+                points: vec![QuantilePoint {level: dec("0.5"), value: dec(&format!("{whole}.{part:02}"))}],
+            },
+            ..february()
+        };
+        let rec = offered(fraction);
+        let saved = register(&mut w, occ(1), World::Sim, &rec, at(0)).unwrap();
+        let denied = refusal(registration_retry(&dir, occ(1), World::Sim, &offered(fraction+1)));
+        prop_assert_eq!(denied.code, RefCode::Ref532);
+        prop_assert!(!denied.cause.contains(&saved.forecast.payload.0.to_string()));
+        prop_assert_eq!(registration_retry(&dir, occ(1), World::Sim, &rec).unwrap(), Some(saved));
+        prop_assert_eq!(journal::records(&dir).unwrap().len(), 1);
+    }
 }
 
 proptest! {

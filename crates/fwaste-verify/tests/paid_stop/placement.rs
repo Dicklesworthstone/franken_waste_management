@@ -27,13 +27,9 @@ pub(super) fn unload(leg: &Value, number: usize, load: CustodyMass) -> (Value, V
     let reading = &leg["ticket"];
     let scale = TicketScaleClass::CertifiedStatic;
     let tare = TicketTareSource::Weighed;
-    let at = |key: &str| {
-        TxTime::from_unix_seconds(
-            day().days_since_epoch() * 86_400 + leg[key].as_i64().unwrap() * 60,
-        )
-    };
-    let weighed = at("arrival");
-    let placed = at("finish");
+    let at = |minute| TxTime::from_unix_seconds(day().days_since_epoch() * 86_400 + minute * 60);
+    let weighed = at(leg["arrival"].as_i64().unwrap() + leg["wait"].as_i64().unwrap());
+    let placed = at(leg["finish"].as_i64().unwrap());
     let ticket = ScaleTicket {
         id: format!("ticket-{number}"),
         site_id: site(),
@@ -127,7 +123,7 @@ pub(super) fn unload(leg: &Value, number: usize, load: CustodyMass) -> (Value, V
     )
 }
 
-pub(super) fn census(path: &Path, case: &str, route: usize) -> Value {
+pub(super) fn census(path: &Path, case: &str, route: usize, fee: Option<u64>) -> Value {
     let (cas, retention) = (Cas::at(path), Retention::load(path).unwrap());
     let records = journal::records(path).unwrap();
     let mut tickets: Vec<ScaleTicket> = vec![];
@@ -148,7 +144,7 @@ pub(super) fn census(path: &Path, case: &str, route: usize) -> Value {
         match body.kind {
             EffectKind::ServiceEvent => {
                 assert_eq!(previous["stop"], "lift");
-                assert_eq!(value, json!({"stop":"lift","fee_usd":38}));
+                assert_eq!(value, json!({"stop":"lift","fee_usd":fee.unwrap()}));
                 services += 1;
             }
             EffectKind::CustodyMove if value.get("unload").is_some() => {
@@ -177,6 +173,7 @@ pub(super) fn census(path: &Path, case: &str, route: usize) -> Value {
     assert_eq!(report.waste_only, pickups);
     assert_eq!(report.placed.cohort_year_total_ug, pickups.ug());
     assert!(services <= 1);
+    assert_eq!(services, usize::from(fee.is_some()));
     let loads: Vec<_> = report.entries.iter().map(|e| e.amount.ug()).collect();
     json!({"case":case,"route":route,"placed_ug":report.waste_only.ug(),
            "loads_ug":loads,"debits":debits.len(),"services":services,"entries":records.len()})

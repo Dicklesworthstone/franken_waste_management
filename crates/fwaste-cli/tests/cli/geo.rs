@@ -54,6 +54,88 @@ fn altered(name: &str, rework: bool, change: impl Fn(&mut Value)) -> (super::Scr
 const PATHS: [&str; 4] = ["market", "paths", "--origin", "cell-17"];
 
 #[test]
+fn the_installed_pilot_distinguishes_first_import_from_damaged_evidence() {
+    let travel = std::fs::read(FILE).unwrap();
+    let survey = include_bytes!("../../../../tests/e2e/bd-039/loads.json");
+    let commands: [&[&str]; 7] = [
+        &["geo", "snapshot", "list"],
+        &["geo", "snapshot", "show", "roads-2026-06"],
+        &["geo", "time", "--from", "cell-17", "--to", "north-landfill"],
+        &PATHS,
+        &["market", "catchment", "show", "south-landfill", "--paths"],
+        &["airspace", "status", "--def", "net_apparent"],
+        &["airspace", "auf", "--def", "net_apparent"],
+    ];
+    for (i, words) in commands.iter().enumerate() {
+        let (option, bytes, cut) = if words[0] == "airspace" {
+            ("--survey", survey.as_slice(), "2026-01-03T10:00:00Z")
+        } else {
+            ("--network", travel.as_slice(), "2026-07-01T00:00:00Z")
+        };
+        let operator = fresh("operator");
+        let recipient = fresh("recipient");
+        let name = "local inputs.json";
+        let pin = digest(bytes);
+        let run = |root: &std::path::Path, action: &[&str], tag: &str, expected: i32| {
+            let (exit, env) = super::checked_in(
+                "GATE-SURF-01",
+                "BD-039",
+                &format!("pilot-{i}-{tag}"),
+                action,
+                Some(root),
+            );
+            assert_eq!(exit, expected, "{i} {tag}: {}", why(&env));
+            if exit != 0 {
+                assert!(env.result.is_none());
+                assert_eq!(env.refusals[0].next, env.next_actions[0]);
+                assert!(cmd_argvs(&env).is_empty());
+            }
+            env
+        };
+        let mut args = words.to_vec();
+        args.extend([option, name, "--pin", &pin, "--as-of", cut, "--plan"]);
+        std::fs::write(operator.0.join(name), bytes).unwrap();
+        let plan = run(&operator.0, &args, "plan", 0);
+        let actions = cmd_argvs(&plan);
+        assert_eq!(actions.len(), 1);
+        let argv = argv_of(&actions[0]);
+        assert!(argv.contains(&name) && argv.contains(&pin.as_str()));
+        assert!(!argv.contains(&"--plan"));
+        let original = run(&operator.0, &argv, "read", 0);
+        let dest = recipient.0.join(name);
+        for (phase, request) in [("review", args.as_slice()), ("reopen", argv.as_slice())] {
+            let missing = run(&recipient.0, request, phase, 5);
+            assert_eq!(missing.refusals[0].code, "FWASTE-REF-253");
+            assert!(why(&missing).contains(option) && why(&missing).contains("--pin"));
+            assert!(!dest.exists());
+        }
+        let wrong: Vec<_> = argv
+            .iter()
+            .map(|&s| if s == pin { "bad-pin" } else { s })
+            .collect();
+        let refused = run(&recipient.0, &wrong, "bad-pin", 8);
+        assert_eq!(refused.refusals[0].code, "FWASTE-REF-530");
+        #[cfg(unix)]
+        {
+            let guest = fresh("linked");
+            std::os::unix::fs::symlink(operator.0.join(name), guest.0.join(name)).unwrap();
+            let refused = run(&guest.0, &argv, "link", 8);
+            assert_eq!(refused.refusals[0].code, "FWASTE-REF-530");
+        }
+        std::fs::write(&dest, [bytes, b"\n"].concat()).unwrap();
+        let failed = run(&recipient.0, &argv, "changed", 8);
+        assert_eq!(failed.refusals[0].code, "FWASTE-REF-530");
+        std::fs::write(&dest, bytes).unwrap();
+        let copy = run(&recipient.0, &argv, "restored", 0);
+        assert_eq!(
+            serde_json::to_value(copy).unwrap(),
+            serde_json::to_value(original).unwrap()
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn roads_and_priced_paths_have_separate_observation_dates() {
     let list = ["geo", "snapshot", "list"];
     let show = ["geo", "snapshot", "show", "roads-2026-06"];
@@ -358,6 +440,138 @@ fn a_one_way_road_changes_only_the_path_that_used_it() {
     assert_eq!(report["paths"][0]["stopped_by"], gap);
     assert_eq!(standing("north-landfill", &one_way), "unreachable");
     assert_eq!(standing("south-landfill", &one_way), "dominated");
+}
+
+const NORTH: [&str; 5] = ["market", "catchment", "show", "north-landfill", "--paths"];
+
+fn refused_read_and_preview(args: &[&str], network: &[String], exit: i32, code: &str) {
+    let actual = ask("read-unusable", args, network, exit);
+    let mut with_plan = args.to_vec();
+    with_plan.push("--plan");
+    let preview = ask("plan-unusable", &with_plan, network, exit);
+    assert!(actual.result.is_none() && preview.result.is_none());
+    assert_eq!(actual.refusals, preview.refusals);
+    assert_eq!(actual.refusals.len(), 1);
+    assert_eq!(actual.refusals[0].code, code);
+    assert_eq!(actual.refusals[0].next, actual.next_actions[0]);
+    assert_eq!(actual.next_actions, preview.next_actions);
+}
+
+#[test]
+fn capacity_removes_a_price_from_both_sides_of_the_comparison() {
+    let (_d, full) = altered("full", false, |v| {
+        v["path_set"]["paths"][0]["st_per_day"] = json!("0.000");
+    });
+    let paths = ask("full-prices", &PATHS, &full, 0).result.unwrap();
+    let first = &paths["paths"][0];
+    assert_eq!(first["stopped_by"], json!(["zero_capacity"]));
+    assert_eq!(first["assumes"]["st_per_day"], "0.000");
+    assert_eq!(first["usable"], false);
+    assert!(first["usd_per_st"].is_null());
+    let north = ask("full-north", &NORTH, &full, 0).result.unwrap();
+    assert_eq!(&north["paths"][0], first);
+    assert_eq!(north["catchment"]["origins"][0]["standing"], "unreachable");
+    let south = ask(
+        "full-south",
+        &["market", "catchment", "show", "south-landfill"],
+        &full,
+        0,
+    )
+    .result
+    .unwrap();
+    let row = &south["catchment"]["origins"][0];
+    assert_eq!(row["standing"], "dominated");
+    assert_eq!(row["others_usd_per_st"], json!({}));
+    assert_eq!(row["usd_per_st"], usd("45.88", "57.39"));
+
+    let (_d, alternative) = altered("spare-transfer", false, |v| {
+        v["path_set"]["paths"][0]["st_per_day"] = json!("0");
+        v["path_set"]["paths"][1]["law"][0]["allows"] = json!(true);
+    });
+    let answer = ask("spare", &NORTH, &alternative, 0).result.unwrap();
+    let row = &answer["catchment"]["origins"][0];
+    assert_eq!(row["standing"], "lost");
+    assert_eq!(row["usd_per_st"], usd("60.24", "69.14"));
+    assert_eq!(
+        row["others_usd_per_st"]["south-landfill"],
+        usd("45.88", "57.39")
+    );
+    assert_eq!(row["basis"]["service"], "collected waste, any weekday");
+    let drive = ["geo", "time", "--from", "cell-17", "--to", "north-landfill"];
+    let time = ask("loaded", &drive, &alternative, 0).result.unwrap();
+    assert_eq!(time["paths"][0]["minutes"], usd("30.00", "39.00"));
+}
+
+#[test]
+fn missing_limit_or_small_positive_flow_is_not_a_recorded_closure() {
+    let initial = costs(&flags());
+    for limit in [Value::Null, json!("0.000000001")] {
+        let (_d, road) = altered("flow", false, |v| {
+            v["path_set"]["paths"][0]["st_per_day"] = limit.clone();
+        });
+        assert_eq!(costs(&road), initial);
+        assert_eq!(standing("north-landfill", &road), "contested");
+    }
+}
+
+#[test]
+fn compare_only_equivalent_services_for_the_same_origin() {
+    let (_d, different) = altered("different", false, |v| {
+        v["path_set"]["paths"][2]["service"] = json!("clean fill only");
+    });
+    assert_eq!(costs(&different), costs(&flags()));
+    refused_read_and_preview(&NORTH, &different, 3, "FWASTE-REF-210");
+
+    let (_d, second) = altered("two-origins", true, |v| {
+        let s = &mut v["snapshots"][0];
+        s["places"]["cell-25"] = json!("origin");
+        s["places"]["cell-26"] = json!("origin");
+        for (idx, key) in [(0, "from"), (1, "to")] {
+            let mut leg = s["legs"][idx].clone();
+            leg[key] = json!("cell-25");
+            s["legs"].as_array_mut().unwrap().push(leg);
+        }
+        let paths = v["path_set"]["paths"].as_array_mut().unwrap();
+        paths[1]["service"] = json!("blocked service");
+        let mut another = paths[0].clone();
+        another["id"] = json!("second");
+        another["service"] = json!("clean fill only");
+        another["stages"][0]["out"][0] = json!("cell-25");
+        another["stages"][0]["back"][2] = json!("cell-25");
+        paths.push(another);
+    });
+    let r = ask("distinct-origins", &NORTH, &second, 0).result.unwrap();
+    let rows = r["catchment"]["origins"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["standing"], "contested");
+    assert_eq!(rows[1]["standing"], "dominated");
+    assert_eq!(rows[1]["basis"]["service"], "clean fill only");
+    assert_eq!(rows[2]["origin"], "cell-26");
+    assert_eq!(rows[2]["standing"], "unreachable");
+    assert!(rows[2]["usd_per_st"].is_null());
+    assert!(rows[2]["basis"]["service"].is_null());
+}
+
+#[test]
+fn invalid_road_and_haul_inputs_cannot_support_a_price() {
+    for change in [
+        ("/snapshots/0/legs/0/miles", "-70"),
+        ("/snapshots/0/legs/1/minutes/0", "-1"),
+        ("/snapshots/0/clock", " "),
+        ("/snapshots/0/places/east-transfer", "junction"),
+        ("/path_set/paths/1/kind", "barge"),
+        ("/path_set/paths/2/kind", "transfer_rail"),
+        ("/path_set/paths/0/st_per_day", "-0.1"),
+        ("/path_set/paths/0/st_per_day", "unknown"),
+        ("/path_set/paths/0/law/0/source", " "),
+        ("/path_set/paths/0/service", ""),
+    ] {
+        let (_d, invalid) = altered("bad-value", true, |v| {
+            *v.pointer_mut(change.0).unwrap() = json!(change.1);
+        });
+        refused_read_and_preview(&PATHS, &invalid, 4, "FWASTE-REF-254");
+        refused_read_and_preview(&NORTH, &invalid, 4, "FWASTE-REF-254");
+    }
 }
 
 #[test]

@@ -82,6 +82,61 @@ class Search(unittest.TestCase):
         sc.california_support(pair, activities)
         self.assertEqual(pair["hh"]["swis_activity_rows"]["unknown"], [2, 3, 4, 5])
 
+    def test_multiple_echo_joins_reuse_state_evidence_without_changing_the_original_card(self):
+        def link(ident, old):
+            return dict(hh=dict(frs_id=old), echo=dict(frs_id=ident))
+
+        cards = {"tx": dict(state="TX", registry=link("a", "a"), grade="B", capacity_t="12"),
+                 "ca": dict(state="CA", registry=link("c", "c"), excluded_for=["age"])}
+        result = dict(sites=cards, known_from=sc.frs.CAPTURED)
+        stamps = ["2026-12-10T01:00:00Z", "2026-12-20T01:00:00Z", "2026-12-30T01:00:00Z"]
+        later = dict(tx=link("b", "a"), ca=link("d", "c"), unselected=link("d", "d"))
+        returned = dict(tx=link("a", "a"), ca=link("d", "c"))
+        releases = [(dict(known_from=stamp), rows)
+                    for stamp, rows in zip(stamps, (later, later, returned), strict=True)]
+        sc.attach_registry_history(result, releases, stamps[-1])
+        for registry in sc.registries(result, "tx"):
+            sc.texas_support(registry, [dict(frs_id="a", pgm_sys_acrnm="TX-TCEQ ACR", pgm_sys_id="RN1")],
+                             [dict(rn="RN1", permit="P")])
+        for registry in sc.registries(result, "ca"):
+            sc.california_support(registry, [dict(row=2, frs_id="c", act_status="Active"),
+                                             dict(row=4, frs_id="d", act_status="Closing")])
+        sc.review_registries(result)
+        self.assertEqual(result["known_from"], stamps[-1])
+        self.assertEqual(result["registry_review"], {})
+        first, again, last = result["registry_history"]
+        self.assertEqual(set(first["sites"]), {"ca", "tx"})
+        self.assertNotIn("unselected", json.dumps(result))
+        self.assertNotIn("tx_permit_links", later["tx"]["echo"])
+        self.assertEqual(first["previous_known_from"], sc.frs.CAPTURED)
+        self.assertEqual(first["newly_flagged"], ["ca", "tx"])
+        self.assertEqual(first["registry_review"]["tx"], dict(reason="check_echo_permits", permits=["P"]))
+        self.assertEqual(first["registry_review"]["ca"],
+                         dict(reason="different_swis_support", hh_only=[2], echo_only=[4]))
+        self.assertIsNot(first["sites"]["ca"]["registry"]["hh"], again["sites"]["ca"]["registry"]["hh"])
+        self.assertEqual(again["sites"], first["sites"])
+        self.assertEqual(again["newly_flagged"], [])
+        self.assertEqual(again["changed_ids"], [])
+        self.assertEqual(last["no_longer_flagged"], ["tx"])
+        self.assertEqual(last["changed_ids"], ["tx"])
+        self.assertEqual(last["previous_known_from"], stamps[1])
+        self.assertEqual(cards["tx"]["registry"]["echo"]["frs_id"], "a")
+        self.assertEqual((cards["tx"]["grade"], cards["tx"]["capacity_t"]), ("B", "12"))
+        self.assertEqual(cards["ca"]["excluded_for"], ["age"])
+
+    def test_unavailable_release_does_not_leave_a_partial_history(self):
+        row = dict(hh=dict(frs_id="a"), echo=dict(frs_id="a"))
+        first = (dict(known_from="2026-12-03T00:00:00Z"), {"tx": row})
+        second = (dict(known_from="2026-12-04T00:00:00Z"), {"tx": row})
+        for later, cut, code in ((first, second[0]["known_from"], 208), (second, first[0]["known_from"], 253)):
+            report = dict(sites={"tx": dict(state="TX", registry=row)}, known_from=sc.frs.CAPTURED)
+            with self.assertRaises(sc.Refusal) as caught:
+                sc.attach_registry_history(report, [first, later], cut)
+            self.assertEqual(caught.exception.code, code)
+            self.assertTrue(caught.exception.remedy)
+            self.assertNotIn("registry_history", report)
+            self.assertEqual(report["known_from"], sc.frs.CAPTURED)
+
     def test_registry_cut_before_archive_never_reads_future_member(self):
         key = "1000090"
         site = dict(self.sites[key], pages=[dict(captured_at="2026-12-01T05:43:00Z")], parent_source={})
@@ -224,6 +279,15 @@ class Boundary(unittest.TestCase):
                                   capture_output=True, text=True, check=False, timeout=10)
 
         by_id = ["site", "--facility-id", "1000046"]
+        observation = ["--echo-observation", here.parent, "a" * 64]
+        time = ["--as-of", sc.frs.CAPTURED]
+        for args in ([*by_id, *time], [*by_id, "--check-frs"],
+                     ["national", "--state", "TX", "--check-frs", *time]):
+            self.assertEqual(cli(*args, *observation).returncode, 2)
+        absent = cli(*by_id, "--check-frs", *time, *observation)
+        self.assertEqual(absent.returncode, 5)
+        self.assertNotIn(str(here.parent), absent.stdout + absent.stderr)
+        self.assertEqual(self.envelope(absent.stdout)["refusals"][0]["code"], "FWASTE-REF-253")
         for args in (["site"], ["site", "--name", " "], ["site", "--facility-id", "1e00006"],
                      [*by_id, "--name", "x"], [*by_id, "--facility-id", "1000046"], ["texas", "--point"],
                      ["texas-source", "--threshold-st", "5"], [*by_id, "--as-of", "2026-12-01"],

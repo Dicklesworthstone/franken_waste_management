@@ -9,7 +9,9 @@ use crate::examples::NETWORK;
 use crate::grammar::Call;
 use crate::run::{ReadContext, envelope, repeat_action, usage};
 use fwaste_core::airspace::Span;
-use fwaste_core::geo::{Haul, Law, Leg, PathKind, Stage, Standing, along, drive, least, standing};
+use fwaste_core::geo::{
+    Delivery, Haul, Law, Leg, PathKind, Stage, Standing, along, drive, least, standing,
+};
 use fwaste_core::money::PriceBasis;
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::refusal::{RefCode, Refusal};
@@ -137,6 +139,120 @@ fn printed(s: Span, places: u8) -> CoreResult<Value> {
     Ok(json!({"lo": lo.to_string(), "hi": hi.to_string()}))
 }
 
+fn quarantined(why: impl Into<String>) -> CoreError {
+    Refusal::new(RefCode::Ref254, why).into()
+}
+
+impl Snapshot {
+    fn check_basis(&self) -> CoreResult<()> {
+        if [
+            &self.id,
+            &self.source,
+            &self.license,
+            &self.vehicle,
+            &self.clock,
+        ]
+        .iter()
+        .any(|v| v.trim().is_empty())
+            || self.places.keys().any(|id| id.trim().is_empty())
+        {
+            return Err(quarantined(
+                "The road snapshot needs a named source, license, vehicle, clock and identifiers.",
+            ));
+        }
+        for leg in &self.legs {
+            if !number(&leg.miles).is_ok_and(|v| !v.is_negative())
+                || positive(&leg.minutes).is_err()
+            {
+                return Err(quarantined(format!(
+                    "The {} to {} leg needs nonnegative miles and an ordered, nonnegative range of minutes.",
+                    leg.from, leg.to
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// A missing road is a path constraint. A place assigned the wrong
+    /// role is a different error: the export cannot support this itinerary.
+    fn check_path(&self, haul: &Haul) -> CoreResult<()> {
+        let mut handoffs = Vec::new();
+        for (index, stage) in haul.stages.iter().enumerate() {
+            if stage
+                .out
+                .iter()
+                .chain(&stage.back)
+                .any(|id| !self.places.contains_key(id))
+            {
+                return Err(quarantined(format!(
+                    "Path {:?} refers to an unlisted place.",
+                    haul.id
+                )));
+            }
+            if index > 0 {
+                let role = self.places[&stage.out[0]];
+                if !matches!(role, Place::Transfer | Place::Railhead | Place::Dock) {
+                    return Err(quarantined(format!(
+                        "Path {:?} changes vehicles at a place without a transfer facility.",
+                        haul.id
+                    )));
+                }
+                handoffs.push(role);
+            }
+        }
+        let matches_kind = match haul.kind {
+            PathKind::DirectHaul => handoffs.is_empty(),
+            PathKind::TransferLongHaul => handoffs.iter().all(|role| *role == Place::Transfer),
+            PathKind::TransferRail => handoffs.contains(&Place::Railhead),
+            PathKind::Barge => handoffs.contains(&Place::Dock),
+        };
+        if !matches_kind {
+            return Err(quarantined(format!(
+                "Path {:?} lacks the facilities for its recorded mode.",
+                haul.id
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl FiledPath {
+    fn quote(&self, haul: &Haul, legs: &[Leg]) -> CoreResult<Delivery> {
+        if self.service.trim().is_empty()
+            || self.law.iter().any(|rule| rule.source.trim().is_empty())
+        {
+            return Err(quarantined(format!(
+                "Path {:?} needs its service and a source for every law tag.",
+                self.id
+            )));
+        }
+        let daily = self
+            .st_per_day
+            .as_deref()
+            .map(|value| {
+                number(value)
+                    .ok()
+                    .filter(|limit| !limit.is_negative())
+                    .ok_or_else(|| {
+                        quarantined(format!(
+                            "Path {:?} needs a nonnegative decimal st_per_day or an absent limit.",
+                            self.id
+                        ))
+                    })
+            })
+            .transpose()?;
+        haul.quote(legs, daily)
+    }
+}
+
+/// Only compare alternatives for the same service at a given origin.
+/// Stopped paths cannot establish the service basis or a price.
+#[derive(Default)]
+struct OriginCosts<'a> {
+    service: Option<&'a str>,
+    costs: BTreeMap<&'a str, Vec<Span>>,
+}
+
 impl File {
     /// Even loaded minutes depend on the recorded path, not just the road legs.
     /// Snapshots have already been restricted to those visible on this UTC date.
@@ -160,6 +276,7 @@ impl File {
             return invalid("two of its snapshots share an id".into());
         }
         for s in &self.snapshots {
+            s.check_basis()?;
             let mut ways = BTreeSet::new();
             for l in &s.legs {
                 if !s.places.contains_key(&l.from) || !s.places.contains_key(&l.to) {
@@ -229,6 +346,7 @@ impl File {
                     law: p.law.clone(),
                 };
                 haul.check()?;
+                snapshot.check_path(&haul)?;
                 let stops = haul.stops();
                 let ends =
                     [stops.first(), stops.last()].map(|s| s.and_then(|s| snapshot.places.get(s)));
@@ -323,20 +441,19 @@ impl Joined<'_> {
         Ok(claim)
     }
 
-    fn cost(&self, haul: &Haul, filed: &FiledPath) -> CoreResult<Value> {
+    fn cost(&self, haul: &Haul, filed: &FiledPath, quote: &Delivery) -> CoreResult<Value> {
         let set = &self.file.path_set;
         let mut claim = self.claim(
             "delivered_cost",
             json!({"money": "USD", "mass": "as_received", "prices": set.price_basis, "priced_on": set.priced_on,
                 "counts": "driving out and back, and every charge on the way"}),
         );
-        let stopped = haul.stopped_by(&self.legs);
         claim["path"] = json!(haul.id);
         claim["kind"] = json!(haul.kind);
         claim["stops"] = json!(haul.stops());
-        claim["usable"] = json!(stopped.is_empty());
-        claim["stopped_by"] = json!(stopped);
-        claim["usd_per_st"] = match haul.delivered(&self.legs)? {
+        claim["usable"] = json!(quote.cost().is_some());
+        claim["stopped_by"] = json!(quote.stops());
+        claim["usd_per_st"] = match quote.cost() {
             Some(cost) => printed(cost, 2)?,
             None => Value::Null,
         };
@@ -348,13 +465,13 @@ impl Joined<'_> {
     }
 
     /// One origin's standing with a node: its least cost against each other node's.
-    fn origin(&self, origin: &str, node: &str) -> CoreResult<(Standing, Value)> {
-        let mut costs: BTreeMap<String, Vec<Span>> = BTreeMap::new();
-        for (haul, _) in self.between(Some(origin), None) {
-            if let (Some(cost), Some(to)) = (haul.delivered(&self.legs)?, haul.stops().pop()) {
-                costs.entry(to).or_default().push(cost);
-            }
-        }
+    fn origin(
+        &self,
+        origin: &str,
+        node: &str,
+        choices: OriginCosts<'_>,
+    ) -> CoreResult<(Standing, Value)> {
+        let OriginCosts { service, mut costs } = choices;
         let ours = least(&costs.remove(node).unwrap_or_default())?;
         let mut rivals = BTreeMap::new();
         for (id, c) in &costs {
@@ -368,7 +485,7 @@ impl Joined<'_> {
             .map(|(id, r)| Ok((id.to_string(), printed(*r, 2)?)));
         let mut claim = self.claim(
             "delivered_cost",
-            json!({"money": "USD", "mass": "as_received", "prices": self.file.path_set.price_basis}),
+            json!({"money": "USD", "mass": "as_received", "prices": self.file.path_set.price_basis, "service": service}),
         );
         claim["origin"] = json!(origin);
         claim["standing"] = json!(stands);
@@ -380,16 +497,43 @@ impl Joined<'_> {
         Ok((stands, claim))
     }
 
-    fn catchment(&self, node: &str) -> CoreResult<Value> {
+    fn catchment(&self, node: &str, report: &mut Value, show_paths: bool) -> CoreResult<()> {
         self.known(node, Place::Landfill)?;
-        let origins: BTreeSet<String> = self
-            .hauls
+        let mut options: BTreeMap<_, _> = self
+            .snapshot
+            .places
             .iter()
-            .filter_map(|(h, _)| h.stops().into_iter().next())
+            .filter(|(_, role)| **role == Place::Origin)
+            .map(|(name, _)| (name.as_str(), OriginCosts::default()))
             .collect();
+        let mut paths = Vec::new();
+        for (haul, filed) in &self.hauls {
+            // File::join checked both endpoints and the continuity of all stages.
+            let start = haul.stages.first().and_then(|s| s.out.first());
+            let end = haul.stages.last().and_then(|s| s.out.last());
+            let (Some(origin), Some(to)) = (start, end) else {
+                return invalid("a path has no endpoints".into());
+            };
+            let quote = filed.quote(haul, &self.legs)?;
+            if let Some(cost) = quote.cost() {
+                let row = options.entry(origin.as_str()).or_default();
+                if row.service.is_some_and(|service| service != filed.service) {
+                    return Err(Refusal::new(
+                        RefCode::Ref210,
+                        format!("The priced paths from {origin:?} lack a common service basis."),
+                    )
+                    .into());
+                }
+                row.service = Some(&filed.service);
+                row.costs.entry(to).or_default().push(cost);
+            }
+            if show_paths && to == node {
+                paths.push(self.cost(haul, filed, &quote)?);
+            }
+        }
         let (mut dominated, mut contested, mut rows) = (Vec::new(), Vec::new(), Vec::new());
-        for origin in origins {
-            let (stands, claim) = self.origin(&origin, node)?;
+        for (origin, choices) in options {
+            let (stands, claim) = self.origin(origin, node, choices)?;
             rows.push(claim);
             match stands {
                 Standing::Dominated => dominated.push(origin),
@@ -397,11 +541,13 @@ impl Joined<'_> {
                 Standing::Lost | Standing::Unreachable => {}
             }
         }
-        Ok(
-            json!({"node": node, "path_set": self.file.path_set.id, "price_basis": self.file.path_set.price_basis,
+        report["catchment"] = json!({"node": node, "path_set": self.file.path_set.id, "price_basis": self.file.path_set.price_basis,
             "legal_market": false, "dominated_origins": dominated, "contested_origins": contested,
-            "origins": rows}),
-        )
+            "origins": rows});
+        if show_paths {
+            report["paths"] = Value::Array(paths);
+        }
+        Ok(())
     }
 }
 
@@ -457,19 +603,17 @@ fn answer(call: &Call, file: &File, pin: &str, day: Date) -> CoreResult<Value> {
             let hauls = joined.between(Some(origin), None);
             report["snapshot"] = head(joined.snapshot)?;
             report["origin"] = json!(origin);
-            let rows = hauls.iter().map(|(h, f)| joined.cost(h, f));
+            let rows = hauls.iter().map(|(h, f)| {
+                let quote = f.quote(h, &joined.legs)?;
+                joined.cost(h, f, &quote)
+            });
             report["paths"] = Value::Array(rows.collect::<CoreResult<Vec<Value>>>()?);
         }
         _ => {
             let joined = file.join(pin, day)?;
             let node = call.args.first().map_or("", String::as_str);
             report["snapshot"] = head(joined.snapshot)?;
-            report["catchment"] = joined.catchment(node)?;
-            if call.has("--paths") {
-                let hauls = joined.between(None, Some(node));
-                let rows = hauls.iter().map(|(h, f)| joined.cost(h, f));
-                report["paths"] = Value::Array(rows.collect::<CoreResult<Vec<Value>>>()?);
-            }
+            joined.catchment(node, &mut report, call.has("--paths"))?;
         }
     }
     if !matches!(call.verb.id, "geo.snapshot.list" | "geo.snapshot.show") {
@@ -576,16 +720,25 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
     let Ok(day) = Date::parse(as_of.get(..10).unwrap_or_default()) else {
         return bad("Supply a UTC observation time between years 0001 and 9999.".into());
     };
-    let Some(bytes) = NETWORK.read(path, pin) else {
-        let why = "The travel file is missing or is not the one the pin names.";
-        return refused(
-            verb,
-            as_of,
-            &Refusal::new(RefCode::Ref530, why),
-            NextAction::human(
-                "Restore the reviewed travel file and compare its SHA-256 with the original pin before retrying.",
-            ),
-        );
+    let bytes = match NETWORK.required(path, pin) {
+        Ok(bytes) => bytes,
+        Err(RefCode::Ref253) => {
+            return crate::examples::missing_release(
+                verb,
+                as_of,
+                "Import the approved travel file at --network and retry with the original --pin.",
+            );
+        }
+        Err(code) => {
+            return refused(
+                verb,
+                as_of,
+                &Refusal::new(code, "The travel file cannot be verified against its pin."),
+                NextAction::human(
+                    "Restore the reviewed travel file and compare its SHA-256 with the original pin before retrying.",
+                ),
+            );
+        }
     };
     let mut file: File = match from_strict_json(&bytes) {
         Ok(file) => file,
@@ -615,6 +768,12 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         }
         Err(CoreError::Refused(refusal)) => {
             let remedy = match refusal.code {
+                RefCode::Ref254 => NextAction::human(
+                    "Correct the recorded travel inputs, recompute the paths on that snapshot and verify a new export pin.",
+                ),
+                RefCode::Ref210 => NextAction::human(
+                    "Inspect market paths for this origin. Compare only paths for the same service in a newly pinned export.",
+                ),
                 RefCode::Ref253 if file.snapshots.is_empty() => NextAction::human(
                     "Obtain a reviewed travel snapshot available by the requested cut and its original pin.",
                 ),

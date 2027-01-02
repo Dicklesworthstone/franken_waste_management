@@ -11,6 +11,9 @@
 //!   the §57.12 matrix. Their execution belongs to tests/e2e/bd-024.
 //! - KA-WST-80, 81 and 91 exercise separate mass and carbon accounts, volume billing and a synthetic ticket replay.
 //!
+//! - KA-WST-05 and 06 use the same surveyed year for the whole site and the constructed cell. Only the
+//!   display assertions round the annual volumes and the construction window.
+//!
 //! Each test prints one ADR-VER-04 step line.
 
 use fwaste_cli::special;
@@ -190,7 +193,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 19));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 38));
     let mut executable = reg
         .rows()
         .iter()
@@ -204,6 +207,24 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-01",
             "KA-WST-02",
             "KA-WST-03",
+            "KA-WST-04",
+            "KA-WST-05",
+            "KA-WST-06",
+            "KA-WST-22",
+            "KA-WST-23",
+            "KA-WST-24",
+            "KA-WST-26",
+            "KA-WST-27",
+            "KA-WST-28",
+            "KA-WST-29",
+            "KA-WST-40",
+            "KA-WST-41",
+            "KA-WST-42",
+            "KA-WST-43",
+            "KA-WST-44",
+            "KA-WST-45",
+            "KA-WST-49",
+            "KA-WST-58",
             "KA-WST-60",
             "KA-WST-61",
             "KA-WST-61b",
@@ -218,6 +239,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-76",
             "KA-WST-80",
             "KA-WST-81",
+            "KA-WST-86",
             "KA-WST-91",
             "KA-WST-92",
         ]
@@ -614,7 +636,8 @@ fn an_inconsistent_register_or_reference_is_refused_with_ref_541() {
             2,
             "undefined reference: KA-WST-66 has no revision 2",
         ),
-        ("KA-WST-04", 3, "KA-WST-04 rev 3 has no executable fixture"),
+        ("KA-WST-07", 1, "KA-WST-07 rev 1 has no executable fixture"),
+        ("KA-WST-04", 2, "KA-WST-04 rev 2 is stale: rev 3 is active"),
         ("KA-WST-01", 1, "KA-WST-01 rev 1 is stale: rev 2 is active"),
     ] {
         let r = reg.fixture(id, rev).unwrap_err();
@@ -979,8 +1002,21 @@ fn ka_wst_62() {
     step("ka_wst_62", started, log.join(" ").as_bytes(), &[]);
 }
 
+#[path = "ka_register/airspace.rs"]
+mod airspace;
+#[path = "ka_register/route.rs"]
+mod route;
+#[path = "ka_register/selection.rs"]
+mod selection;
+#[path = "../examples/ka_select/synthetic.rs"]
+mod synthetic;
+
 #[path = "ka_register/stream.rs"]
 mod stream;
+#[path = "ka_register/transfer.rs"]
+mod transfer;
+#[path = "ka_register/value.rs"]
+mod value;
 
 #[test]
 fn k5_keeps_the_full_appendix_separate_from_the_executable_subset() {
@@ -1091,10 +1127,10 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let inventory = reg.assignments_at(&root()).unwrap();
     assert_eq!(inventory["M1"]["base_numbers"], 76);
     assert_eq!(inventory["M1"]["cases"], 80);
-    assert_eq!(inventory["M1"]["declared"], 19);
+    assert_eq!(inventory["M1"]["declared"], 38);
     assert_eq!(
         inventory["M1"]["without_runner"].as_array().unwrap().len(),
-        61
+        42
     );
     assert_eq!(inventory["M1"]["without_module"], json!([]));
     assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");
@@ -1131,8 +1167,9 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     }
     assert_eq!(assigned("KA-WST-76")["revision"], 2);
     assert_eq!(assigned("KA-WST-76")["outstanding_provider"], json!(null));
+    assert_eq!(assigned("KA-WST-04")["outstanding_provider"], json!(null));
     assert_eq!(
-        assigned("KA-WST-04")["outstanding_provider"],
+        assigned("KA-WST-07")["outstanding_provider"],
         "fwaste-disposal::{airspace,cell}"
     );
     assert_eq!(assigned("KA-WST-04")["milestone_target"], "2027-05-31");

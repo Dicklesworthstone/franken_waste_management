@@ -1,23 +1,10 @@
-//! Holdout-state adapters (`Michigan EGLE` + `North Carolina DEQ`) with explicit `ADR-DATA-03`
-//! dialect fixtures and capacity-table reproduction bench (`BD-140a`, `ADR-DATA-05`, `E207`, `E208`,
-//! `E209`, `INV-P13`, boundary `FWASTE-REF-231`).
+//! Michigan and North Carolina holdout inputs (BD-140a).
 //!
-//! Key guarantees:
-//! - **Michigan EGLE (`strict_parse_mi_egle_csv` vs `parse_mi_egle_with_dialect`):**
-//!   - Strict parser fails on MI EGLE's real format quirks: `"FY2025"` fiscal-year strings, comma-formatted
-//!     gate cubic yards (`"1,450,000"`), `"N/A"`/`"Unreported"` blanks, and unconfirmed volume-basis
-//!     unit annotations (`gate_cy [U]` — Michigan FY25 reports 22.6M cubic yards with 18% imported,
-//!     14% from Canada; E209).
-//!   - Explicit MI dialect parser repairs all of those deterministically while preserving explicit `cy`
-//!     units (`volume_basis_confirmed = false` `[U]` fail-closed until verified), origin-of-waste import
-//!     shares (in-state, out-of-state US, Canada), and rejecting closure-year outliers > 2200 (`FWASTE-REF-905`).
-//! - **North Carolina DEQ (`parse_nc_deq_csv`):**
-//!   - Parses NC per-facility remaining capacity + **posted per-facility tipping fee schedules** (`E208`:
-//!     OH and NC are the only two states with public per-site posted tip schedules!).
-//! - **Holdout table bench (`reproduce_mi_capacity_table`):**
-//!   - Reproduces Michigan EGLE's own published capacity table (total landfilled volume, remaining
-//!     airspace, total import share %, Canada import share %), propagates **`FWASTE-REF-231`** unchanged
-//!     on stale snapshots, and supports bitemporal `INV-P13` reads!
+//! Keep unit-labelled Michigan volume extracts separate from the state's
+//! disposal totals in tons. The volume dialect accepts FY prefixes, grouped
+//! counts, cubic-yard suffixes and missing closure years. Its unconfirmed
+//! basis cannot establish a conversion to mass. A North Carolina gate fee
+//! is a dated posted schedule in USD per short ton, never a paid price.
 
 use crate::compile::adapters::open_twin_1_default_auf_st_per_cy;
 use crate::compile::cumulative::{
@@ -26,13 +13,76 @@ use crate::compile::cumulative::{
 };
 use crate::compile::quantity_set::{LineageClass, SetInterpretation, SetMember, SetSemantics};
 use crate::compile::{check_staleness_clock, ratio_to_decimal, tx_time_rfc3339};
-use crate::dialects::parse_delimited;
+use crate::dialects::parse_holdout_csv;
 use crate::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_core::ratio::{Ratio, Rounding};
 use fwaste_core::time::{Date, TxTime};
 use fwaste_wire::exact::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+mod capacity;
+pub use capacity::{MiCapacityRow, MiCapacityTable, parse_mi_capacity_table};
+
+fn headers(row: &[String], source: &str) -> IngestResult<BTreeMap<String, usize>> {
+    let mut names = BTreeMap::new();
+    for (index, name) in row.iter().enumerate() {
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() || names.insert(key, index).is_some() {
+            return Err(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                format!(
+                    "{source} has a blank or repeated column at position {}",
+                    index + 1
+                ),
+            )
+            .into());
+        }
+    }
+    Ok(names)
+}
+
+fn fiscal_year(raw: &str, source: &str, row: usize) -> IngestResult<u16> {
+    if raw.len() == 4
+        && raw.bytes().all(|c| c.is_ascii_digit())
+        && !raw.starts_with('0')
+        && let Ok(year) = raw.parse()
+    {
+        return Ok(year);
+    }
+    Err(IngestRefusal::new(
+        codes::REF_QUARANTINED,
+        format!("{source} row {row} requires a four-digit fiscal year"),
+    )
+    .into())
+}
+
+// Removing punctuation first would turn a decimal comma or a misplaced
+// currency symbol into a different, valid-looking capacity.
+fn grouped_number(raw: &str, source: &str, field: &str) -> IngestResult<Decimal> {
+    let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+    let mut groups = whole.split(',');
+    let first = groups.next().unwrap_or_default();
+    let invalid = || {
+        IngestRefusal::new(
+            codes::REF_QUARANTINED,
+            format!("{source} requires a decimal with optional groups of three digits for {field}"),
+        )
+    };
+    if fraction.contains(',')
+        || whole.contains(',')
+            && (!(1..=3).contains(&first.len())
+                || !first.bytes().all(|c| c.is_ascii_digit())
+                || groups.any(|g| g.len() != 3 || !g.bytes().all(|c| c.is_ascii_digit())))
+    {
+        return Err(invalid().into());
+    }
+    let number = Decimal::parse(&raw.replace(',', "")).map_err(|_| invalid())?;
+    if number.mantissa() < 0 {
+        return Err(IngestError::Usage(format!("{source} negative {field}")));
+    }
+    Ok(number)
+}
 
 // ============================================================================
 // Michigan EGLE Holdout Adapter + Dialect Rule (BD-140a)
@@ -106,17 +156,13 @@ fn parse_mi_egle_inner(
             "source_snapshot must not be empty".into(),
         ));
     }
-    let table = parse_delimited(csv_text, ',')?;
+    let table = parse_holdout_csv(csv_text)?;
     if table.len() < 2 {
         return Err(IngestError::Usage(
             "MI EGLE CSV requires a header row and at least one data row".into(),
         ));
     }
-    let headers: BTreeMap<String, usize> = table[0]
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (h.trim().to_ascii_lowercase(), i))
-        .collect();
+    let headers = headers(&table[0], "MI EGLE")?;
     let col = |name: &str| -> IngestResult<usize> {
         headers.get(name).copied().ok_or_else(|| {
             IngestRefusal::new(
@@ -186,15 +232,7 @@ fn parse_mi_egle_inner(
         } else {
             fy_raw
         };
-        let fiscal_year: u16 = fy_clean.parse().map_err(|e| {
-            IngestRefusal::new(
-                codes::REF_QUARANTINED,
-                format!(
-                    "MI EGLE row {} invalid fiscal_year {fy_raw:?}: {e}",
-                    idx + 1
-                ),
-            )
-        })?;
+        let fiscal_year = fiscal_year(fy_clean, "MI EGLE", idx + 1)?;
         if !seen_keys.insert((facility_id.clone(), fiscal_year)) {
             return Err(IngestRefusal::new(
                 codes::REF_SEMANTIC_DRIFT,
@@ -229,21 +267,8 @@ fn parse_mi_egle_inner(
                 } else if lower.ends_with(" cy") {
                     cleaned.truncate(cleaned.len() - " cy".len());
                 }
-                cleaned = cleaned.trim().replace(',', "");
             }
-            let d = Decimal::parse(&cleaned).map_err(|e| {
-                IngestRefusal::new(
-                    codes::REF_QUARANTINED,
-                    format!("MI EGLE invalid decimal for {field} ({raw:?}): {e}"),
-                )
-            })?;
-            let rv = Ratio::from_decimal(d).map_err(|e| IngestError::Usage(e.to_string()))?;
-            if rv < Ratio::ZERO {
-                return Err(IngestError::Usage(format!(
-                    "MI EGLE negative volume {raw:?} for {field}"
-                )));
-            }
-            Ok(d)
+            grouped_number(cleaned.trim(), "MI EGLE", field)
         };
 
         let annual_disposal_cy = parse_vol("annual_disposal_cy", &r[i_ann], &mut repairs)?;
@@ -372,7 +397,7 @@ impl MiEgleRecord {
     }
 }
 
-/// Summary reproducing Michigan EGLE's published FY capacity & origin-of-waste table (`BD-140a`, `E209`).
+/// Summary for one fiscal year of the volume extract. Do not substitute annual tons.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MiCapacityTableSummary {
@@ -382,9 +407,9 @@ pub struct MiCapacityTableSummary {
     pub total_remaining_cy: Decimal,
     pub total_import_cy: Decimal,
     pub canada_import_cy: Decimal,
-    /// Exact total import share (`(other_us + canada) / total * 100`, 2 dp; E209 FY25 = 18%).
+    /// Total import share (`(other_us + canada) / total * 100`, 2 dp).
     pub import_share_pct: Decimal,
-    /// Exact Canada share (`canada / total * 100`, 2 dp; E209 FY25 = 14%).
+    /// Canada share (`canada / total * 100`, 2 dp).
     pub canada_share_pct: Decimal,
     pub dialect_repairs_total: u64,
     pub as_of_valid: Date,
@@ -392,110 +417,115 @@ pub struct MiCapacityTableSummary {
     pub as_known_at: TxTime,
 }
 
-/// Reproduce the Michigan EGLE state capacity table as known at `as_known_at` (`BD-140a`, `INV-P13`),
-/// propagating `FWASTE-REF-231` unchanged if the latest admitted snapshot is stale!
+/// Select a single visible fiscal year. Never fill a hole in that year
+/// with a prior year's disposal or count two years of capacity at once.
+fn latest_year<'a, T: Eq>(
+    source: &str,
+    records: &'a [T],
+    as_of: Date,
+    cut: TxTime,
+    max_age_days: i64,
+    fields: impl Fn(&T) -> (&str, u16, Date, TxTime),
+) -> IngestResult<(u16, Vec<&'a T>)> {
+    let visible = records.iter().filter_map(|row| {
+        let (id, year, valid, known) = fields(row);
+        (known <= cut && valid <= as_of).then_some((id, year, known, row))
+    });
+    let year = visible
+        .clone()
+        .map(|(_, year, _, _)| year)
+        .max()
+        .ok_or_else(|| {
+            IngestError::Missing(format!(
+                "no {source} records known at {} valid by {as_of}",
+                cut.unix_seconds()
+            ))
+        })?;
+    let mut latest = BTreeMap::new();
+    for (id, fy, known, row) in visible {
+        if fy != year {
+            continue;
+        }
+        let (when, previous, disputed) = latest.entry(id).or_insert((known, row, false));
+        if known > *when {
+            (*when, *previous, *disputed) = (known, row, false);
+        } else if known == *when && row != *previous {
+            // Report only unresolved ties. A later revision supersedes both.
+            *disputed = true;
+        }
+    }
+    let mut selected = Vec::with_capacity(latest.len());
+    for (_, row, disputed) in latest.into_values() {
+        if disputed {
+            return Err(IngestRefusal::new(
+                codes::REF_SEMANTIC_DRIFT,
+                format!("{source} has conflicting FY{year} revisions at one knowledge time"),
+            )
+            .with_arg("<src>", source)
+            .into());
+        }
+        check_staleness_clock(source, fields(row).2, as_of, max_age_days)?;
+        selected.push(row);
+    }
+    Ok((year, selected))
+}
+
+/// Preserve the reported precision, including fractional tons or cubic yards.
+fn total(values: impl Iterator<Item = Decimal>) -> IngestResult<Decimal> {
+    let mut result = Ratio::ZERO;
+    let mut scale = 0;
+    for value in values {
+        scale = scale.max(value.scale());
+        result = Ratio::from_decimal(value)
+            .and_then(|v| result.checked_add(v))
+            .map_err(|e| IngestError::Usage(e.to_string()))?;
+    }
+    ratio_to_decimal(result, scale, Rounding::HalfEven)
+}
+
+/// Summarize the latest visible year of a Michigan volume extract.
+/// Every selected facility has to meet the staleness clock.
 pub fn reproduce_mi_capacity_table(
     records: &[MiEgleRecord],
     as_of_valid: Date,
     as_known_at: TxTime,
     max_age_days: i64,
 ) -> IngestResult<MiCapacityTableSummary> {
-    // Filter bitemporally: only records known at `as_known_at` and valid <= `as_of_valid` (`INV-P13`)!
-    // Keep latest revision per `(facility_id, fiscal_year)` known at `as_known_at`.
-    let mut latest_by_fac: BTreeMap<(&str, u16), &MiEgleRecord> = BTreeMap::new();
-    for r in records {
-        if r.known_from <= as_known_at && r.valid_from <= as_of_valid {
-            latest_by_fac
-                .entry((r.facility_id.as_str(), r.fiscal_year))
-                .and_modify(|prev| {
-                    if r.known_from >= prev.known_from {
-                        *prev = r;
-                    }
-                })
-                .or_insert(r);
-        }
-    }
-    if latest_by_fac.is_empty() {
-        return Err(IngestError::Missing(format!(
-            "no MI EGLE records known at {} valid by {as_of_valid}",
-            as_known_at.unix_seconds()
-        )));
-    }
-
-    let latest_valid = latest_by_fac
-        .values()
-        .map(|r| r.valid_from)
-        .max()
-        .expect("non-empty");
-    check_staleness_clock(
+    let (fiscal_year, rows) = latest_year(
         "mi.egle_solid_waste",
-        latest_valid,
+        records,
         as_of_valid,
+        as_known_at,
         max_age_days,
+        |r| (&r.facility_id, r.fiscal_year, r.valid_from, r.known_from),
     )?;
-
-    let mut tot_disp = Ratio::ZERO;
-    let mut tot_rem = Ratio::ZERO;
-    let mut tot_imp = Ratio::ZERO;
-    let mut tot_can = Ratio::ZERO;
-    let mut repairs = 0u64;
-    let mut fiscal_year = 0u16;
-
-    for r in latest_by_fac.values() {
-        fiscal_year = fiscal_year.max(r.fiscal_year);
-        repairs += r.dialect_repairs_applied;
-        let d = Ratio::from_decimal(r.annual_disposal_cy)
+    let total_disposal_cy = total(rows.iter().map(|r| r.annual_disposal_cy))?;
+    let total_remaining_cy = total(rows.iter().map(|r| r.remaining_capacity_cy))?;
+    let total_import_cy = total(
+        rows.iter()
+            .flat_map(|r| [r.other_us_import_cy, r.canada_import_cy]),
+    )?;
+    let canada_import_cy = total(rows.iter().map(|r| r.canada_import_cy))?;
+    let share = |imported: Decimal| {
+        if total_disposal_cy.mantissa() == 0 {
+            return ratio_to_decimal(Ratio::ZERO, 2, Rounding::HalfEven);
+        }
+        let fraction = Ratio::from_decimal(imported)
+            .and_then(|n| n.checked_div(Ratio::from_decimal(total_disposal_cy)?))
+            .and_then(|r| r.checked_mul(Ratio::int(100)?))
             .map_err(|e| IngestError::Usage(e.to_string()))?;
-        let rem = Ratio::from_decimal(r.remaining_capacity_cy)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-        let us = Ratio::from_decimal(r.other_us_import_cy)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-        let ca = Ratio::from_decimal(r.canada_import_cy)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-        tot_disp = tot_disp
-            .checked_add(d)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-        tot_rem = tot_rem
-            .checked_add(rem)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-        tot_imp = tot_imp
-            .checked_add(us)
-            .map_err(|e| IngestError::Usage(e.to_string()))?
-            .checked_add(ca)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-        tot_can = tot_can
-            .checked_add(ca)
-            .map_err(|e| IngestError::Usage(e.to_string()))?;
-    }
-
-    let hundred = Ratio::int(100).map_err(|e| IngestError::Usage(e.to_string()))?;
-    let (imp_pct, can_pct) = if tot_disp == Ratio::ZERO {
-        (Ratio::ZERO, Ratio::ZERO)
-    } else {
-        (
-            tot_imp
-                .checked_mul(hundred)
-                .map_err(|e| IngestError::Usage(e.to_string()))?
-                .checked_div(tot_disp)
-                .map_err(|e| IngestError::Usage(e.to_string()))?,
-            tot_can
-                .checked_mul(hundred)
-                .map_err(|e| IngestError::Usage(e.to_string()))?
-                .checked_div(tot_disp)
-                .map_err(|e| IngestError::Usage(e.to_string()))?,
-        )
+        ratio_to_decimal(fraction, 2, Rounding::HalfEven)
     };
-
     Ok(MiCapacityTableSummary {
         fiscal_year,
-        site_count: latest_by_fac.len() as u64,
-        total_disposal_cy: ratio_to_decimal(tot_disp, 0, Rounding::HalfEven)?,
-        total_remaining_cy: ratio_to_decimal(tot_rem, 0, Rounding::HalfEven)?,
-        total_import_cy: ratio_to_decimal(tot_imp, 0, Rounding::HalfEven)?,
-        canada_import_cy: ratio_to_decimal(tot_can, 0, Rounding::HalfEven)?,
-        import_share_pct: ratio_to_decimal(imp_pct, 2, Rounding::HalfEven)?,
-        canada_share_pct: ratio_to_decimal(can_pct, 2, Rounding::HalfEven)?,
-        dialect_repairs_total: repairs,
+        site_count: rows.len() as u64,
+        total_disposal_cy,
+        total_remaining_cy,
+        total_import_cy,
+        canada_import_cy,
+        import_share_pct: share(total_import_cy)?,
+        canada_share_pct: share(canada_import_cy)?,
+        dialect_repairs_total: rows.iter().map(|r| r.dialect_repairs_applied).sum(),
         as_of_valid,
         as_known_at,
     })
@@ -537,17 +567,13 @@ pub fn parse_nc_deq_csv(
             "source_snapshot must not be empty".into(),
         ));
     }
-    let table = parse_delimited(csv_text, ',')?;
+    let table = parse_holdout_csv(csv_text)?;
     if table.len() < 2 {
         return Err(IngestError::Usage(
             "NC DEQ CSV requires header + at least one row".into(),
         ));
     }
-    let headers: BTreeMap<String, usize> = table[0]
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (h.trim().to_ascii_lowercase(), i))
-        .collect();
+    let headers = headers(&table[0], "NC DEQ")?;
     let col = |name: &str| -> IngestResult<usize> {
         headers.get(name).copied().ok_or_else(|| {
             IngestRefusal::new(
@@ -584,12 +610,12 @@ pub fn parse_nc_deq_csv(
                 idx + 1
             )));
         }
-        let fiscal_year: u16 = r[i_fy]
-            .trim()
-            .strip_prefix("FY")
-            .unwrap_or(r[i_fy].trim())
-            .parse()
-            .map_err(|e| IngestError::Usage(format!("NC DEQ invalid fiscal_year: {e}")))?;
+        let year = r[i_fy].trim();
+        let fiscal_year = fiscal_year(
+            year.strip_prefix("FY").unwrap_or(year).trim(),
+            "NC DEQ",
+            idx + 1,
+        )?;
         if !seen_keys.insert((permit_id.clone(), fiscal_year)) {
             return Err(IngestRefusal::new(
                 codes::REF_SEMANTIC_DRIFT,
@@ -601,24 +627,14 @@ pub fn parse_nc_deq_csv(
             .into());
         }
 
-        let parse_d = |field: &str, raw: &str| -> IngestResult<Decimal> {
-            let cleaned = raw.trim().replace(['$', ','], "");
-            let d = Decimal::parse(&cleaned).map_err(|e| {
-                IngestError::Usage(format!("NC DEQ invalid {field} ({raw:?}): {e}"))
-            })?;
-            let rv = Ratio::from_decimal(d).map_err(|e| IngestError::Usage(e.to_string()))?;
-            if rv < Ratio::ZERO {
-                return Err(IngestError::Usage(format!("NC DEQ negative {field}")));
-            }
-            Ok(d)
-        };
-        let annual_tons_st = parse_d("annual_tons_st", &r[i_ann])?;
-        let remaining_tons_st = parse_d("remaining_tons_st", &r[i_rem])?;
+        let annual_tons_st = grouped_number(r[i_ann].trim(), "NC DEQ", "annual_tons_st")?;
+        let remaining_tons_st = grouped_number(r[i_rem].trim(), "NC DEQ", "remaining_tons_st")?;
         let tip_raw = r[i_tip].trim();
         let posted_tip_usd_per_st = if tip_raw.is_empty() || tip_raw.eq_ignore_ascii_case("N/A") {
             None
         } else {
-            Some(parse_d("posted_tip_usd_per_st", tip_raw)?)
+            let amount = tip_raw.strip_prefix('$').unwrap_or(tip_raw).trim();
+            Some(grouped_number(amount, "NC DEQ", "posted_tip_usd_per_st")?)
         };
 
         out.push(NcDeqRecord {
@@ -636,4 +652,47 @@ pub fn parse_nc_deq_csv(
         });
     }
     Ok(out)
+}
+
+/// North Carolina annual survey fields are in short tons. Missing posted
+/// schedules contribute to neither the fee count nor any realized price.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NcCapacityTableSummary {
+    pub fiscal_year: u16,
+    pub permit_count: u64,
+    pub total_annual_tons_st: Decimal,
+    pub total_remaining_tons_st: Decimal,
+    pub permits_with_posted_tip: u64,
+    pub as_of_valid: Date,
+    #[serde(with = "tx_time_rfc3339")]
+    pub as_known_at: TxTime,
+}
+
+pub fn reproduce_nc_capacity_table(
+    records: &[NcDeqRecord],
+    as_of_valid: Date,
+    as_known_at: TxTime,
+    max_age_days: i64,
+) -> IngestResult<NcCapacityTableSummary> {
+    let (fiscal_year, rows) = latest_year(
+        "nc.deq_solid_waste",
+        records,
+        as_of_valid,
+        as_known_at,
+        max_age_days,
+        |r| (&r.permit_id, r.fiscal_year, r.valid_from, r.known_from),
+    )?;
+    Ok(NcCapacityTableSummary {
+        fiscal_year,
+        permit_count: rows.len() as u64,
+        total_annual_tons_st: total(rows.iter().map(|r| r.annual_tons_st))?,
+        total_remaining_tons_st: total(rows.iter().map(|r| r.remaining_tons_st))?,
+        permits_with_posted_tip: rows
+            .iter()
+            .filter(|r| r.posted_tip_usd_per_st.is_some())
+            .count() as u64,
+        as_of_valid,
+        as_known_at,
+    })
 }

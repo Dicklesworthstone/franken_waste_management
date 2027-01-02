@@ -4,10 +4,12 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import national
+import federal_mirror
 
 
 def row(year, qty, table="annual", method="weighed"):
@@ -257,6 +259,70 @@ class Command(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", "-B", Path(__file__).with_name("check.py"), *args],
                               text=True, capture_output=True, timeout=12)
 
+    def test_filing_only_reads_require_the_source_cut_and_a_separate_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store, pages = root / "store", root / "pages"
+            read = ["--hh-store", store, "--pages", pages, "--as-of", federal_mirror.HH_CUT]
+            for args in [
+                ["national", *read], ["texas", *read], ["texas-source", *read[:-2]],
+                ["texas-source", *read, "--warc", "other"], ["texas-source", *read, "--from-mirror", store],
+                ["site", "--state", "TX", *read, "--lmop-warc", "other"],
+                ["contradictions", *read, "--frs-pages", "echo"],
+                ["california-owners", *read, "--stage", "other"],
+            ]:
+                with self.subTest(args=args):
+                    run = self.cli(*args)
+                    self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+            for args in [["texas-source"], ["site", "--state", "TX"], ["contradictions"]]:
+                run = self.cli(*args, *read)
+                self.assertEqual(run.returncode, 5, run.stderr)
+                event = json.loads(run.stdout)
+                self.assertEqual(event["refusals"][0]["code"], "FWASTE-REF-253")
+                self.assertIn("mirror", event["refusals"][0]["why"])
+                self.assertNotIn("result", event)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_a_native_ranking_cannot_be_backdated_or_written_over_the_evidence(self):
+        scenario = Path(__file__).resolve().parents[2] / "tests/e2e/bd-234/scenario.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for at, folder, status, code in [
+                (federal_mirror.HH_CUT, base / "queue", 5, 253),
+                ("2026-12-02T00:00:00Z", base / "store/queue", 8, 531),
+                ("2026-12-02T00:00:00Z", base / "pages", 8, 531),
+                ("2026-12-02T00:00:00Z", base, 8, 531),
+            ]:
+                run = self.cli("contradictions", "--hh-store", base / "store", "--pages", base / "pages",
+                               "--as-of", at, "--scenario", scenario, "--rank-in", folder)
+                self.assertEqual(run.returncode, status, run.stderr)
+                env = json.loads(run.stdout)
+                self.assertEqual(env["refusals"][0]["code"], f"FWASTE-REF-{code}")
+                self.assertTrue(env["next_actions"][0]["why"])
+                if code == 253:
+                    self.assertIn("2026-12-02", env["next_actions"][0]["why"])
+                else:
+                    self.assertIn("--rank-in", env["next_actions"][0]["why"])
+            self.assertEqual(list(base.iterdir()), [])
+
+    def test_only_the_national_workbook_can_sit_beside_a_complete_filing_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = {"payload_sha256": "a" * 64}
+            (root / national.lmop.XLSX).touch()
+            with self.assertRaises(national.ghgrp.Refusal) as missing:
+                federal_mirror.check_saved_pages(root, [entry], filings_only=True)
+            self.assertEqual(missing.exception.code, 253)
+            (root / entry["payload_sha256"]).touch()
+            federal_mirror.check_saved_pages(root, [entry], filings_only=True)
+            with self.assertRaises(national.ghgrp.Refusal) as extra:
+                federal_mirror.check_saved_pages(root, [entry])
+            self.assertEqual(extra.exception.code, 531)
+            (root / "unexpected").touch()
+            with self.assertRaises(national.ghgrp.Refusal) as wrong:
+                federal_mirror.check_saved_pages(root, [entry], filings_only=True)
+            self.assertEqual(wrong.exception.code, 531)
+
     def test_incompatible_arguments_and_invalid_cuts(self):
         for args in (["site", "--state", "PA"], ["site", "--state", "TX", "--stage", "."],
                      ["texas", "--lmop-warc", "."], ["national", "--state", "P1"],
@@ -286,4 +352,57 @@ class Command(unittest.TestCase):
                 self.fail(f"expected a JSON refusal at line {exc.lineno}, column {exc.colno}")
             self.assertNotIn("result", event)
             self.assertEqual(event["refusals"][0]["code"], f"FWASTE-REF-{code}")
+            self.assertTrue(event["next_actions"][0]["why"])
+
+    def test_mirror_requires_one_source_and_a_complete_dated_request(self):
+        cut = ["--as-of", "2026-12-01T05:46:24Z"]
+        store = ["--from-mirror", "absent-bd001-store"]
+        pages = ["--pages", "absent-bd001-pages"]
+        for args in (["site", "--state", "TX", *store, *pages, *cut],
+                     ["national", "--frs-pages", "registry", *cut],
+                     ["national", *store, *pages, *cut, "--frs-pages", "registry", "--check-frs"],
+                     ["national", *store, *pages, *cut, "--frs-pages", "registry", "--echo-warc", "other"],
+                     ["national", *store, *cut], ["national", *pages, *cut],
+                     ["national", *store, *pages], ["national", "--mirror-binary", "unused"],
+                     ["national", *store, *pages, "--as-of", "2026-12-01"],
+                     *(["national", *store, *pages, *cut, flag, "unused"]
+                       for flag in ("--warc", "--lmop-warc", "--stage", "--rank-in", "--scenario"))):
+            with self.subTest(args=args):
+                run = self.cli(*args)
+                self.assertEqual((run.returncode, run.stdout), (2, ""), run.stderr)
+
+    def test_registry_needs_its_own_directory_and_later_admission_even_on_reuse(self):
+        store = Path(__file__).with_name("private-no-store")
+        base = store.with_name("private-no-pages")
+        for pages, at, status, code, remedy in (
+                (base, national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (base / "echo", national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (base.parent, national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (store / "echo", national.frs.CAPTURED, 8, 531, "--frs-pages"),
+                (base.with_name("frs"), "2026-12-01T05:48:38Z", 5, 253, national.frs.CAPTURED),
+                (base.with_name("frs"), national.frs.CAPTURED, 5, 253, "store")):
+            with self.subTest(output=pages, cut=at):
+                run = self.cli("national", "--facility-id", "1001766", "--from-mirror", store, "--pages", base,
+                               "--frs-pages", pages, "--mirror-binary", "unused", "--as-of", at)
+                self.assertEqual(run.returncode, status, run.stderr)
+                self.assertNotIn(store.name, run.stdout + run.stderr)
+                self.assertFalse(base.exists())
+                event = json.loads(run.stdout)
+                self.assertNotIn("result", event)
+                self.assertEqual(event["refusals"][0]["code"], f"FWASTE-REF-{code}")
+                self.assertIn(remedy, event["next_actions"][0]["why"])
+
+    def test_mirror_refuses_missing_or_unsafe_inputs_without_fallback(self):
+        store = Path(__file__).with_name("private-no-store")
+        for pages, status, code in ((store / "pages", 8, 531), (store.with_name("private-no-pages"), 5, 253)):
+            run = self.cli("national", "--facility-id", "1000090", "--history", "--point",
+                           "--from-mirror", store, "--pages", pages, "--mirror-binary", "unused",
+                           "--as-of", "2026-12-01T05:46:24Z")
+            self.assertEqual(run.returncode, status, run.stderr)
+            self.assertNotIn(store.name, run.stdout + run.stderr)
+            self.assertFalse(pages.exists())
+            event = json.loads(run.stdout)
+            self.assertNotIn("result", event)
+            self.assertEqual(event["refusals"][0]["code"], f"FWASTE-REF-{code}")
+            self.assertIn("store" if status == 8 else "mirror", event["refusals"][0]["why"])
             self.assertTrue(event["next_actions"][0]["why"])

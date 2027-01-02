@@ -3,9 +3,11 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -133,6 +135,40 @@ class Indexed(unittest.TestCase):
                 self.assertEqual(cdx.name, name + ".cdx")
                 self.assertEqual((len(digest), len(checksum)), (64, 64))
         self.check_refusal("../epa.echo-fetch", 5, 253)
+
+    def test_external_root_changes_location_only_and_cannot_expand_access(self):
+        key = "FWASTE_WEEK1_SOURCE"
+        old = os.environ.pop(key, None)
+        try:
+            archive = "epa.ghgrp_hh_tt-counts"
+            warc, digest, index, pin = payload.archive(archive)
+            os.environ[key] = "relative"
+            for name, code in ((archive, 253), ("ca.swis-fetch", 252),
+                               ("tx.msw_facilities-fetch", 252), ("eip.ghgrp_ry2024-fetch", 252)):
+                with self.subTest(name=name), self.assertRaises(payload.Refusal) as exc:
+                    payload.archive(name)
+                self.assertEqual(exc.exception.code, code)
+                self.assertTrue(exc.exception.remedy)
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                os.environ[key] = str(root)
+                new = root / warc.relative_to(payload.ROOT)
+                cdx = root / index.relative_to(payload.ROOT)
+                self.assertEqual(payload.archive(archive), (new, digest, cdx, pin))
+                new.parent.mkdir(parents=True)
+                new.write_bytes(b"wrong archive")
+                with self.assertRaises(payload.Refusal) as exc:
+                    payload.verified(new, digest, 1 << 20)
+                self.assertEqual(exc.exception.code, 530)
+                cdx.symlink_to(new)
+                with self.assertRaises(payload.Refusal) as exc:
+                    payload.archive(archive)
+                self.assertEqual(exc.exception.code, 530)
+        finally:
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
 
     def check_refusal(self, name, status, code):
         reference = dict(url="private-query", captured_at="date", sha256="hash")

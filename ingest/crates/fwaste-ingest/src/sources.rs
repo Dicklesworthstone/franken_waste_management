@@ -62,6 +62,15 @@ impl FetchStatus {
         }
     }
 
+    /// Transport failures take precedence over any caller-supplied parser result.
+    /// A non-HTTP input has no response code, so keep its explicit classification.
+    pub(crate) fn for_response(self, http_status: Option<u16>) -> Self {
+        match http_status {
+            None | Some(200..=299) => self,
+            Some(_) => Self::FetchFailed,
+        }
+    }
+
     /// Whether downstream twin consumers may read payload data from this snapshot without refusal.
     ///
     /// Both `Admitted` and `ValidButContradictory` hold valid source evidence (contradictions are preserved for
@@ -123,49 +132,7 @@ impl fmt::Display for FetchStatus {
     }
 }
 
-/// Display summary of a dataset's licensing class (ADR-TWIN-11).
-///
-/// Admission is decided by `DatasetRights` fields, never by tier alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum LicenceTier {
-    /// US federal works.
-    T1,
-    /// Open government and CC-BY.
-    T2,
-    /// Facts-only or isolated (most state sources, SEC filings, FOIA copies such as EIP RY2024).
-    T3,
-    /// Restricted or paid commercial data (never freely exported).
-    T4,
-}
-
-impl LicenceTier {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            LicenceTier::T1 => "T1",
-            LicenceTier::T2 => "T2",
-            LicenceTier::T3 => "T3",
-            LicenceTier::T4 => "T4",
-        }
-    }
-
-    pub fn parse(s: &str) -> IngestResult<Self> {
-        match s.trim() {
-            "T1" | "t1" => Ok(LicenceTier::T1),
-            "T2" | "t2" => Ok(LicenceTier::T2),
-            "T3" | "t3" => Ok(LicenceTier::T3),
-            "T4" | "t4" => Ok(LicenceTier::T4),
-            other => Err(IngestError::Usage(format!(
-                "unknown licence tier {other:?}; expected T1, T2, T3 or T4"
-            ))),
-        }
-    }
-}
-
-impl fmt::Display for LicenceTier {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+pub use fwaste_core::rights::LicenceTier;
 
 /// One immutable mirrored snapshot record (ADR-DATA-01, ADR-TWIN-10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +177,12 @@ pub struct SourceSnapshot {
 }
 
 impl SourceSnapshot {
+    /// Apply the transport rule even to records written before direct puts
+    /// checked the response code. Do not rewrite a historical id or its log.
+    pub fn effective_status(&self) -> FetchStatus {
+        self.status.for_response(self.http_status)
+    }
+
     /// Validate all structural fields (URL, dates, digests, identifiers).
     pub fn validate(&self) -> IngestResult<()> {
         if self.source.trim().is_empty() {

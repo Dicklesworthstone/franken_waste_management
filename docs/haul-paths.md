@@ -39,6 +39,12 @@ fwaste market paths --origin cell-17 --network "$FILE" --pin "$PIN" --as-of 2026
 The direct northern path costs $52.80–$61.07 per short ton. The southern transfer costs $45.88–$57.39.
 The ranges overlap. Flow control stops the northern transfer. Changing a price cannot make it admissible.
 
+Now set `st_per_day` to `"0.000"` on the direct path in a separate copy of the example. Pin the changed
+file. The drive still takes 30–39 minutes, but the northern landfill has no priced path. If the recorded
+rule also changes to allow the transfer, the northern offer becomes $60.24–$69.14. Even its low end exceeds
+the high end of the southern offer. The northern standing changes from `contested` to `unreachable` and
+then to `lost`.
+
 The v1 file gives dates, with no time of day for publication. A snapshot enters the list on its `as_of`
 date in UTC. Path reports require that snapshot and the path set's `priced_on` date. Even `geo time`
 uses the set to choose its recorded legs. These date checks cannot establish the actual hour of receipt.
@@ -55,10 +61,21 @@ again. A missing file or mismatched pin gives `FWASTE-REF-530` in either mode.
   way. It is a range from the cheapest case to the dearest, rounded outward to the cent.
 - **Law is never a price.** A path that flow control, a franchise or an import ban forbids is listed with that reason and no
   cost.
+- **Capacity** is the recorded daily limit in short tons. A zero limit adds `zero_capacity` to `stopped_by`
+  alongside any road or legal constraints. A missing limit means none was recorded. A positive figure
+  says nothing about how much is already committed.
+
+A negative distance or daily limit, a reversed time range or a transfer at an unlisted facility makes
+the input unusable (`FWASTE-REF-254`). Correct the export and recompute the pin. A missing return road
+alone stops the price for that path. The one-way loaded drive can still be measured.
 
 ## Catchments
 
 `market catchment show` compares a landfill's cheapest usable path with every other landfill's, for each origin.
+An origin with no recorded itinerary is still listed as `unreachable`. Only paths with a price can supply
+the comparison or the service named in `basis.service`. If the priced paths from one origin describe
+different services, `market paths` still shows each offer. The catchment and its preview return
+`FWASTE-REF-210` until the comparison uses one service for that origin.
 
 | Standing | Meaning |
 |---|---|
@@ -82,3 +99,18 @@ reply names both digests and the command that shows the snapshot to work from.
 and repeats the calculations in exact fractions for these commands and for [`fwaste airspace`](airspace.md).
 The default uses the worked files and 20 random pairs with seed 39. When the runner supplies a private
 `FWASTE_E2E_CAPTURE` directory, it keeps the original output of each step there.
+
+To see exactly what the registered check will run, then run it with the installed worker binary, use
+
+```bash
+bash tests/e2e/bd-039/run.sh --registration | jq '.steps | length'
+bash tests/e2e/bd-039/run.sh --registered
+```
+
+The registered run fixes the seed and the examples. Of 263 commands, 254 succeed and three each return
+exit 3, 4 and 5. These include a comparison across services, an obsolete road digest and a request made
+before publication. [The reference calculation](../tests/e2e/bd-039/answers.py) uses the input files
+and exact fractions. The host compares its results with [the pins](../tests/e2e/bd-039/answers.sha256)
+before accepting worker output. The offline verifier uses those same pins to catch a changed answer
+even when its log digest has been recomputed. Change them only with a reviewed change to the cases or
+the reference calculation. Never derive them from CLI output.

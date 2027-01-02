@@ -70,6 +70,21 @@ class Links(unittest.TestCase):
         self.assertEqual(result["review"]["reached"], [
             dict(higher_state="b", higher_federal="a", min_state_lead_st=[23, 23], min_federal_lead_st=[25, 25])])
 
+    def test_source_shortlist_counts_shared_endpoints_once_and_keeps_the_signed_audit(self):
+        values = tx.texas.read_pinned()
+        sites = ["1006538", "1002514", "1003044"]
+        full = {"sites": self.sites}
+        tx.review_balances(full, values, values, 3, 0, "optimal", proposed=sites)
+        view = full.pop("review")
+        self.assertEqual(view["balance_basis"], "unrounded_filings_plus_eight_months")
+        proposal = view["proposal"]
+        self.assertEqual((len(view["reached"]), proposal["reached_count"], proposal["both_count"]), (60, 26, 22))
+        self.assertEqual((len(proposal["selected_only"]), len(proposal["proposed_only"])), (38, 4))
+        partial = {"sites": self.sites}
+        tx.review_balances(partial, values, values, 3, 0, "optimal", proposed=sites, seconds=0)
+        self.assertIn("timed out", partial.pop("review_unavailable"))
+        self.assertEqual(partial, full)
+
     def test_unsupported_review_keeps_the_audit_without_a_winner(self):
         values = {"a": (10, 30), "b": (20, 10)}
         report = {}

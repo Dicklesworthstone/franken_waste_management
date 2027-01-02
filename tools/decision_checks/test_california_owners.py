@@ -38,6 +38,15 @@ class Ownership(unittest.TestCase):
 
     def test_corrections_are_organization_rules_not_id_exceptions(self):
         cases = [("Republic Services Inc (100%)", "Republic Services of Sonoma County, Inc.", "shared_brand"),
+                 ("Example Co (66.7%)", "Example Company", "normalized_name"),
+                 ("Example Co (%)", "Example Company", "normalized_name"),
+                 ("Example Co (.5%)", "Example Company", "normalized_name"),
+                 ("Example Co (6.6.7%)", "Example Company", None),
+                 ("Example Co (.%)", "Example Company", None),
+                 ("Example １ Inc", "Example 1 Inc", None),
+                 ("Example ① Inc", "Example 1 Inc", None),
+                 ("Example (０%)", "Example", None),
+                 ("Example (66.7%) East", "Example East", None),
                  ("Recology Inc", "Recology New Site", "shared_brand"),
                  ("Clover Flat Landfill Inc", "Clover Flat Landfill, Inc.", "normalized_name"),
                  ("Corral de Piedra Land Co (100%)", "Corral De Piedra Land Company", "normalized_name"),

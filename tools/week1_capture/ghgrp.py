@@ -32,6 +32,18 @@ def page_inventory():
             for table, count in TOTALS.items() for start in range(0, count, 10000)}
 
 
+def page_rows(url, body):
+    """Decode one cited page without renumbering rows or rounding decimal tokens."""
+    table, count = page_inventory()[url]
+    try:
+        rows = json.loads(body, parse_int=str, parse_float=str)
+    except ValueError as exc:
+        raise ValueError(f"invalid Envirofacts JSON at {url}") from exc
+    if not isinstance(rows, list) or len(rows) != count:
+        raise ValueError(f"expected {count} rows at {url}")
+    return table, rows
+
+
 def pages(responses):
     expected = page_inventory()
     seen = set()
@@ -42,13 +54,7 @@ def pages(responses):
         if url in seen or response["status"] != 200 or not response["body"]:
             raise ValueError(f"repeated or failed Envirofacts page {url}")
         seen.add(url)
-        table, count = expected[url]
-        try:
-            rows = json.loads(response["body"], parse_int=str, parse_float=str)
-        except ValueError as exc:
-            raise ValueError(f"invalid Envirofacts JSON at {url}") from exc
-        if not isinstance(rows, list) or len(rows) != count:
-            raise ValueError(f"expected {count} rows at {url}")
+        table, rows = page_rows(url, response["body"])
         yield table, rows, dict(url=url, sha256=response["sha256"], captured_at=response["date"])
     if seen != expected.keys():
         raise ValueError(f"missing Envirofacts page {min(expected.keys() - seen)}")
@@ -202,12 +208,53 @@ def extract(sites, key, out=None):
     return result
 
 
+def source_args(parser):
+    """Both native twin adapters can recover the frozen HH and LMOP release."""
+    parser.add_argument("--from-mirror", type=Path, help="use an admitted BD-001 store instead of local archives")
+    parser.add_argument("--pages", type=Path, help="new private directory or complete recovered release")
+    parser.add_argument("--mirror-binary", help="fwaste-mirror executable for the restored release")
+    parser.add_argument("--as-known-at", help="UTC observation cut for all native reads")
+    args = parser.parse_args()
+    if args.from_mirror is None:
+        if any(v is not None for v in (args.pages, args.as_known_at, args.mirror_binary)):
+            parser.error("--pages, --mirror-binary and --as-known-at require --from-mirror")
+    elif args.warc or getattr(args, "lmop_warc", None):
+        parser.error("--from-mirror cannot be combined with archive paths")
+    elif args.pages is None or not args.as_known_at:
+        parser.error("use --from-mirror STORE --pages DIR --as-known-at UTC together")
+    return args
+
+
+def from_mirror(args, build):
+    # Keep the WARC adapters usable without the decision tools. The native
+    # path shares the inventory check, read permissions and page verification
+    # with site_index. Only the original twin row schemas reach the compiler.
+    sys.path.insert(0, str(ROOT / "tools/decision_checks"))
+    from federal_mirror import check_destination, read_mirror
+    if args.out is not None:
+        check_destination(args.from_mirror, args.pages, args.out, reuse=True)
+    binary = args.mirror_binary or "fwaste-mirror"
+    receipt, records = read_mirror(args.from_mirror, binary, args.as_known_at, args.pages,
+                                   reuse=True, history=False, catalogue=False)
+    report = build(*records, known_from=receipt["known_from"])
+    report.update(mirror=receipt, export_authorized=False)
+    if "mirror_argv" in report:
+        report["mirror_argv"][0] = binary
+    return report
+
+
+def query(args):
+    if args.from_mirror is None:
+        return extract(read_sites(args.warc or WARC), args.facility_id, args.out)
+    return from_mirror(args, lambda sites, *_, known_from: extract(sites, args.facility_id, args.out))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--facility-id", required=True)
-    parser.add_argument("--warc", type=Path, default=WARC, help="local copy of the pinned EPA rows WARC")
+    parser.add_argument("--warc", type=Path, help="local copy of the pinned EPA rows WARC")
     parser.add_argument("--out", type=Path, help="new directory for the two fwaste-mirror input arrays")
-    args = parser.parse_args()
+    args = source_args(parser)
     if not re.fullmatch("[0-9]+", args.facility_id):
         parser.error("expected an ASCII numeric facility ID")
-    sys.exit(run(lambda: extract(read_sites(args.warc), args.facility_id, args.out)))
+    sys.exit(run(lambda: query(args)))

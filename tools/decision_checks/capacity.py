@@ -2,10 +2,10 @@
 
 import argparse
 import sys
-from hmac import compare_digest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import atlas_reader
 import atlas_release as atlas
 import capacity_data as studies
 import capacity_review as review
@@ -19,15 +19,6 @@ import queue_review
 from us_assets import payload, require, src
 
 WORKSPACE = Path(__file__).resolve().parents[2]
-
-
-def receipt(workspace, path):
-    root = workspace / "data/atlas"
-    default = root / "installed.receipt"
-    saved, _ = atlas.read_receipt(root, path or default)
-    selected = atlas.verify(root, saved["release"])
-    atlas.match_receipt(workspace, saved, selected)
-    return selected
 
 
 def read_task_file(path):
@@ -136,25 +127,66 @@ def query(opts, data):
     return sweep
 
 
-def run(opts):
-    selected = receipt(WORKSPACE, opts.receipt)
-    views, release = selected["views"], selected["release"]
-    root = WORKSPACE / "data/atlas"
-    folder = root / "releases" / release
-    if opts.replay:
-        data = studies.replay(folder, views, max(v["known_from"] for v in views.values()))
-        if set(studies.NAMES) & views.keys():
-            studies.validate(data, views)
-    else:
-        data = studies.read(folder, views)
-    result = query(opts, data)
-    require(compare_digest(atlas.current(root), release), "edition changed during capacity review")
+def retained_request(opts):
+    if not opts.reader or not opts.expect or opts.replay:
+        raise payload.Refusal(
+            531, 8, "retained studies need both pins and cannot replay raw inputs",
+            "Supply --reader and --expect from the independent installation record. Omit --replay.",
+        )
+    # Only parsed question fields travel to the approved interpreter. Preserve
+    # exact UTF-8 queue bytes without giving that process a caller-supplied path.
+    local = {"reader", "expect", "receipt", "replay", "queue", "report"}
+    options = {k: v for k, v in vars(opts).items() if k not in local}
+    tasks = None
+    if opts.action == "review":
+        require(bool(opts.queue) == bool(opts.report), "supply both queue and unfiltered report")
+        if opts.queue:
+            tasks = [read_task_file(path).decode("utf-8") for path in (opts.queue, opts.report)]
+    return {"options": options, "tasks": tasks}
+
+
+def retained(opts, workspace):
+    request = retained_request(opts)
+    opened = atlas_reader.reopen(workspace, opts.reader, opts.expect, opts.receipt, capacity=request)
+    if request["tasks"] is not None and retained_request(opts)["tasks"] != request["tasks"]:
+        raise payload.Refusal(
+            530, 8, "queue or report changed during the review",
+            "Keep the original queue and its unfiltered report together. Check both again.",
+        )
+    return {
+        **{k: opened[k] for k in ("release", "reader", "edition", "selection", "python", "views", "result")},
+        "study_pins": {name: opened["views"][name] for name in studies.NAMES},
+        "installed": opts.receipt is None,
+        "replayed": False,
+    }
+
+
+def installed(opts, workspace):
+    with atlas_reader.reading(workspace, opts.receipt, current=True) as (root, saved):
+        selected = atlas.verify(root, saved["release"])
+        atlas.match_receipt(workspace, saved, selected)
+        views, release = selected["views"], selected["release"]
+        folder = root / "releases" / release
+        if opts.replay:
+            data = studies.replay(folder, views, max(v["known_from"] for v in views.values()))
+            if set(studies.NAMES) & views.keys():
+                studies.validate(data, views)
+        else:
+            data = studies.read(folder, views)
+        result = query(opts, data)
     return {
         "release": release,
         "study_pins": {k: studies.pin(v) for k, v in data.items()},
         "replayed": opts.replay,
         "installed": set(studies.NAMES) <= views.keys(),
         "result": result,
+    }
+
+
+def run(opts, workspace=WORKSPACE):
+    answer = retained if opts.reader is not None or opts.expect is not None else installed
+    return {
+        **answer(opts, workspace),
         "decision_grade": False,
         "export_authorized": False,
         "ranking_changed": False,
@@ -164,9 +196,11 @@ def run(opts):
     }
 
 
-def options():
+def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--receipt", type=Path, help="separately saved installation receipt for this checkout")
+    parser.add_argument("--reader", help="full approved local Git commit for a saved edition")
+    parser.add_argument("--expect", help="release SHA-256 recorded independently for that --reader")
     parser.add_argument(
         "--replay",
         action="store_true",
@@ -230,7 +264,7 @@ def options():
             if sub is survey and k in ("mode", "priority"):
                 continue
             sub.add_argument("--" + k, choices=choices, type=type(choices[0]), default=flow.DEFAULT[k])
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 if __name__ == "__main__":

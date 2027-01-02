@@ -9,7 +9,8 @@ from hashlib import sha256
 import california as ca
 import mirror_wire
 import texas_source as tx
-from ghgrp import Refusal, read_sites
+from ghgrp import Refusal
+from federal_mirror import FilingStore, check_destination, filing_sites, with_filing_source
 from mirror_wire import decimal, parse, success
 from texas_review import require
 
@@ -207,10 +208,20 @@ def audit_queue(findings, raw, report):
     }
 
 
-def challenge(path, queue=None, report=None, *, ranking=None, review=None):
+def challenge(path, queue=None, report=None, *, ranking=None, review=None, rank_in=None):
     try:
+        if isinstance(path, FilingStore):
+            if (queue is not None or ranking is not None) and path.cut[:10] < MIRROR_DATE:
+                raise Refusal(253, 5, "the native ranking is later than this observation cut",
+                              f"Inspect the findings alone or choose --as-of on or after {MIRROR_DATE}.")
+            if rank_in is not None:
+                try:
+                    check_destination(path.store, path.pages, rank_in, reuse=True)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise Refusal(531, 8, "unsafe location for a new ranking",
+                                  "Choose a new private --rank-in outside the store and --pages.") from exc
         try:
-            sites = read_sites(path)
+            sites, receipt = filing_sites(path)
             result = inventory(sites)
         except Refusal as exc:
             if exc.code == 530:
@@ -224,7 +235,7 @@ def challenge(path, queue=None, report=None, *, ranking=None, review=None):
             if "queue_check" not in result:
                 raise ValueError("review requires a checked queue")
             result["texas_review"] = review(sites, parse(report)["result"]["tasks"])
-        return result
+        return with_filing_source(result, receipt)
     except Refusal:
         raise
     except FileNotFoundError as exc:

@@ -1,10 +1,12 @@
 """Reopen a retained edition with code selected from the trusted local repository."""
 import io
+import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import atlas_release as atlas
@@ -80,54 +82,111 @@ def export_reader(parent, revision):
 # Run only the selected reader in a fresh interpreter. Neither this process's
 # imported evaluators nor packages installed on the user's machine can leak in.
 VERIFY = """
+from argparse import Namespace
 from pathlib import Path
+import json
 import sys
 sys.path.insert(0, str(Path('tools/decision_checks').resolve(strict=True)))
 import atlas_release as release
 root, expected = Path(sys.argv[1]), sys.argv[2]
+
+def capacity_result(folder, views, request):
+    import capacity
+    studies = capacity.studies.read(folder, views)
+    opts = Namespace(**request['options'], queue=None, report=None)
+    result = capacity.query(opts, studies)
+    if request['tasks'] is not None:
+        queue, report = request['tasks']
+        result['queue'] = capacity.link_tasks(studies['capacity'], opts.ids, queue.encode(), report.encode())
+    return result
+
 def check():
     manifest = release.inspect(root, expected)
-    release.verify_software(manifest, root / 'releases' / expected)
-    return expected
+    folder = root / 'releases' / expected
+    release.verify_software(manifest, folder)
+    raw = sys.stdin.buffer.read()
+    if not raw:
+        return expected
+    try:
+        result = capacity_result(folder, manifest['views'], json.loads(raw))
+    except release.payload.Refusal as exc:
+        return dict(release=expected, refusal=[exc.code, exc.status, str(exc), exc.remedy])
+    except ValueError as exc:
+        return dict(release=expected, refusal=[531, 8, str(exc),
+                    "Check the question and any saved queue against this edition."])
+    return dict(release=expected, result=result)
 raise SystemExit(release.payload.run(check))
 """
 
 
-def verify_reader(directory, root, expected):
+def verify_reader(directory, root, expected, capacity=None):
+    # Optional input comes only from the local capacity parser. Never load a
+    # command, filename or reader choice from the edition being examined.
+    request = b"" if capacity is None else json.dumps(capacity, allow_nan=False).encode()
     try:
         result = subprocess.run(
             [sys.executable, "-I", "-B", "-S", "-c", VERIFY, str(root), expected],
-            cwd=directory, timeout=300, check=False, stdout=subprocess.PIPE,
+            cwd=directory, timeout=300, check=False, input=request, stdout=subprocess.PIPE,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise atlas.payload.Refusal(531, 8, "could not run the recorded reader", RETRY) from exc
-    if result.returncode:
+    if result.returncode and capacity is None:
         # Preserve the reader's diagnostic without returning any URL on failure.
         print(result.stdout.decode("utf-8", errors="replace").strip(), file=sys.stderr)
-    check(result.returncode == 0 and result.stdout == b'"' + expected.encode() + b'"\n',
-          "reader did not verify this edition")
+    check(result.returncode == 0, "reader did not verify this edition")
+    if capacity is None:
+        check(result.stdout == b'"' + expected.encode() + b'"\n', "unexpected reader response")
+        return None
+    answer = atlas.assets.src.debris.decode_json(result.stdout, "retained capacity answer")
+    check(isinstance(answer, dict) and answer.get("release") == expected, "different capacity edition")
+    if set(answer) == {"release", "refusal"}:
+        raise atlas.payload.Refusal(*answer["refusal"])
+    check(set(answer) == {"release", "result"} and isinstance(answer["result"], dict),
+          "missing capacity result")
+    return answer["result"]
 
 
-def reopen(workspace, revision, expected, receipt=None):
-    """Return a digest-specific SNAPSHOT, never an unverified or movable CURRENT URL."""
+@contextmanager
+def reading(workspace, receipt, *, current, expected=None):
+    """Hold the receipt, selected snapshot and (for live reads) the same link through use."""
     root = workspace.resolve() / "data/atlas"
     check(not root.parent.is_symlink() and not root.is_symlink(), "linked atlas store")
-    check(re.fullmatch(atlas.HEX, expected), "supply the recorded release digest")
     path = receipt if receipt is not None else root / "installed.receipt"
+
+    def stamp(file):
+        stat = file.lstat()
+        return stat.st_dev, stat.st_ino, stat.st_ctime_ns
+
+    def identity():
+        return stamp(path), stamp(root / "current") if current else None
+
     saved, raw = atlas.read_receipt(root, path)
-    if saved["release"] != expected or (receipt is None and atlas.current(root) != expected):
+    release = saved["release"]
+    if (expected is not None and release != expected) or (current and atlas.current(root) != release):
         raise atlas.payload.Refusal(530, 8, "different saved release", RETRY)
-    before = atlas.snapshot_state(root, expected)
-    manifest = atlas.check_saved_snapshot(workspace, root, saved)
-    directory = export_reader(root.parent, revision)
-    verify_reader(directory, root, expected)
-    atlas.unchanged(root, expected, before)
-    if atlas.read_receipt(root, path)[1] != raw or (receipt is None and atlas.current(root) != expected):
+    original = identity()
+    before = atlas.snapshot_state(root, release)
+    yield root, saved
+    atlas.unchanged(root, release, before)
+    if (atlas.read_receipt(root, path)[1] != raw or (current and atlas.current(root) != release)
+            or identity() != original):
         raise atlas.payload.Refusal(530, 8, "receipt or selection changed while opening the atlas", RETRY)
+
+
+def reopen(workspace, revision, expected, receipt=None, *, capacity=None):
+    """Return a digest-specific SNAPSHOT, never an unverified or movable CURRENT URL."""
+    check(re.fullmatch(atlas.HEX, expected), "supply the recorded release digest")
+    with reading(workspace, receipt, current=receipt is None, expected=expected) as (root, saved):
+        manifest = atlas.check_saved_snapshot(workspace, root, saved)
+        directory = export_reader(root.parent, revision)
+        result = verify_reader(directory, root, expected, capacity)
     entry = root / "releases" / expected / "index.html"
-    return {
+    opened = {
         "edition": atlas.edition_label(entry), "url": entry.as_uri(), "release": expected,
         "reader": revision, "reader_directory": str(directory), "python": sys.version.split()[0],
         "selection": manifest.get("selection"), "views": {k: v["pin"] for k, v in manifest["views"].items()},
         "export_authorized": False,
     }
+    if capacity is not None:
+        opened["result"] = result
+    return opened

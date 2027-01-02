@@ -54,6 +54,9 @@ class Replay(unittest.TestCase):
     def test_rehashed_inferences(self):
         name = check.CLI+"contract_ok"
         self.change(name, lambda row: row["evidence"].update(world="shadow"))
+        self.change(name, lambda row: row["evidence"].update(verb="mirror field-join-report"))
+        self.change(name, lambda row: row["evidence"].update(as_of="2027-04-11"))
+        self.change(name, lambda row: row["evidence"]["result"].update(kind="set"))
         self.change(name, lambda row: row["evidence"]["no_claim"].update(execution_authorized=True))
         self.change(name, lambda row: row["evidence"]["result"].update(owner_consent_verified=True))
         self.change(name, lambda row: row["evidence"]["result"].update(point_mass_tons="17.500000"))

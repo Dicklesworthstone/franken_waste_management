@@ -14,11 +14,16 @@ use fwaste_ingest::compile::check_staleness_clock;
 use fwaste_ingest::compile::cumulative::{
     AnnualTableInput, FacilityYearTotal, compile_cumulative_disposal,
 };
-use fwaste_ingest::compile::f3_eval::{F3Market, KillTriggerPolicy, evaluate_f3_gate_twin_01};
+use fwaste_ingest::compile::f3_eval::{
+    F3Market, KillTriggerPolicy, evaluate_f3_gate_twin_01, replay_f3_pairs, replay_f3_policies,
+};
 use fwaste_ingest::compile::forecast_tape::{
     ForecastTapeCandidate, register_forecast_tape_n, verify_forecast_tape_offline,
 };
-use fwaste_ingest::compile::holdout::{parse_mi_egle_with_dialect, reproduce_mi_capacity_table};
+use fwaste_ingest::compile::holdout::{
+    parse_mi_capacity_table, parse_mi_egle_with_dialect, parse_nc_deq_csv,
+    reproduce_mi_capacity_table, reproduce_nc_capacity_table,
+};
 use fwaste_ingest::compile::identity::{
     GhgrpFacilityRecord, LmopLandfillRecord, crosswalk_lmop_ghgrp,
 };
@@ -48,14 +53,14 @@ use fwaste_ingest::field::join_report::{
 };
 use fwaste_ingest::licence::{IntendedUse, RightsRegistry, evaluate_use, lint_store};
 use fwaste_ingest::mirror::{
-    DB_FILE, ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcImport,
+    DB_FILE, ExportLease, MirrorStore, SnapshotInput, StagedArchive, WarcDates, WarcImport,
 };
 use fwaste_ingest::refusals::{IngestError, IngestRefusal, IngestResult, codes};
 use fwaste_ingest::sentinel::{
     SubmissionProvenance, check_independent_validation, evaluate_sentinel, gate_data_04_fixtures,
 };
 use fwaste_ingest::sources::{FetchStatus, KnownAtCut, LicenceTier};
-use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::canonical::diagnostic_text;
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
 use fwaste_wire::noclaim::NoClaimFlags;
 use serde_json::{Value, json};
@@ -76,7 +81,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     };
     if cmd == "help" || cmd == "--help" || cmd == "-h" {
         return ok_envelope(
-            "mirror help",
+            "mirror.help",
             DEFAULT_AS_OF,
             json!({
                 "binary": "fwaste-mirror",
@@ -86,7 +91,11 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                 "backup": "backup --store DIR --dest EMPTY_DIR [--lease-id ID --at UTC]",
                 "restore": "restore-drill --backup DIR --target EMPTY_DIR [--expected-prefix DIGEST] [--expected-manifest DIGEST]",
                 "staged_import": "import-warc accepts --staged-sha256 HEX --expected-responses N together to verify existing T1 objects before admission",
+                "retrieval_days": "import-warc --retrieval-days dates each response on its UTC day. Supply the first day with --valid-from and one publication cut with --known-from.",
                 "disposal": "twin-cumulative --site ID --hist FILE (--annual FILE [--require-through YEAR] [--rows-sha256 HEX] | --closed-before YEAR)",
+                "michigan": "twin-parse-mi (--mi-egle CSV | --mi-table CSV --fiscal-year YYYY [--rows-sha256 HEX]) --source-snapshot ID --valid-from DATE --known-from UTC [--as-of DATE --max-age-days N]",
+                "north_carolina": "twin-parse-nc --nc-deq CSV --source-snapshot ID --valid-from DATE --known-from UTC [--as-of DATE --max-age-days N]",
+                "market_draws": "twin-f3-eval --markets FILE [--compare-pairs | --compare-policies]",
                 "subcommands": [
                     "put",
                     "import-warc",
@@ -113,6 +122,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
                     "twin-parse-ca",
                     "twin-tasks",
                     "twin-parse-mi",
+                    "twin-parse-nc",
                     "twin-forecast-tape",
                     "twin-f3-eval",
                     "twin-identity-relations",
@@ -125,7 +135,7 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     }
 
     let rest = &args[1..];
-    let verb = format!("mirror {cmd}");
+    let verb = format!("mirror.{cmd}");
     let res = match cmd {
         "put" => cmd_put(rest),
         "import-warc" => cmd_import_warc(rest),
@@ -151,16 +161,19 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
         "twin-parse-tx" => cmd_twin_parse_tx(rest),
         "twin-parse-ca" => cmd_twin_parse_ca(rest),
         "twin-tasks" => cmd_twin_tasks(rest),
-        "twin-parse-mi" => cmd_twin_parse_mi(rest),
+        "twin-parse-mi" | "twin-parse-nc" => return cmd_twin_parse_holdout(cmd, &verb, rest),
         "twin-forecast-tape" => cmd_twin_forecast_tape(rest),
         "twin-f3-eval" => cmd_twin_f3_eval(rest),
         "twin-identity-relations" => cmd_twin_identity_relations(rest),
         "field-ingest-drop" => cmd_field_ingest_drop(rest),
         "field-lint-readonly" => cmd_field_lint_readonly(rest),
         "field-join-report" => return cmd_field_join_report(&verb, rest),
-        other => Err(IngestError::Usage(format!(
-            "unknown subcommand {other:?}; run `fwaste-mirror help`"
-        ))),
+        other => {
+            return usage_envelope(
+                "mirror",
+                &format!("unknown subcommand {other:?}; run `fwaste-mirror help`"),
+            );
+        }
     };
 
     match res {
@@ -169,12 +182,46 @@ pub fn dispatch(args: &[String]) -> (ExitCode, Envelope) {
     }
 }
 
-/// Serialize an envelope to canonical JSON bytes (`FMT-ENV-1`).
-pub fn encode_envelope(env: &Envelope) -> Vec<u8> {
-    to_canonical_bytes(env).expect("FMT-ENV-1 envelope must serialize canonically")
+/// Reject non-UTF-8 arguments before opening a store or output file.
+pub fn invalid_arguments() -> (ExitCode, Envelope) {
+    usage_envelope("mirror", "supply UTF-8 arguments and paths")
 }
 
-fn ok_envelope(verb: &str, as_of: &str, result: Value) -> (ExitCode, Envelope) {
+/// Validate the actual response before releasing either its status or its bytes.
+/// A write may already have happened when encoding fails. Never retry it here.
+pub fn encode_envelope(env: &Envelope) -> (ExitCode, Vec<u8>) {
+    if let Ok(bytes) = env.to_canonical_bytes() {
+        return (env.exit, bytes);
+    }
+    let mut failure = IngestRefusal::new(531, "mirror response cannot be represented as FMT-ENV-1")
+        .envelope("mirror", &instant(DEFAULT_AS_OF));
+    let action = NextAction::human(
+        "Check the store and any output files before retrying. Inspect the input for invalid text or numbers.",
+    );
+    failure.refusals[0].next = action.clone();
+    failure.next_actions = vec![action];
+    (
+        failure.exit,
+        failure
+            .to_canonical_bytes()
+            .expect("constant verification failure"),
+    )
+}
+
+// A civil date denotes the start of that day in the simulation. Preserve
+// full transaction instants and the separate result.as_known_at retrieval cut.
+fn instant(as_of: &str) -> String {
+    if as_of.len() == 10 {
+        format!("{as_of}T00:00:00Z")
+    } else {
+        as_of.to_owned()
+    }
+}
+
+fn ok_envelope(verb: &str, as_of: &str, mut result: Value) -> (ExitCode, Envelope) {
+    if let Some(fields) = result.as_object_mut() {
+        fields.entry("kind").or_insert_with(|| json!("report"));
+    }
     (
         ExitCode::Ok,
         Envelope {
@@ -186,7 +233,7 @@ fn ok_envelope(verb: &str, as_of: &str, result: Value) -> (ExitCode, Envelope) {
             mandate: None,
             principal: None,
             plan_digest: None,
-            as_of: as_of.to_string(),
+            as_of: instant(as_of),
             determinism: Determinism::Bitwise,
             result: Some(result),
             refusals: Vec::new(),
@@ -204,29 +251,63 @@ fn usage_envelope(verb: &str, msg: &str) -> (ExitCode, Envelope) {
 fn err_envelope(verb: &str, as_of: &str, err: IngestError) -> (ExitCode, Envelope) {
     let exit = err.exit();
     let (msg, next) = match err {
-        IngestError::Refused(r) => return (exit, r.envelope(verb, as_of)),
+        IngestError::Refused(r) => {
+            let mut env = r.envelope(verb, &instant(as_of));
+            // These operators are inspecting a store without an agent catalog or pin.
+            let repair = match (verb, r.code) {
+                (
+                    "mirror.twin-parse-mi" | "mirror.twin-parse-nc",
+                    codes::REF_QUARANTINED | codes::REF_SEMANTIC_DRIFT,
+                ) => {
+                    "Check the dated state release, headers, units, facility keys and printed totals. Restore the original rows before retrying the same comparison."
+                }
+                ("mirror.twin-f3-eval", codes::REF_REPLAY_MISMATCH) => {
+                    "Keep the direct evaluation. Run fwaste-mirror twin-f3-eval on the same markets without --compare-pairs and inspect the first divergent draw or timeout."
+                }
+                ("mirror.export-catalog", codes::REF_RIGHTS_DENIED | codes::REF_T3_ISOLATED) => {
+                    "Run fwaste-mirror lint-rights on the same store and cut. Check the source, registered release, tier and local use before exporting a new catalog."
+                }
+                ("mirror.lint-rights" | "mirror.check-rights", codes::REF_T3_ISOLATED) => {
+                    "Keep this release isolated. Check internal_t3_isolated_lane with fwaste-mirror check-rights."
+                }
+                ("mirror.lint-rights" | "mirror.check-rights", codes::REF_RIGHTS_DENIED) => {
+                    "Match the source, release and intended use to the registered grant. Run fwaste-mirror check-rights before using the data."
+                }
+                ("mirror.read", codes::REF_FETCH_NOT_ABSENCE) => {
+                    "Run fwaste-mirror quarantine on the same store and cut. Retry the failed or incomplete fetch before treating this release as complete."
+                }
+                ("mirror.read", codes::REF_QUARANTINED) => {
+                    "Run fwaste-mirror quarantine on the same store and cut. Inspect the schema and revalidate the parser before reading this release."
+                }
+                ("mirror.twin-parse-ca", codes::REF_QUARANTINED) => {
+                    "Check the original SWIS activity export and any RDRS file. Verify column names, ZIP Code boundaries and row widths before rerunning fwaste-mirror twin-parse-ca."
+                }
+                ("mirror.read", codes::REF_SEMANTIC_DRIFT) => {
+                    "Run fwaste-mirror quarantine on the same store and cut. Review the semantic change and rerun the sentinel."
+                }
+                _ => return (exit, env),
+            };
+            let next = NextAction::human(repair);
+            env.refusals[0].next = next.clone();
+            env.next_actions = vec![next];
+            return (exit, env);
+        }
         IngestError::Usage(msg) => (
             msg,
-            NextAction::cmd(
-                &["fwaste-mirror", "help"],
-                "show valid fwaste-mirror flags and subcommands",
+            NextAction::human("Run fwaste-mirror help to check flags and subcommands."),
+        ),
+        IngestError::Missing(msg) => (
+            msg,
+            NextAction::human("Check the named file or store and supply its correct path."),
+        ),
+        IngestError::Io(msg) => (
+            msg,
+            NextAction::human(
+                "Check the disk, permissions and store for partial writes before retrying.",
             ),
         ),
-        IngestError::Missing(msg) => {
-            let next = NextAction::human(&format!(
-                "put the file or store where the call names it, or name where it is, then make the same call: {msg}"
-            ));
-            (msg, next)
-        }
-        IngestError::Io(msg) => {
-            let next = NextAction::human(&format!(
-                "nothing was confirmed as written: check the disk, its permissions and the store named here before \
-                 the same call: {msg}"
-            ));
-            (msg, next)
-        }
     };
-    let (_, mut env) = ok_envelope(verb, as_of, json!({ "error": msg }));
+    let (_, mut env) = ok_envelope(verb, as_of, json!({ "error": diagnostic_text(&msg) }));
     env.ok = false;
     env.exit = exit;
     env.next_actions.push(next);
@@ -405,7 +486,7 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
             "valid-from",
             "known-from",
         ],
-        &["baseline-immutable"],
+        &["baseline-immutable", "retrieval-days"],
     )?;
     let source = f.req("source")?;
     let warc_path = Path::new(f.req("warc")?);
@@ -431,7 +512,12 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
         }
     };
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
-    let report = store.import_warc_checked(
+    let dates = if f.has("retrieval-days") {
+        WarcDates::Retrieval
+    } else {
+        WarcDates::Fixed
+    };
+    let report = store.import_warc_dated(
         warc_path,
         WarcImport {
             source,
@@ -443,6 +529,7 @@ fn cmd_import_warc(args: &[String]) -> IngestResult<(String, Value)> {
             baseline_immutable: f.has("baseline-immutable"),
             staged,
         },
+        dates,
     )?;
     let prefix = store.prefix_digest()?;
     Ok((
@@ -472,19 +559,17 @@ fn cmd_read(args: &[String]) -> IngestResult<(String, Value)> {
     let store = MirrorStore::open(Path::new(f.req("store")?))?;
     let source = f.req("source")?;
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
-    let (snap, bytes) = match f.opt("snapshot-id") {
-        Some(id) => store.read_snapshot_at(source, id, cut)?,
-        None => store.read_latest_at(source, cut)?,
-    };
-
-    if let Some(max_age_s) = f.opt("max-age-days") {
+    let freshness = if let Some(max_age_s) = f.opt("max-age-days") {
         let max_age: u32 = max_age_s.parse().map_err(|e| {
             IngestError::Usage(format!("invalid --max-age-days {max_age_s:?}: {e}"))
         })?;
         let as_of = Date::parse(f.req("as-of")?)
             .map_err(|e| IngestError::Usage(format!("invalid --as-of: {e}")))?;
-        snap.check_staleness(max_age, as_of)?;
-    }
+        Some((max_age, as_of))
+    } else {
+        None
+    };
+    let (snap, bytes) = store.read_at(source, f.opt("snapshot-id"), cut, freshness)?;
 
     if let Some(out_path) = f.opt("out") {
         let p = Path::new(out_path);
@@ -548,15 +633,16 @@ fn cmd_status(args: &[String]) -> IngestResult<(String, Value)> {
     let cut = KnownAtCut::parse(f.req("as-known-at")?)?;
     let snap = store.latest_snapshot_at(source, cut)?;
     let expired = store.expiry_for(&snap.cas_digest)?;
-    Ok((
-        snap.valid_from.clone(),
-        json!({
-            "source": source,
-            "as_known_at": cut.to_rfc3339(),
-            "latest_snapshot": snap,
-            "expired": expired,
-        }),
-    ))
+    let mut report = json!({
+        "source": source,
+        "as_known_at": cut.to_rfc3339(),
+        "latest_snapshot": snap,
+        "expired": expired,
+    });
+    if snap.status != snap.effective_status() {
+        report["effective_status"] = json!(snap.effective_status());
+    }
+    Ok((snap.valid_from, report))
 }
 
 fn cmd_quarantine(args: &[String]) -> IngestResult<(String, Value)> {
@@ -725,8 +811,10 @@ fn cmd_lint_rights(args: &[String]) -> IngestResult<(String, Value)> {
                 first.detail
             ),
         )
-        .with_arg("<src>", &first.source)
-        .with_arg("<u>", intended.map(|u| u.as_str()).unwrap_or("store_lint"));
+        .with_arg("<src>", &first.source);
+        if let Some(use_case) = intended {
+            r = r.with_arg("<u>", use_case.as_str());
+        }
         for finding in &report.findings {
             r = r.with_evidence(format!(
                 "{} {} ({}): {}",
@@ -780,10 +868,16 @@ fn cmd_check_gate_data_03(args: &[String]) -> IngestResult<(String, Value)> {
     let swis_bytes = encode_utf16le_no_bom(swis_csv);
     let swis_strict_failed = strict_parse_swis(&swis_bytes).is_err();
     let swis_ok = parse_swis_with_dialect(&swis_bytes)?;
+    let activity = "ZIP Code.Reporting Agency Legal Name,County,\r\n\
+                    \"01234\".\"Example Agency, Inc.\",\"Example\",\r\n";
+    let joined = parse_swis_with_dialect(&encode_utf16le_no_bom(activity))?;
     results.push(json!({
         "rule": DialectRuleId::SwisUtf16LeShiftedHeader.as_str(),
-        "strict_failed": swis_strict_failed,
+        "strict_failed": swis_strict_failed && strict_parse_swis(activity.as_bytes()).is_err(),
         "dialect_passed": swis_ok.header_shift_repaired
+            && joined.header_shift_repaired && joined.rows.first().is_some_and(|row|
+                row.get("ZIP Code").map(String::as_str) == Some("01234")
+                && row.get("Reporting Agency Legal Name").map(String::as_str) == Some("Example Agency, Inc."))
             && swis_ok.rows.first().and_then(|r| r.get("County")).map(String::as_str) == Some("Riverside"),
     }));
 
@@ -1319,26 +1413,91 @@ fn cmd_twin_tasks(args: &[String]) -> IngestResult<(String, Value)> {
     ))
 }
 
-fn cmd_twin_parse_mi(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(
+fn cmd_twin_parse_holdout(cmd: &str, verb: &str, args: &[String]) -> (ExitCode, Envelope) {
+    let f = match Flags::parse(
         args,
         &[
             "mi-egle",
+            "mi-table",
+            "nc-deq",
             "source-snapshot",
             "valid-from",
             "known-from",
             "as-of",
             "max-age-days",
+            "fiscal-year",
+            "rows-sha256",
         ],
         &[],
-    )?;
-    let csv_path = Path::new(f.req("mi-egle")?);
+    ) {
+        Ok(parsed) => parsed,
+        Err(e) => return err_envelope(verb, DEFAULT_AS_OF, e),
+    };
+    // Bind refusals to the same clock as successes. Never use an invalid
+    // or ambiguous command-line timestamp as an envelope field.
+    let instant = f.req("known-from").and_then(|raw| {
+        TxTime::parse(raw)
+            .map(|time| (raw, time))
+            .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))
+    });
+    let (raw, known_from) = match instant {
+        Ok(pair) => pair,
+        Err(e) => return err_envelope(verb, DEFAULT_AS_OF, e),
+    };
+    match holdout_report(cmd, &f, raw, known_from) {
+        Ok(report) => ok_envelope(verb, raw, report),
+        Err(e) => err_envelope(verb, raw, e),
+    }
+}
+
+fn holdout_report(
+    cmd: &str,
+    f: &Flags,
+    known_from_s: &str,
+    known_from: TxTime,
+) -> IngestResult<Value> {
+    let (source, file) = match (cmd, f.opt("mi-egle"), f.opt("mi-table"), f.opt("nc-deq")) {
+        ("twin-parse-mi", Some(file), None, None) => ("mi.egle_solid_waste", file),
+        ("twin-parse-mi", None, Some(file), None) => ("mi.rswl", file),
+        ("twin-parse-nc", None, None, Some(file)) => ("nc.deq_solid_waste", file),
+        _ => return Err(IngestError::Usage(
+            "use exactly one of --mi-egle or --mi-table with twin-parse-mi, or --nc-deq with twin-parse-nc".into())),
+    };
+    let expected = f.opt("rows-sha256");
+    let table_year = if source == "mi.rswl" {
+        let year = f.req("fiscal-year")?;
+        if year.len() != 4 || year.starts_with('0') || !year.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(IngestError::Usage(
+                "expected --fiscal-year YYYY for the capacity table".into(),
+            ));
+        }
+        if expected
+            .is_some_and(|pin| pin.len() != 64 || !pin.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(IngestError::Usage(
+                "expected 64 hex digits for --rows-sha256".into(),
+            ));
+        }
+        Some(
+            year.parse::<u16>()
+                .map_err(|e| IngestError::Usage(e.to_string()))?,
+        )
+    } else {
+        if f.opt("fiscal-year").is_some() || expected.is_some() {
+            return Err(IngestError::Usage(
+                "--fiscal-year and --rows-sha256 require --mi-table".into(),
+            ));
+        }
+        None
+    };
     let snap = f.req("source-snapshot")?;
+    if snap.trim().is_empty() {
+        return Err(IngestError::Usage(
+            "supply a nonempty --source-snapshot".into(),
+        ));
+    }
     let valid_from = Date::parse(f.req("valid-from")?)
         .map_err(|e| IngestError::Usage(format!("invalid --valid-from: {e}")))?;
-    let known_from_s = f.req("known-from")?;
-    let known_from = TxTime::parse(known_from_s)
-        .map_err(|e| IngestError::Usage(format!("invalid --known-from: {e}")))?;
     let (as_of, max_age) = match (f.opt("as-of"), f.opt("max-age-days")) {
         (Some(as_of_s), Some(max_s)) => (
             Date::parse(as_of_s)
@@ -1354,18 +1513,73 @@ fn cmd_twin_parse_mi(args: &[String]) -> IngestResult<(String, Value)> {
             ));
         }
     };
-    let text = fs::read_to_string(csv_path)
-        .map_err(|e| IngestError::Missing(format!("{}: {e}", csv_path.display())))?;
-    let records = parse_mi_egle_with_dialect(&text, snap, valid_from, known_from)?;
-    let summary = reproduce_mi_capacity_table(&records, as_of, known_from, max_age)?;
-    Ok((
-        known_from_s.to_string(),
+    // In the state survey commands valid_from is the release date, not
+    // the end of the measured fiscal year. A later observation may look
+    // back at an older reporting period. It cannot predate publication.
+    if snap == "mi.rswl:FY2025:table4"
+        && (table_year != Some(2025) || valid_from.to_string() != "2026-03-11")
+    {
+        return Err(IngestRefusal::new(
+            codes::REF_SEMANTIC_DRIFT,
+            "Michigan FY2025 Table 4 requires its original fiscal year and release date",
+        )
+        .with_arg("<src>", source)
+        .into());
+    }
+    if known_from.unix_seconds().div_euclid(86_400) < valid_from.days_since_epoch() {
+        return Err(IngestRefusal::new(
+            codes::REF_BACKDATED_KNOWLEDGE,
+            format!("{source} cannot be known before its {valid_from} release"),
+        )
+        .into());
+    }
+    if valid_from > as_of {
+        return Err(IngestRefusal::new(
+            codes::REF_NO_SNAPSHOT,
+            format!("{source} has no release valid at {as_of}"),
+        )
+        .with_arg("<src>", source)
+        .into());
+    }
+    check_staleness_clock(source, valid_from, as_of, max_age)?;
+    let text = fs::read_to_string(file).map_err(|e| {
+        let (code, reason) = if e.kind() == std::io::ErrorKind::InvalidData {
+            (codes::REF_QUARANTINED, "expected a UTF-8 state release")
+        } else {
+            (
+                codes::REF_NO_SNAPSHOT,
+                "cannot read the selected state release",
+            )
+        };
+        IngestRefusal::new(code, reason).with_arg("<src>", source)
+    })?;
+    let report = if let Some(year) = table_year {
+        let table = parse_mi_capacity_table(&text)?;
+        if expected.is_some_and(|pin| !pin.eq_ignore_ascii_case(&table.rows_sha256)) {
+            return Err(IngestRefusal::new(
+                codes::REF_SEMANTIC_DRIFT,
+                "Michigan Table 4 differs from the reviewed facility rows",
+            )
+            .with_arg("<src>", source)
+            .into());
+        }
         json!({
-            "adapter": "mi.egle_solid_waste",
-            "summary": summary,
-            "records": records,
-        }),
-    ))
+            "adapter":source,"source_snapshot":snap,"valid_from":valid_from,
+            "as_of_valid":as_of,"as_known_at":known_from_s,"fiscal_year":year,
+            "table":table,"pin_checked":expected.is_some(),
+            "capacity_disclosure_claim":false,"holdout_provenance_verified":false,
+        })
+    } else if source == "nc.deq_solid_waste" {
+        let records = parse_nc_deq_csv(&text, snap, valid_from, known_from)?;
+        let summary = reproduce_nc_capacity_table(&records, as_of, known_from, max_age)?;
+        json!({"adapter":source,"summary":summary,"records":records,
+            "posted_fees_are_paid_prices":false,"capacity_disclosure_claim":false})
+    } else {
+        let records = parse_mi_egle_with_dialect(&text, snap, valid_from, known_from)?;
+        let summary = reproduce_mi_capacity_table(&records, as_of, known_from, max_age)?;
+        json!({"adapter":source,"summary":summary,"records":records})
+    };
+    Ok(report)
 }
 
 fn cmd_twin_forecast_tape(args: &[String]) -> IngestResult<(String, Value)> {
@@ -1433,13 +1647,34 @@ fn cmd_twin_forecast_tape(args: &[String]) -> IngestResult<(String, Value)> {
 }
 
 fn cmd_twin_f3_eval(args: &[String]) -> IngestResult<(String, Value)> {
-    let f = Flags::parse(args, &["markets"], &[])?;
+    let f = Flags::parse(args, &["markets"], &["compare-pairs", "compare-policies"])?;
+    if f.has("compare-policies") && f.has("compare-pairs") {
+        return Err(IngestError::Usage(
+            "--compare-policies already includes the draw comparison. Select one mode.".into(),
+        ));
+    }
     let markets_path = Path::new(f.req("markets")?);
     let raw = fs::read(markets_path)
         .map_err(|e| IngestError::Missing(format!("{}: {e}", markets_path.display())))?;
     let markets: Vec<F3Market> = serde_json::from_slice(&raw)
         .map_err(|e| IngestError::Usage(format!("invalid --markets JSON: {e}")))?;
-    let report = evaluate_f3_gate_twin_01(&markets, KillTriggerPolicy::AnyGateFailureTriggersKill)?;
+    if f.has("compare-policies") {
+        let replay = replay_f3_policies(&markets)?;
+        return Ok((
+            DEFAULT_AS_OF.to_string(),
+            json!({"diagnostic_only":true,"publication_authorized":false,
+                "markets_sha256":format!("sha256:{:x}",Sha256::digest(&raw)), "comparison":replay}),
+        ));
+    }
+    let policy = KillTriggerPolicy::AnyGateFailureTriggersKill;
+    if f.has("compare-pairs") {
+        let (report, draws) = replay_f3_pairs(&markets, policy)?;
+        return Ok((
+            DEFAULT_AS_OF.to_string(),
+            json!({"diagnostic_only": true, "draws": draws, "report": report}),
+        ));
+    }
+    let report = evaluate_f3_gate_twin_01(&markets, policy)?;
     let val = serde_json::to_value(&report)
         .map_err(|e| IngestError::Io(format!("encode F3EvaluationReport: {e}")))?;
     Ok((DEFAULT_AS_OF.to_string(), val))

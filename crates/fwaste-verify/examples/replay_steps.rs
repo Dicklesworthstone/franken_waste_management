@@ -5,38 +5,21 @@
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_wire::envelope::NextAction;
 use serde_json::json;
-use sha2::{Digest as _, Sha256};
+use std::env;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::ExitCode;
-use std::{env, fs};
 
 fn inspect(args: &[String]) -> Result<usize, String> {
     let [command, run, dir] = args else {
         return Err("supply e2e:<name>, the run id, the capture directory and stdin".into());
     };
     let dir = Path::new(dir);
-    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-        return Err("supply the original capture directory".into());
-    }
     let mut stream = String::new();
     io::stdin()
         .read_to_string(&mut stream)
         .map_err(|_| "cannot read the run's step log")?;
-    let count = fwaste_verify::e2e::scenarios::replay(command, run, &stream, |name| {
-        let file = dir.join(format!("{:x}", Sha256::digest(name.as_bytes())));
-        if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            return Err(format!("missing or substituted capture for {name}"));
-        }
-        fs::read(file).map_err(|_| format!("unreadable capture for {name}"))
-    })?;
-    let found = fs::read_dir(dir)
-        .and_then(|mut files| files.try_fold(0, |n, entry| entry.map(|_| n + 1)))
-        .map_err(|_| "cannot inventory the original capture directory")?;
-    if found != count {
-        return Err("unexpected extra captures".into());
-    }
-    Ok(count)
+    fwaste_verify::e2e::replay_files(command, run, &stream, dir)
 }
 
 fn rejection(error: &Refusal) -> serde_json::Value {

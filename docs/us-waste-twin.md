@@ -313,6 +313,12 @@ so a later switch of `current` cannot redirect the link. Use `bookmark` for the 
 If a check fails, keep the original receipt and both editions for investigation. Do not switch
 the pointer or issue a new receipt to make the old one match.
 
+For a [capacity question on a saved edition](capacity-review.md#ask-a-saved-edition),
+give `capacity.py` the same `--reader`, `--expect` and optional `--receipt` before
+the command. The original evaluator checks the edition again and answers the
+question directly. Keep the two approved pins even when both editions have
+identical study data.
+
 For a new candidate, run the [capacity check](../tests/e2e/bd-231/capacity_audit.py) before
 selection. The truck check waits for the ledger table to render, checks all 12 fields of
 each trip against the Python schedule, closes and reopens the ledger, then checks an empty

@@ -1,4 +1,4 @@
-"""Compare E-GGRT links across two ECHO observations for the same BD-000 HH reporters."""
+"""Compare E-GGRT links across successive ECHO observations for the same BD-000 HH reporters."""
 import argparse
 from collections import Counter
 import csv
@@ -81,53 +81,134 @@ def state_review(sites, records, cut):
     return {k: v["reason"] for k, v in site_card.registry_review(cards).items()}
 
 
-def compare(root, pin, cut, states, swis_observation=None):
+def checked_cuts(echo, swis, cut):
+    """Check every manifest before opening any historical download."""
     if datetime.strptime(cut, "%Y-%m-%dT%H:%M:%SZ").isoformat() + "Z" != cut:
         raise ValueError("expected a UTC timestamp to the second")
-    received, _ = refresh.inputs(root, "echo", pin)
-    if cut < received:
-        raise payload.Refusal(253, 5, "ECHO observation not yet available", f"Retry at {received} or later.")
-    if swis_observation:
-        import swis_refresh
-        if not states:
-            raise ValueError("a SWIS observation requires local state review")
-        directory, swis_pin = swis_observation
-        swis_cut, _ = refresh.pinned_files(directory, swis_refresh.SCOPE, swis_pin, [swis_refresh.NAME])
-        if cut < swis_cut:
-            raise payload.Refusal(253, 5, "SWIS observation not yet available", f"Retry at {swis_cut} or later.")
-    paths, batches, _ = refresh.checked(root, "echo", pin)
+    required = []
+    for lane, observations in (("ECHO", echo), ("SWIS", swis)):
+        previous = None
+        for root, pin in observations:
+            if lane == "ECHO":
+                received, _ = refresh.inputs(root, "echo", pin)
+            else:
+                import swis_refresh
+                received, _ = refresh.pinned_files(root, swis_refresh.SCOPE, pin, [swis_refresh.NAME])
+            if previous is not None and received <= previous:
+                raise payload.Refusal(208, 3, f"out-of-order {lane} observations",
+                                      "Supply distinct captures in acquisition order, earliest first.")
+            previous = received
+        if previous:
+            required.append((previous, lane))
+    latest, lane = max(required)
+    if cut < latest:
+        raise payload.Refusal(253, 5, f"{lane} observation not yet available", f"Retry at {latest} or later.")
+
+
+def read_registry(sites, paths, batches, summary, prior):
+    """Recheck each WARC. Identical FRS bytes need only one full CSV join."""
     name = "epa.echo-fetch"
     warc, digest, cdx, cdx_pin = paths[name]
+    snap, = (r for r in batches[name] if r["url"] == frs.URL)
+    meta = dict(known_from=summary["known_from"], capture_sha256=summary["capture_sha256"],
+                warc_sha256=digest, snapshot_id=snap["id"], download_sha256=snap["payload_sha256"])
+    if prior is not None and prior[0]["download_sha256"] == meta["download_sha256"]:
+        return dict(meta, archive_records=prior[0]["archive_records"]), prior[1]
     index = payload.entries(payload.verified(cdx, cdx_pin, 128 << 10), name)
     with warc.open("rb") as stream:
         download, = payload.members(stream, index, [frs.URL], digest, name)
-    snap, = (r for r in batches[name] if r["url"] == frs.URL)
+    if download["sha256"] != snap["payload_sha256"]:
+        raise payload.Refusal(530, 8, "the registry download differs from the snapshot",
+                              "Restore the selected ECHO archive and index together.")
+    records, totals = registry(sites, download["body"])
+    return dict(meta, archive_records=totals), records
+
+
+def review_delta(old, new):
+    return dict(before=old, after=new, newly_flagged=sorted(new.keys() - old.keys()),
+                no_longer_flagged=sorted(old.keys() - new.keys()))
+
+
+def compare_releases(sites, baseline, observations, cut, states):
+    """Keep the first-to-last comparison and the changes between consecutive observations."""
+    before = previous = baseline["sites"]
+    old = prior_review = state_review(sites, before, cut) if states else None
+    previous_cut = baseline["captured_at"]
+    steps, seen = [], Counter()
+    for meta, records in observations:
+        step = differences(sites, previous, records)
+        seen.update(step["changed_ids"].keys())
+        step.update(meta, previous_known_from=previous_cut)
+        if states:
+            review = prior_review if records is previous else state_review(sites, records, cut)
+            step["local_review"] = review_delta(prior_review, review)
+            prior_review = review
+        steps.append(step)
+        previous, previous_cut = records, meta["known_from"]
+    if not steps:
+        refresh.incomplete("missing ECHO observation")
+    result = differences(sites, before, previous)
+    result.update(meta, as_known_at=cut, source=frs.URL, prior_sha256=baseline["digest_sha256"],
+                  diagnostic_only=True, relation="CandidateMatch", export_authorized=False,
+                  before=baseline["comparisons"], after=dict(Counter(r["comparison"] for r in previous.values())))
+    if states:
+        result["local_review"] = review_delta(old, prior_review)
+    if len(steps) > 1:
+        result["history"] = dict(steps=steps, reporters_changed=len(seen),
+                                 changed_again=sorted(k for k, n in seen.items() if n > 1),
+                                 returned_to_baseline=sorted(seen.keys() - result["changed_ids"].keys()))
+    return result
+
+
+def compare_support(result, observations):
+    import swis_refresh
+    # Cross each observed pair with each separate SWIS release. Use a
+    # step number internally so a second change cannot erase the first.
+    reports = [result, *result.get("history", {}).get("steps", [])]
+    pairs = {(i, key): (row["before"]["frs_id"], row["after"]["frs_id"])
+             for i, report in enumerate(reports) for key, row in report["changed_ids"].items()
+             if row["state"] == "CA"}
+    releases = swis_refresh.series(observations, pairs=pairs)
+    result["swis_review"] = []
+    for files, _, summary in releases:
+        received = summary["known_from"]
+        support = [{} for _ in reports]
+        for (i, key), value in summary["exact_support"].items():
+            support[i][key] = value
+        row = dict(known_from=received, warc_sha256=files[swis_refresh.NAME][1],
+                   exact_support=support[0], export_authorized=False)
+        if len(reports) > 1:
+            # A later state release cannot be attributed to an earlier federal cut.
+            row["steps"] = [dict(echo_known_from=step["known_from"],
+                                 known_from=max(received, step["known_from"]), exact_support=matches)
+                            for step, matches in zip(reports[1:], support[1:], strict=True)]
+        result["swis_review"].append(row)
+    result.update(echo_known_from=result["known_from"],
+                  known_from=max(result["known_from"], releases[-1][2]["known_from"]))
+
+
+def registry_releases(sites, echo):
+    """Read each complete population before a caller selects individual reporters."""
+    prior = None
+    for paths, batches, summary in refresh.ordered_observations("echo", echo):
+        prior = read_registry(sites, paths, batches, summary, prior)
+        yield prior
+
+
+def compare(root, pin, cut, states, swis_observation=None, *, prior_echo=(), prior_swis=()):
+    if (prior_swis or swis_observation) and not states:
+        raise ValueError("a SWIS observation requires local state review")
+    echo = [*prior_echo, (root, pin)]
+    swis = list(prior_swis)
+    if swis_observation:
+        swis.append(swis_observation)
+    checked_cuts(echo, swis, cut)
     sites = frs.ghgrp.read_sites(frs.ghgrp.WARC, include_parents=True)
     baseline = frs.compare(sites, frs.WARC)
-    before = baseline["sites"]
-    after, totals = registry(sites, download["body"])
-    result = differences(sites, before, after)
-    result.update(known_from=received, as_known_at=cut, capture_sha256=pin, source=frs.URL,
-                  prior_sha256=baseline["digest_sha256"], warc_sha256=digest, archive_records=totals,
-                  snapshot_id=snap["id"], download_sha256=snap["payload_sha256"],
-                  diagnostic_only=True, relation="CandidateMatch", export_authorized=False,
-                  before=baseline["comparisons"], after=dict(Counter(r["comparison"] for r in after.values())))
-    if states:
-        old = state_review(sites, before, cut)
-        new = state_review(sites, after, cut)
-        result["local_review"] = dict(before=old, after=new, newly_flagged=sorted(new.keys() - old.keys()),
-                                      no_longer_flagged=sorted(old.keys() - new.keys()))
-    if swis_observation:
-        pairs = {k: (row["before"]["frs_id"], row["after"]["frs_id"])
-                 for k, row in result["changed_ids"].items() if row["state"] == "CA"}
-        # Cross both ECHO keys with both SWIS releases. Changing the registry
-        # key and the activity population at once would confound the two effects.
-        releases = swis_refresh.series([swis_observation], pairs=pairs)
-        result.update(known_from=max(swis_cut, received), echo_known_from=received)
-        result["swis_review"] = [
-            dict(known_from=r["known_from"], warc_sha256=files[swis_refresh.NAME][1],
-                 exact_support=r["exact_support"], export_authorized=False)
-            for files, _, r in releases]
+
+    result = compare_releases(sites, baseline, registry_releases(sites, echo), cut, states)
+    if swis:
+        compare_support(result, swis)
     return result
 
 
@@ -137,10 +218,14 @@ if __name__ == "__main__":
     parser.add_argument("--pin", required=True)
     parser.add_argument("--as-known-at", required=True)
     parser.add_argument("--state-review", action="store_true", help="also check retained TX and restricted CA inputs")
-    parser.add_argument("--swis-observation", nargs=2, metavar=("DIR", "SHA256"),
-                        help="also check both ECHO IDs against a later isolated SWIS capture")
+    parser.add_argument("--prior-echo", nargs=2, metavar=("DIR", "SHA256"), action="append", default=[],
+                        help="earlier ECHO observation, repeat in acquisition order")
+    parser.add_argument("--swis-observation", nargs=2, metavar=("DIR", "SHA256"), action="append", default=[],
+                        help="also check the registry keys against SWIS, repeat in acquisition order")
     args = parser.parse_args()
     if args.swis_observation and not args.state_review:
         parser.error("--swis-observation requires --state-review")
-    swis = (Path(args.swis_observation[0]), args.swis_observation[1]) if args.swis_observation else None
-    sys.exit(payload.run(lambda: compare(args.capture, args.pin, args.as_known_at, args.state_review, swis)))
+    swis = [(Path(root), pin) for root, pin in args.swis_observation]
+    echo = [(Path(root), pin) for root, pin in args.prior_echo]
+    sys.exit(payload.run(lambda: compare(args.capture, args.pin, args.as_known_at, args.state_review,
+                                         swis[-1] if swis else None, prior_echo=echo, prior_swis=swis[:-1])))

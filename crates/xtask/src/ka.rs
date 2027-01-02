@@ -24,18 +24,31 @@
 //! row's inputs makes a later rewrite visible against every earlier record.
 
 use fwaste_core::refusal::{RefCode, Refusal};
+use fwaste_core::{CoreError, CoreResult, Ratio, Rounding};
 use fwaste_verify::digest;
 use fwaste_wire::canonical::to_canonical_bytes;
+use fwaste_wire::exact::Decimal;
+use fwaste_wire::noclaim::NoClaimFlags;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub use fwaste_verify::plan::{Bullet, appendix_k, ids_in, is_ka_id};
 
+mod airspace;
 mod assignments;
+mod route;
 mod stream;
+mod transfer;
+mod units;
+mod value;
+pub use airspace::AIRSPACE_IDS;
+pub use route::ROUTE_IDS;
 pub use stream::STREAM_IDS;
+pub use transfer::TRANSFER_IDS;
+pub use units::UNIT_IDS;
+pub use value::VALUE_IDS;
 
 pub const REGISTER: &str = "registries/ka.toml";
 pub const LOCK: &str = "registries/ka.lock";
@@ -115,6 +128,31 @@ pub struct Fixture<'a> {
 }
 
 impl<'a> Fixture<'a> {
+    /// Compare the entire set, including keys a candidate silently omitted
+    /// or added. Numeric values here are exact display strings.
+    fn check_values(
+        self,
+        label: &str,
+        declared: &BTreeMap<String, String>,
+        measured: &serde_json::Value,
+    ) -> Result<(), Refusal> {
+        for (key, value) in declared {
+            if measured[key].as_str() != Some(value) {
+                return Err(inconsistent(format!(
+                    "{} rev {} {label} {key}: expected {value:?}, obtained {}",
+                    self.id, self.revision, measured[key]
+                )));
+            }
+        }
+        if measured.as_object().map(|o| o.len()) != Some(declared.len()) {
+            return Err(inconsistent(format!(
+                "{} has an incomplete {label} set",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+
     /// A missing input at the process boundary is an inconsistent register.
     pub fn try_input(&self, name: &str) -> Result<&'a str, Refusal> {
         self.inputs.get(name).map(String::as_str).ok_or_else(|| {
@@ -133,6 +171,35 @@ impl<'a> Fixture<'a> {
             ))
         })
     }
+}
+
+fn input(f: Fixture<'_>, name: &str) -> CoreResult<Ratio> {
+    let value = Ratio::from_decimal(Decimal::parse(f.try_input(name)?)?)?;
+    if value.is_negative() {
+        return Err(CoreError::Invalid(format!("negative {name}")));
+    }
+    Ok(value)
+}
+
+fn shown(value: Ratio, scale: u8) -> CoreResult<String> {
+    Ok(value
+        .to_decimal(scale, Rounding::HalfAwayFromZero)?
+        .to_string())
+}
+
+/// Compare the complete set of display values, then label the supporting
+/// calculation as unsigned synthetic output. The E124 example uses this
+/// same comparison without linking the CLI into the gate runner.
+pub fn answer(f: Fixture<'_>, actual: Value, exact: Value) -> CoreResult<Value> {
+    f.check_values("answer", f.expected, &actual)?;
+    Ok(measurement(f, actual, exact))
+}
+
+fn measurement(f: Fixture<'_>, actual: Value, exact: Value) -> Value {
+    json!({
+        "id": f.id, "revision": f.revision, "inputs": f.inputs, "actual": actual, "exact": exact,
+        "synthetic": true, "signed": false, "no_claim": NoClaimFlags::NONE
+    })
 }
 
 /// A register that parsed, follows every rule, and matches its lock.

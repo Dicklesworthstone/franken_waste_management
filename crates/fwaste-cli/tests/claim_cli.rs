@@ -35,14 +35,28 @@ fn fresh(name: &str) -> Scratch {
 }
 
 fn run_fwaste(step: &str, args: &[&str], run_id: &str, log: &mut String) -> (i32, Envelope, Value) {
+    run_with_store(step, args, run_id, log, None)
+}
+
+fn run_with_store(
+    step: &str,
+    args: &[&str],
+    run_id: &str,
+    log: &mut String,
+    store: Option<&str>,
+) -> (i32, Envelope, Value) {
     let cwd = fresh("empty");
     let started = Instant::now();
-    let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
-        .args(args)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fwaste"));
+    cmd.args(args)
         .current_dir(&cwd.0)
-        .env_remove("FWASTE_CLAIM_STORE")
-        .output()
-        .expect("run fwaste");
+        .env_remove("FWASTE_CLAIM_STORE");
+    let mut prefix = String::new();
+    if let Some(path) = store {
+        cmd.env("FWASTE_CLAIM_STORE", path);
+        prefix = format!("env FWASTE_CLAIM_STORE='{}' ", path.replace('\'', "'\\''"));
+    }
+    let out = cmd.output().expect("run fwaste");
     let exit = out.status.code().unwrap_or(-1);
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
@@ -71,7 +85,7 @@ fn run_fwaste(step: &str, args: &[&str], run_id: &str, log: &mut String) -> (i32
         "bead": "BD-013",
         "run_id": run_id,
         "step": step,
-        "command": format!("fwaste {}", args.iter().map(|s| {
+        "command": format!("{prefix}fwaste {}", args.iter().map(|s| {
             if s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b)) {
                 s.to_string()
             } else {
@@ -1123,4 +1137,156 @@ fn a_remedy_neither_drops_the_grant_nor_escapes_quarantine() {
         assert_eq!(denied.mandate, env.mandate);
     }
     assert_eq!(check_steps(&log, &run), Ok(5));
+
+    let mut review = String::new();
+    write(&["claim.show"], false, "charter.lead");
+    let args = [
+        context.as_slice(),
+        &["claim", "show", "claim.measured-1", "--plan"],
+    ]
+    .concat();
+    let (code, planned, _) =
+        run_with_store("granted-preview", &args, &run, &mut review, Some(&store));
+    assert_eq!(code, 0, "{planned:?}");
+    let argv: Vec<_> = planned.next_actions[0]
+        .argv
+        .iter()
+        .skip(1)
+        .map(String::as_str)
+        .collect();
+    let (code, read, _) = run_fwaste("granted-follow", &argv, &run, &mut review);
+    assert_eq!(code, 0);
+    assert_eq!(read.world, planned.world);
+    assert_eq!(read.as_of, planned.as_of);
+    assert_eq!(read.mandate, planned.mandate);
+    assert_eq!(read.principal, planned.principal);
+    write(&["claim.why"], false, "charter.lead");
+    let (code, denied, _) = run_fwaste("granted-revoked", &argv, &run, &mut review);
+    assert_eq!(code, 7);
+    assert_eq!(denied.refusals[0].code, "FWASTE-REF-301");
+    assert!(denied.result.is_none());
+    assert_eq!(check_steps(&review, &run), Ok(3));
+}
+
+#[test]
+fn preview_binds_the_store_selected_by_the_environment_for_every_claim_read() {
+    let dir = fresh("inspected claims");
+    let file = write_claim_store(&dir.0);
+    let bytes = std::fs::read(&file).unwrap();
+    let pin = format!("sha256:{:x}", Sha256::digest(&bytes));
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "claim-preview".into());
+    let mut log = String::new();
+    let mut delayed = Vec::new();
+    let at = ["--as-of", "2026-01-02T00:00:00Z", "claim"];
+    let reads: [&[&str]; 5] = [
+        &[
+            "show",
+            "claim.measured-1",
+            "--require-known",
+            "--cite-as-measured",
+        ],
+        &["why", "claim.missing-evidence", "--check-fields"],
+        &[
+            "lineage",
+            "claim.estimated-2",
+            "--against",
+            "claim.independent-3",
+        ],
+        &["diff", "claim.measured-1", "claim.estimated-2"],
+        &["fuse", "--set", "set.overlap", "--rule", "intersect"],
+    ];
+    for words in reads {
+        let name = words[0];
+        let direct = [at.as_slice(), words, &["--store", &file]].concat();
+        let (code, read, _) = run_fwaste(&format!("{name}-explicit"), &direct, &run, &mut log);
+        assert_eq!(code, 0, "{read:?}");
+        let preview = [at.as_slice(), words, &["--plan"]].concat();
+        let (code, env, _) = run_with_store(
+            &format!("{name}-preview"),
+            &preview,
+            &run,
+            &mut log,
+            Some(&file),
+        );
+        assert_eq!(code, 0, "{env:?}");
+        assert_eq!(env.as_of, read.as_of);
+        assert!(env.receipts.is_empty() && env.plan_digest.is_none());
+        let result = env.result.unwrap();
+        assert_eq!(result.as_object().unwrap().len(), 2);
+        assert_eq!(result["kind"], "report");
+        assert_eq!(result["plan"]["pin"], pin);
+        assert_eq!(result["plan"]["verbs"], json!([read.verb]));
+        assert_eq!(result["plan"]["ready"], true);
+        assert_eq!(result["plan"]["commit_supported"], false);
+        assert_eq!(env.next_actions.len(), 1);
+        delayed = env.next_actions[0].argv.clone();
+        assert_eq!(delayed[0], "fwaste");
+        let args: Vec<_> = delayed.iter().skip(1).map(String::as_str).collect();
+        assert!(args.windows(2).any(|w| w == ["--store", file.as_str()]));
+        assert!(args.windows(2).any(|w| w == ["--pin", pin.as_str()]));
+        assert!(!args.contains(&"--plan"));
+        let (code, followed, _) = run_fwaste(&format!("{name}-reopen"), &args, &run, &mut log);
+        assert_eq!(code, 0);
+        assert_eq!(followed, read);
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    // Even an equivalent JSON document is a different file for review.
+    std::fs::write(&file, [bytes.as_slice(), b"\n"].concat()).unwrap();
+    let args: Vec<_> = delayed.iter().skip(1).map(String::as_str).collect();
+    let (code, changed, _) = run_fwaste("preview-replaced", &args, &run, &mut log);
+    assert_eq!(code, 8);
+    assert_eq!(changed.refusals[0].code, "FWASTE-REF-530");
+    assert!(changed.result.is_none());
+    assert_eq!(check_steps(&log, &run), Ok(16));
+}
+
+#[test]
+fn preview_keeps_claim_failures_and_their_recovery_exact() {
+    let dir = fresh("claim exceptions");
+    let file = write_claim_store(&dir.0);
+    let missing = dir.0.join("unavailable.json");
+    let pin = format!("sha256:{}", "0".repeat(64));
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "claim-review".into());
+    let mut log = String::new();
+    let cases: [(&str, &[&str], i32); 6] = [
+        ("absent", &["show", "claim.measured-1"], 5),
+        ("earlier", &["show", "claim.measured-1"], 5),
+        ("pinned", &["show", "claim.measured-1", "--pin", &pin], 8),
+        ("fields", &["show", "claim.missing-evidence"], 3),
+        (
+            "disputed",
+            &["fuse", "--set", "set.contradiction", "--point"],
+            4,
+        ),
+        (
+            "shared",
+            &[
+                "diff",
+                "claim.measured-1",
+                "claim.estimated-2",
+                "--assume-independent",
+            ],
+            3,
+        ),
+    ];
+    for (name, words, want) in cases {
+        let cut = if name == "earlier" {
+            "2026-01-01T23:59:59Z"
+        } else {
+            "2026-01-02T00:00:00Z"
+        };
+        let store = if name == "absent" {
+            missing.to_str().unwrap()
+        } else {
+            &file
+        };
+        let mut args = [&["--as-of", cut, "claim"][..], words, &["--store", store]].concat();
+        let (code, read, _) = run_fwaste(&format!("{name}-read"), &args, &run, &mut log);
+        assert_eq!(code, want, "{read:?}");
+        args.push("--plan");
+        let (code, planned, _) = run_fwaste(&format!("{name}-plan"), &args, &run, &mut log);
+        assert_eq!(code, want);
+        assert_eq!(planned, read);
+    }
+    assert_eq!(check_steps(&log, &run), Ok(12));
 }

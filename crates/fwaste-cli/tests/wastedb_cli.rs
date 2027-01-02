@@ -53,10 +53,24 @@ impl PackRun {
     }
 
     fn call(&self, root: &Path, pins: &[(&str, &str)], args: &[&str], want: i32) -> Envelope {
-        let out = Command::new(env!("CARGO_BIN_EXE_fwaste"))
+        Self::invoke(&self.0, Some(root), pins, args, want)
+    }
+
+    fn invoke(
+        cwd: &Path,
+        root: Option<&Path>,
+        pins: &[(&str, &str)],
+        args: &[&str],
+        want: i32,
+    ) -> Envelope {
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_fwaste"));
+        cli.env_remove("FWASTE_WASTEDB_ROOT");
+        if let Some(dir) = root {
+            cli.env("FWASTE_WASTEDB_ROOT", dir);
+        }
+        let out = cli
             .args(args)
-            .current_dir(&self.0)
-            .env("FWASTE_WASTEDB_ROOT", root)
+            .current_dir(cwd)
             .env_remove("FWASTE_WASTEDB_EXPECTED_BUNDLE")
             .env_remove("FWASTE_WASTEDB_EXPECTED_SIDECAR")
             .env_remove("FWASTE_TRIAGE_LEDGER")
@@ -258,6 +272,99 @@ const DENSITY: &[&str] = &[
     "--density",
     "bd.msw.loose",
 ];
+
+#[test]
+fn an_incomplete_installation_cannot_borrow_its_parents_materials() {
+    use std::fs;
+    let t = PackRun::new();
+    let parent = t.0.canonicalize().unwrap().join("wastedb");
+    let release = t
+        .call(
+            &parent,
+            &[],
+            &[REFERENCE, &["--out", "wastedb"]].concat(),
+            0,
+        )
+        .result
+        .unwrap();
+    let bundle = &release["bundle_digest"];
+    let pin = [("FWASTE_WASTEDB_EXPECTED_BUNDLE", bundle.as_str().unwrap())];
+    let check = &["wastedb", "bundle", "check"][..];
+
+    for (case, code) in [
+        ("packs only", "FWASTE-REF-513"),
+        ("sidecar only", "FWASTE-REF-205"),
+        ("empty installation", "FWASTE-REF-205"),
+    ] {
+        let inner = t.0.join(case);
+        let child = inner.join("wastedb");
+        let cwd = inner.join("calculations/daily");
+        fs::create_dir_all(&cwd).unwrap();
+        fs::create_dir_all(&child).unwrap();
+        let run = |args: &[&str], want| PackRun::invoke(&cwd, None, &[], args, want);
+        // The Rust source tree also contains directories named wastedb.
+        assert_eq!(&run(check, 0).result.unwrap()["bundle_digest"], bundle);
+        match case {
+            "packs only" => {
+                let dir = "packs/waste-v1";
+                fs::create_dir_all(child.join(dir)).unwrap();
+                for file in fs::read_dir(parent.join(dir)).unwrap() {
+                    let file = file.unwrap();
+                    fs::copy(file.path(), child.join(dir).join(file.file_name())).unwrap();
+                }
+            }
+            "sidecar only" => {
+                fs::create_dir(child.join("sidecar")).unwrap();
+                let ext = "sidecar/wastedb-ext.json";
+                fs::copy(parent.join(ext), child.join(ext)).unwrap();
+            }
+            _ => {
+                fs::create_dir(child.join("packs")).unwrap();
+                fs::create_dir(child.join("sidecar")).unwrap();
+            }
+        }
+        for args in [
+            check,
+            DENSITY,
+            &["wastedb", "pack"],
+            &["wastedb", "query", "--closure"],
+        ] {
+            let env = run(args, 8);
+            assert!(env.result.is_none());
+            assert_eq!(env.refusals[0].code, code, "{case}: {args:?}");
+            assert!(env.refusals[0].next.argv.iter().any(|s| s == "--reference"));
+        }
+        // Doctor returns its failed checks alongside the refusal.
+        let doctor = run(&["doctor"], 8);
+        assert_eq!(doctor.refusals[0].code, code);
+        assert!(
+            doctor.refusals[0]
+                .next
+                .argv
+                .iter()
+                .any(|s| s == "--reference")
+        );
+        let report = doctor.result.unwrap();
+        assert_eq!(report["healthy"], false);
+        assert_eq!(report["checks"]["pins"]["ok"], false);
+        assert_eq!(report["checks"]["pins"]["refusal_code"], code);
+        let status = run(&[], 0).result.unwrap();
+        assert_eq!(status["wastedb"]["status"], "error");
+        assert_eq!(status["wastedb"]["refusal_code"], code);
+        assert_eq!(status["holds"][0]["code"], code);
+        for args in [check, &[]] {
+            let explicit = PackRun::invoke(&cwd, None, &pin, args, 8);
+            assert_eq!(explicit.refusals[0].code, code);
+        }
+        // The caller can still select the parent explicitly or inspect the packaged reference.
+        let chosen = PackRun::invoke(&cwd, Some(&parent), &pin, check, 0);
+        assert_eq!(&chosen.result.unwrap()["bundle_digest"], bundle);
+        assert_eq!(
+            run(REFERENCE, 0).result.unwrap()["active_root_checked"],
+            false
+        );
+    }
+}
 
 #[test]
 fn follow_a_missing_pack_refusal_without_changing_its_world_or_cut() {

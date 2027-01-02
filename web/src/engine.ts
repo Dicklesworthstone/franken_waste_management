@@ -1,4 +1,7 @@
 /** FrankenWaste's Rust, called from the build, the tests and the page. See crates/fwaste-verify/examples/site_engine.rs. */
+import type { Comparison, Day } from "./paid-stop";
+import type { Annual } from "./timing";
+import type { TransferAnswer, TransferInput } from "./transfer";
 import { run, type Files } from "./wasi";
 
 export interface Next {
@@ -60,21 +63,34 @@ export interface Finding {
   [key: string]: any;
 }
 
+/** The annual reader pins the bytes of my-offer.json, including its final newline. */
+export const fileJSON = (data: unknown) => `${JSON.stringify(data, null, 2)}\n`;
+
 export class Engine {
   constructor(private readonly module: WebAssembly.Module) {}
   private json<T>(args: string[], stdin?: string, files?: Files, asOf?: Date): T {
     const r = run(this.module, args, stdin, files, asOf);
     if (!r.out) throw Error(r.err || `the engine printed nothing (exit ${r.code})`);
     const value = JSON.parse(r.out);
-    if (["verify", "quote", "units", "tickets"].includes(args[0]!) && (value?.exit !== r.code || value?.ok !== (r.code === 0)))
+    if (["verify", "quote", "units", "tickets", "paid-stop", "transfer"].includes(args[0]!) && (value?.exit !== r.code || value?.ok !== (r.code === 0)))
       throw Error("The engine's exit status disagrees with its response.");
     return value;
   }
   quote = (p: Profile, asOf?: Date) => this.json<Envelope<Card>>(["quote"], JSON.stringify(p), undefined, asOf);
+  annual = (p: Profile, cy: string, asOf: Date) => {
+    if (cy.includes("\0")) throw Error("Invalid volume argument.");
+    return this.json<Envelope<Annual>>(["quote", "--annual-cy", cy], fileJSON(p), undefined, asOf);
+  };
   quotes = (ps: Profile[]) => this.json<Envelope<Card>[]>(["quotes"], JSON.stringify(ps));
   units = (from: string, to: string) => this.json<Envelope>(["units", from, to]);
   month = () => this.json<Record<string, any>[]>(["month"]);
   tickets = (input: string, cut: string) => this.json<Envelope>(["tickets", cut], input);
+  paidStop = (day: Day) => this.json<Envelope<Comparison>>(["paid-stop", "--require-lift"], JSON.stringify(day));
+  transfer = (input: TransferInput) => {
+    const request = fileJSON(input);
+    const answer = this.json<TransferAnswer>(["transfer"], request, undefined, new Date("2026-12-01T08:00:00Z"));
+    return { input: JSON.parse(request) as TransferInput, answer };
+  };
   /** Runs one of the digital twins: see crates/fwaste-verify/examples/site_engine/twin.rs. */
   twin = <T = any>(name: string, request: unknown): T => {
     const answer = this.json<T & { error?: unknown }>(["twin", name], JSON.stringify(request));

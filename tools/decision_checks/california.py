@@ -10,7 +10,8 @@ from math import ceil, floor
 import re
 
 import texas_source as source
-from ghgrp import Refusal, WARC as EPA, DIGEST as EPA_SHA, read_sites, verified
+from ghgrp import Refusal, WARC as EPA, DIGEST as EPA_SHA, verified
+from federal_mirror import filing_sites, with_filing_source
 import warcread
 
 
@@ -53,7 +54,8 @@ def activity_cells(line, index, width):
     return cells
 
 
-def parse_activity(body):
+def disposal_rows(body):
+    """Keep the source strings for exact comparisons with the installed adapter."""
     # The pinned CSV has a period instead of a comma at exactly one boundary
     # in the header AND each data record. Never repair periods inside fields.
     lines = body.decode("utf-16-le").splitlines()
@@ -65,8 +67,14 @@ def parse_activity(body):
         cells = activity_cells(line, i, len(fields))
         row = dict(zip(fields, cells, strict=True))
         if row["Activity Category"] == "Disposal":
-            records.append(dict(activity({k: row[v] for k, v in {**TEXT, **NUMBERS}.items()}), row=i))
+            records.append((i, row))
     return records, len(lines)-1
+
+
+def parse_activity(body):
+    records, count = disposal_rows(body)
+    fields = {**TEXT, **NUMBERS}
+    return [dict(activity({k: row[v] for k, v in fields.items()}), row=i) for i, row in records], count
 
 
 def saved(path, digest):
@@ -84,7 +92,7 @@ def check_disposal(records, reference):
         raise ValueError("SWIS disposal activities differ from the P02 release")
 
 
-def read_activity(raw):
+def read_activity(raw, *, as_of=None):
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
         rows = [r for r in warcread.responses(stream, keep_limit=4 << 20) if r["url"] == URL]
     if len(rows) != 1 or rows[0]["status"] != 200 or not rows[0]["body"]:
@@ -92,9 +100,13 @@ def read_activity(raw):
     body = rows[0]["body"]
     if hashlib.sha256(body).hexdigest() != ACTIVITY_SHA:
         raise Refusal(530, 8, "SWIS activity digest mismatch", "Restore the anchored SWIS capture.")
+    stamp = rows[0]["date"]
+    if as_of is not None and as_of < stamp:
+        raise Refusal(253, 5, "California activity records were not yet available",
+                      f"Use --as-of {stamp} or later for the SWIS activity comparison.")
     records, size = parse_activity(body)
     check_disposal(records, saved(DISPOSAL, DISPOSAL_SHA))
-    return records, size, rows[0]["date"]
+    return records, size, stamp
 
 
 def join(sites, records):
@@ -272,7 +284,7 @@ def reconstruct(sites, records, reference):
 
 def replay(sites, archive, *, owners, as_of):
     """One checked join supplies both the cohort reports and the individual site view."""
-    records, count, stamp = read_activity(archive)
+    records, count, stamp = read_activity(archive, as_of=as_of)
     joined = saved(JOINED, JOINED_SHA)
     report, links = reconstruct(sites, records, joined)
     roles = None
@@ -292,12 +304,19 @@ def replay(sites, archive, *, owners, as_of):
     return report, roles, links, records
 
 
-def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
+def challenge(path=EPA, swis=SWIS, *, owners=False, basis=False, as_of=None):
     try:
+        if basis and owners:
+            raise ValueError("the B4 comparison does not establish ownership")
         archive = verified(swis, SWIS_SHA, 2 << 20)
-        sites = read_sites(path, include_parents=owners)
+        sites, receipt = filing_sites(path, include_parents=owners)
+        if basis:
+            from twin_bench import basis_review
+            report = basis_review(sites, archive, as_of)
+            report["federal_archive_read"] = receipt is None
+            return with_filing_source(report, receipt)
         report, roles, _, _ = replay(sites, archive, owners=owners, as_of=as_of)
-        return roles if owners else report
+        return with_filing_source(roles if owners else report, receipt)
     except Refusal as exc:
         # Do not echo a supplied path or filename in a captured refusal.
         if exc.code == 530:
@@ -305,7 +324,7 @@ def challenge(path=EPA, swis=SWIS, *, owners=False, as_of=None):
         raise
     except FileNotFoundError as exc:
         raise Refusal(253, 5, "missing California comparison input",
-                      "Restore the P02 files and supply the local --warc and --swis-warc captures.") from exc
+                      "Restore the P02 files and supply the pinned local --swis-warc and EPA filings.") from exc
     except OSError as exc:
         raise Refusal(531, 8, "unreadable California comparison input",
                       "Check local file permissions and restore the pinned releases.") from exc

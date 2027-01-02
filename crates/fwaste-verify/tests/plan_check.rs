@@ -143,12 +143,51 @@ fn the_plan_passes_its_own_check() {
         assert_eq!(command, &format!("e2e:{}", task.to_ascii_lowercase()));
     }
     let unmatched = res["scenarios_without_steps"].as_array().unwrap();
-    assert_eq!(unmatched.len(), 42);
+    assert_eq!(unmatched.len(), 30);
+    for task in unmatched {
+        let id = commands[task.as_str().unwrap()].as_str().unwrap();
+        let why = fwaste_verify::e2e::scenarios::check_selection(
+            id,
+            "GATE-VERIFY-01",
+            "M0",
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            why.contains(id) && why.contains("No reviewed step inventory"),
+            "{why}"
+        );
+        assert_eq!(
+            fwaste_verify::e2e::scenarios::check_selection(
+                &format!("{id}-diagnostic"),
+                "GATE-VERIFY-01",
+                "M0",
+                &[],
+                &[],
+                &[]
+            ),
+            Ok(())
+        );
+    }
+    assert!(!unmatched.contains(&json!("BD-038")));
+    assert!(!unmatched.contains(&json!("BD-037")));
+    assert!(!unmatched.contains(&json!("BD-039")));
+    assert!(!unmatched.contains(&json!("BD-200")));
+    assert!(!unmatched.contains(&json!("BD-202")));
+    assert!(!unmatched.contains(&json!("BD-203")));
     assert!(!unmatched.contains(&json!("BD-241")));
     assert!(!unmatched.contains(&json!("BD-240")));
     assert!(unmatched.contains(&json!("BD-242")));
     assert!(!unmatched.contains(&json!("BD-239")));
     assert!(!unmatched.contains(&json!("BD-238")));
+    assert!(!unmatched.contains(&json!("BD-227")));
+    assert!(!unmatched.contains(&json!("BD-228")));
+    assert!(!unmatched.contains(&json!("BD-229")));
+    assert!(!unmatched.contains(&json!("BD-230")));
+    assert!(!unmatched.contains(&json!("BD-231")));
+    assert!(!unmatched.contains(&json!("BD-232")));
     assert!(unmatched.contains(&json!("BD-237")));
     assert_eq!(
         res["bootstrap_tasks"],

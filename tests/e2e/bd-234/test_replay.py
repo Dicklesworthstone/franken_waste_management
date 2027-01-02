@@ -2,11 +2,31 @@
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from texas_replay import certificate, check_log, check_queue, decode, installed, require
+from texas_replay import CLI, PROFILE, certificate, check_log, check_queue, decode, installed, require
+
+
+def challenge_prices(work):
+    """Challenge each cent separately against the retained native inputs, without reranking."""
+    task = [*CLI, "contradictions", "--queue", work / "native/queue.json", "--report", work / "native/ranked.json",
+            *PROFILE, "--quote", "-", "--lifetime-task", "task:example-e124", "--error-years", "1"]
+    for key, cents, reason in [
+        ("robust_accept_price_per_st", "61.77", "first cent with nonnegative worst net PV"),
+        ("first_profitable_price_per_st", "61.77", "first cent with strictly positive worst net PV"),
+        ("never_accept_at_or_below_per_st", "30.22", "last positive cent with strictly negative best net PV"),
+    ]:
+        quote = decode((work / "quote.json").read_bytes())
+        require(quote["result"][key] != cents, f"unchanged price at {key}")
+        quote["result"][key] = cents
+        run = subprocess.run(task, input=json.dumps(quote).encode(), capture_output=True, timeout=30, check=False)
+        reply = decode(run.stdout)
+        require(run.returncode == 8 and reply["refusals"] == [{"code": "FWASTE-REF-531"}]
+                and reason in reply["unavailable"] and reply["next_actions"][0]["why"] and "result" not in reply,
+                f"unchecked price at {key}")
 
 
 def challenges(lines):
@@ -52,6 +72,7 @@ def main():
     certificate(args.work)
     if args.bead == "BD-234":
         check_queue(args.work)
+        challenge_prices(args.work)
     cases = list(challenges(original.splitlines(keepends=True)))
     for name, lines in cases:
         try:

@@ -78,9 +78,16 @@ def check_total(key, site, record, result):
                 f"{key} wrong signed Texas residual")
 
 
-def replay(work, binary):
+def replay(work, binary, *, store=None, pages=None, as_of=None):
     run = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
-    sites, cut = ghgrp.read_release()
+    mirror = None
+    if store is None:
+        sites, cut = ghgrp.read_release()
+    else:
+        from federal_mirror import FilingStore, check_destination, filing_sites
+        check_destination(store, pages, work, reuse=True)
+        sites, mirror = filing_sites(FilingStore(store, pages, binary, as_of))
+        cut = mirror["known_from"]
     result, balances = cohort(sites)
     work.mkdir(mode=0o700)
     pins = {ghgrp.WARC.name: ghgrp.DIGEST, **{p.name: d for p, d in tx.DIGESTS.items()}}
@@ -89,6 +96,8 @@ def replay(work, binary):
                     other=result["other"], union=result["union"], historical=result["history_only_diagnostic"],
                     signed_rows_sha256=hashlib.sha256(canonical(result["sites"])).hexdigest(),
                     permit_swap_detected=True)
+    if mirror is not None:
+        evidence.update(mirror=mirror, export_authorized=False)
 
     def call(step, args, **options):
         return run_step(run, step, [binary, *args], bead="BD-041", timeout=45, **options)
@@ -126,9 +135,20 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path, help="new private directory for the two input arrays per filing")
     parser.add_argument("--binary", default="fwaste-mirror")
+    parser.add_argument("--hh-store", type=Path, help="read the public HH filings from an admitted BD-001 store")
+    parser.add_argument("--pages", type=Path, help="new private directory or complete recovered release")
+    parser.add_argument("--as-of", help="UTC observation cut for all native reads")
     options = parser.parse_args()
+    source = (options.hh_store, options.pages, options.as_of)
+    if any(v is not None for v in source) and not all(source):
+        parser.error("use --hh-store STORE --pages DIR --as-of UTC together")
     try:
-        replay(options.work, options.binary)
-    except (ghgrp.Refusal, OSError, ValueError, KeyError, TypeError, IndexError) as error:
+        replay(options.work, options.binary, store=options.hh_store, pages=options.pages,
+               as_of=options.as_of)
+    except ghgrp.Refusal as error:
+        remedy = error.remedy.replace("--mirror-binary", "--binary")
+        print(f"BD-041 filing replay FWASTE-REF-{error.code} at {error}. {remedy}", file=sys.stderr)
+        sys.exit(8)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
         print(f"BD-041 filing replay failed at {error}. Check the original release and binary.", file=sys.stderr)
         sys.exit(8)

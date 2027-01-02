@@ -16,7 +16,7 @@ def count_response(raw):
     return data, report.envirofacts_count(data)
 
 
-def exercise(call, work, rows, manifest, read_page):
+def exercise(call, work, rows, manifest, read_page, observation=None):
     source = rows[0]["source"]
     cut = rows[0]["known_from"]
     row, = [r for r in rows if r["url"].endswith("/hh_landfill_info/COUNT/JSON")]
@@ -75,6 +75,10 @@ def exercise(call, work, rows, manifest, read_page):
     local("lease-expired", "backup", *lease, "--at", drift, "--dest", denied, expected=5, refusal=511)
     require(not denied.exists(), "expired lease wrote a backup")
 
+    if observation:
+        import repeated
+        releases = repeated.interrupt(call, work, rows, observation)
+
     # Restore the last complete backup while the later observations remain unavailable.
     clean = work / "recovered"
     prefix = admission.prefix(rows)
@@ -87,3 +91,5 @@ def exercise(call, work, rows, manifest, read_page):
     recovered = page.read_bytes()
     require(recovered == original.read_bytes() and count_response(recovered)[1] == count,
             "count changed across recovery")
+    if observation:
+        return repeated.finish(call, work, releases, observation)

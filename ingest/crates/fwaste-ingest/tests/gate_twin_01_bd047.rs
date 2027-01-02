@@ -11,7 +11,8 @@ use fwaste_ingest::compile::cumulative::QuantityInterval;
 use fwaste_ingest::compile::f3_eval::{
     F3_BOOTSTRAP_REPLICATES, F3_FROZEN_PAIR_DENOMINATOR, F3EvaluationReport, F3GateOutcome,
     F3Market, KillTriggerPolicy, RegionalExpansionOption, RegionalLifeInterval,
-    check_market_hhi_claim, combine_regional_expansions, evaluate_f3_gate_twin_01,
+    check_market_hhi_claim, combine_regional_expansions, evaluate_f3_gate_twin_01, replay_f3_pairs,
+    replay_f3_policies,
 };
 use fwaste_ingest::refusals::{IngestRefusal, codes};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
@@ -170,6 +171,111 @@ fn near_threshold_markets() -> Vec<F3Market> {
 
 fn evaluate(markets: &[F3Market]) -> F3EvaluationReport {
     evaluate_f3_gate_twin_01(markets, KillTriggerPolicy::AnyGateFailureTriggersKill).unwrap()
+}
+
+#[test]
+fn policy_replay_retains_the_failure_and_resolves_access_by_market_id() {
+    let mut markets = near_threshold_markets();
+    let actual = replay_f3_policies(&markets).unwrap();
+    let (original, draws) =
+        replay_f3_pairs(&markets, KillTriggerPolicy::AnyGateFailureTriggersKill).unwrap();
+    assert_eq!(actual.report, original);
+    assert_eq!(actual.draws, draws);
+    assert_eq!(
+        actual.sensitivity_policy,
+        KillTriggerPolicy::SevereTriggerOnly {
+            min_agreement_lb95_bps: 4000,
+            max_wrong_ub95_bps: 2000,
+        }
+    );
+    let F3GateOutcome::KillTwinCapTriggered { reasons, fallback } = &actual.report.gate_outcome
+    else {
+        panic!("the retained 3/58 upper bound exceeds five percent");
+    };
+    assert_eq!(
+        actual.sensitivity_outcome,
+        F3GateOutcome::FailedCapNoKill {
+            reasons: reasons.clone()
+        }
+    );
+    assert_eq!(actual.supported_outputs.len(), 20);
+    for market in &markets {
+        let id = market.market_id.as_str();
+        let allowed = &actual.supported_outputs[id];
+        for kind in ["catalogue", "state_one_method_sets"] {
+            assert!(allowed.contains(&kind));
+            fallback.check_market_output(id, kind).unwrap();
+        }
+        let order = fallback.check_market_output(id, "scarcity_ranking");
+        assert_eq!(
+            allowed.contains(&"scarcity_ranking"),
+            market.is_publishing_state
+        );
+        if market.is_publishing_state {
+            order.unwrap();
+        } else {
+            assert_eq!(order.unwrap_err().refusal().unwrap().code, 907);
+        }
+        let ghgrp = "ghgrp_c_minus_w_scarcity_ranking";
+        assert!(!allowed.contains(&ghgrp));
+        assert_eq!(
+            fallback
+                .check_market_output(id, ghgrp)
+                .unwrap_err()
+                .refusal()
+                .unwrap()
+                .code,
+            901
+        );
+    }
+    for id in ["", "mkt:00", "mkt:01 ", "MKT:01"] {
+        assert!(fallback.check_market_output(id, "catalogue").is_err());
+    }
+    assert!(fallback.check_market_output("mkt:01", "invented").is_err());
+    let mut forged = fallback.clone();
+    let id = forged.sandboxed_ghgrp_markets.pop().unwrap();
+    forged.publishing_state_markets.push(id.clone());
+    assert_eq!(
+        forged
+            .check_market_output(&id, "scarcity_ranking")
+            .unwrap_err()
+            .refusal()
+            .unwrap()
+            .code,
+        530
+    );
+
+    markets.reverse();
+    assert_eq!(replay_f3_policies(&markets).unwrap(), actual);
+    markets[0].market_id = markets[1].market_id.clone();
+    assert!(replay_f3_policies(&markets).is_err());
+}
+
+#[test]
+fn both_policies_preserve_a_pass_and_a_severe_failure() {
+    let good = replay_f3_policies(&build_20_f3_markets(0, 0)).unwrap();
+    assert_eq!(good.report.gate_outcome, F3GateOutcome::Passed);
+    assert_eq!(good.sensitivity_outcome, F3GateOutcome::Passed);
+    assert!(
+        good.supported_outputs
+            .values()
+            .all(|kinds| kinds.len() == 4)
+    );
+
+    let bad = replay_f3_policies(&build_20_f3_markets(20, 0)).unwrap();
+    assert!(matches!(
+        &bad.report.gate_outcome,
+        F3GateOutcome::KillTwinCapTriggered { .. }
+    ));
+    assert_eq!(bad.sensitivity_outcome, bad.report.gate_outcome);
+    let mut tied = build_20_f3_markets(0, 0);
+    for market in &mut tied {
+        market.holdout_scarcity_rank = 1;
+    }
+    let same = replay_f3_policies(&tied).unwrap();
+    assert_eq!(same.report.determinate_pairs, 0);
+    assert_eq!(same.report.gate_outcome, same.sensitivity_outcome);
+    assert!(same.draws.iter().all(|d| d[1] == 0 && d[2] == 0));
 }
 
 #[test]

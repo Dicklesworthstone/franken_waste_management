@@ -7,8 +7,10 @@
 
 use serde_json::Value;
 
+pub(crate) mod inspect;
 mod registered;
 pub mod scenarios;
+pub use inspect::replay_files;
 pub use registered::{ExpectedStep, check_registered, expectations};
 
 /// One logged next action: the command line as one non-empty string, or the envelope's own form, an object with
@@ -63,10 +65,10 @@ pub fn check_steps(log: &str, run_id: &str) -> Result<usize, String> {
         }
         let at = i + 1;
         if o.get("run_id").and_then(Value::as_str) != Some(run_id) {
+            // A malformed private log can put arbitrary text in either
+            // identifier. Use its position in the signed failure detail.
             return Err(format!(
-                "log line {at} is a step under run id {}, not this run's {run_id}",
-                o.get("run_id")
-                    .map_or_else(|| "(none)".into(), Value::to_string)
+                "log line {at} is not this run's step (wrong run id)"
             ));
         }
         let text = |k: &str| {
@@ -109,18 +111,25 @@ pub fn check_steps(log: &str, run_id: &str) -> Result<usize, String> {
         .collect();
         if !bad.is_empty() {
             return Err(format!(
-                "log line {at} (step {}) lacks a well-formed {}",
-                o.get("step")
-                    .map_or_else(|| "(none)".into(), Value::to_string),
+                "log line {at} lacks a well-formed {}",
                 bad.join(", ")
             ));
         }
         n += 1;
     }
     if n == 0 {
-        return Err(format!(
-            "no ADR-VER-04 step was logged under run id {run_id}"
-        ));
+        return Err("no ADR-VER-04 step was logged for this run".into());
     }
     Ok(n)
+}
+
+/// In a private capture each line includes the separating LF. A live
+/// harness may mix diagnostics and JSON, but the exact transcript must
+/// contain that final byte too. Never add it back on the reader's behalf.
+fn complete_steps(stream: &str, run: &str) -> Result<usize, String> {
+    let count = check_steps(stream, run)?;
+    if !stream.ends_with('\n') {
+        return Err(format!("step {count} is missing the final line feed"));
+    }
+    Ok(count)
 }

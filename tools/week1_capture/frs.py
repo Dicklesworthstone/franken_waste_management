@@ -136,9 +136,16 @@ def reconcile(sites, links, facilities):
     return result
 
 
-def compare(sites, path, *, stage=None):
+def compare(sites, path, *, stage=None, downloaded=None):
+    """The same full-release join for an original capture or an admitted HTTP body."""
+    if downloaded is not None:
+        if path is not None or stage is not None:
+            raise ValueError("choose either the ECHO archive or the recovered FRS download")
+        if hashlib.sha256(downloaded).hexdigest() != ZIP_SHA:
+            raise ghgrp.Refusal(530, 8, "FRS download digest mismatch", "Restore the pinned FRS response.")
     try:
-        with zipfile.ZipFile(io.BytesIO(download(path, stage=stage))) as archive:
+        body = download(path, stage=stage) if downloaded is None else downloaded
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
             rows = reconcile(sites, members(archive, LINKS), members(archive, FACILITIES))
     except (csv.Error, zipfile.BadZipFile, EOFError, ArithmeticError) as exc:
         raise ValueError("invalid FRS download") from exc

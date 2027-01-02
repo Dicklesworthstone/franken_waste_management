@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -54,6 +55,27 @@ class Crosswalk(unittest.TestCase):
                 self.assertIsNone(report["median_meters"])
             else:
                 self.assertGreater(report["over_10km_meters"]["1007615"], 10000)
+
+    def test_admission_moves_the_command_cut_without_changing_the_source_arrays(self):
+        at = "2026-12-01T05:46:21Z"
+        admitted = "2026-12-01T05:46:24Z"
+        site = dict(facility_name="GROWS", state="PA", county="Bucks", frs_id="110000817439",
+                    latitude="40.159344", longitude="-74.776695")
+        args = ({"1007615": site}, [self.grows, self.fairless], at, "2026-12-01T05:44:05Z")
+        with tempfile.TemporaryDirectory() as root:
+            a, b = Path(root) / "archive", Path(root) / "restored inputs"
+            old = lmop.compile_rows(*args, out=a)
+            new = lmop.compile_rows(*args, out=b, known_from=admitted)
+            self.assertEqual(old.pop("mirror_argv")[-2:], ["--known-from", at])
+            self.assertEqual(new.pop("mirror_argv")[-2:], ["--known-from", admitted])
+            self.assertEqual(old, new)
+            self.assertEqual(len(new["ambiguous"]["1007615"]), 2)
+            for name in ("ghgrp.json", "lmop.json"):
+                self.assertEqual((a / name).read_bytes(), (b / name).read_bytes())
+            refused = Path(root) / "strict"
+            with self.assertRaises(lmop.ghgrp.Refusal):
+                lmop.compile_rows(*args, out=refused, known_from=admitted, strict=True)
+            self.assertFalse(refused.exists())
 
     def test_bad_coordinates_and_repeated_primary_keys(self):
         for lat, lon in (("0", "0"), ("91", "-77"), (None, "-77"), ("43", "181")):

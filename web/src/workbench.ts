@@ -51,10 +51,29 @@ export function answer(o: Offer, e: Envelope<Card>) {
 }
 
 /** The quote is computed again on every edit. Carry that call's cut into the CLI. */
-export function quoteCommand(cut: string) {
+export function quoteCommand(cut: string, annualCy?: string) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(cut)) throw Error("The quote has no valid UTC cut.");
-  return `fwaste quote special --profile my-offer.json --as-of ${cut} --json`;
+  if (annualCy !== undefined && !/^\d{1,12}(\.\d{1,6})?$/.test(annualCy)) throw Error("Invalid annual volume.");
+  const timing = annualCy === undefined ? "" : ` --annual-cy ${annualCy}`;
+  return `fwaste quote special --profile my-offer.json${timing} --as-of ${cut} --json`;
 }
+
+const timing = `<section class="timing" data-timing aria-labelledby="timing-head">
+<p class="eyebrow">Check the timing</p><h3 id="timing-head">When would the other waste stop fitting?</h3>
+<p>The price above puts all the lost margin in the year the site would fill. Some waste may have to go elsewhere sooner. Compare both schedules using the same offer and the same amount of space.</p>
+<p id="timing-basis">Enter how much space the site uses each year without the offer. Each life estimate times that volume gives the starting room. This extra input stays out of the shared link and the profile.</p>
+<form data-timing-form hidden autocomplete="off" novalidate>
+<label class="field"><span>Usual volume, including cover</span><span class="box"><input inputmode="decimal" maxlength="32" aria-describedby="timing-basis timing-note" data-flow><i>yd³/year</i></span></label>
+<button type="submit" class="btn sm">Compare timing</button><button type="button" class="tag" data-try-flow>Try 1,000,000 yd³/year</button>
+</form>
+<p role="status" id="timing-note">Turn on JavaScript to compare the years here. The CLI takes this volume as <code>--annual-cy</code>.</p>
+<div data-timing-output hidden></div>
+<div data-timing-files hidden><p>Use “Save profile” above and run this command with the same build. The answer saved above covers the one-date price only.</p>
+<div class="code"><button type="button" class="copy" aria-label="Copy the timing command">Copy</button><pre tabindex="0"><code data-timing-command></code></pre></div>
+<button type="button" class="btn sm" data-save-timing>${icon("down")}<span>Save timing answer</span></button></div>
+<div data-timing-review hidden><p>To check the saved years and amounts independently, run this from the repository root. Keep the files outside the repository and adjust the download paths if needed.</p>
+<div class="code"><button type="button" class="copy" aria-label="Copy the timing check">Copy</button><pre tabindex="0"><code data-timing-check></code></pre></div></div>
+</section>`;
 
 /** The same UTC instant as the native E124 command in the public rebuild. */
 export const EXAMPLE_CUT = "2026-01-01T00:00:00Z";
@@ -73,6 +92,7 @@ export function workbench(engine: Engine, full: boolean) {
 ${group("The offer", field(o, "tons") + field(o, "years") + field(o, "price") + field(o, "cost"))}
 ${group("What you’re unsure of", pair(o, "How it packs, in tons/yd³", "aufLo", "aufHi", "Short tons in each cubic yard of airspace, cover soil included.") + pair(o, "Site life left, in years", "lifeLo", "lifeHi", "How long until the permitted room runs out."))}
 ${group("What the space earns otherwise", field(o, "margin", "Your usual margin") + field(o, "rate"))}
+<p class="cost-note">Include the cost of closure and later care in both the offer cost and the usual margin.</p>
 <button type="button" class="toggle" data-approved aria-pressed="true"><i></i>Waste approval on file</button>
 </form>
 <div class="bench-out">
@@ -84,7 +104,13 @@ ${group("What the space earns otherwise", field(o, "margin", "Your usual margin"
 <dl class="facts3" data-facts>${a.facts.map(([label, value, note]) => row(label, value, note)).join("")}</dl>
 </div>
 <div class="refused" data-refused hidden></div>
-<div class="bench-tools"><button type="button" class="btn sm" data-do="link">${icon("link")}<span>Copy link</span></button><button type="button" class="btn sm" data-do="profile">${icon("down")}<span>Save as a profile</span></button>${full ? "" : `<a class="btn sm" href="/quote/" data-open>Open full page${icon("right")}</a>`}</div>
-${full ? `<details class="raw"><summary>Read the chart as a table</summary><table class="numbers"><thead><tr><th scope="col">Years until full</th><th scope="col">Worst case</th><th scope="col">Best case</th></tr></thead><tbody data-table></tbody></table></details>` : ""}<details class="raw"><summary>See the engine’s full answer</summary><p>Save the profile and use the matching CLI build to check the price or refusal at the same time. The CLI can add recovery advice.</p><p><code data-command>${escape(quoteCommand(e.as_of))}</code></p><div class="code"><button type="button" class="copy">Copy</button><pre tabindex="0"><code data-json>${escape(JSON.stringify(e, null, 2))}</code></pre></div></details>
-</div><p class="sr" role="status" data-live></p></div>`;
+<div class="bench-tools"><button type="button" class="btn sm" data-do="link">${icon("link")}<span>Copy link</span></button><button type="button" class="btn sm" data-do="profile">${icon("down")}<span>Save profile</span></button><button type="button" class="btn sm" data-do="answer">${icon("down")}<span>Save answer</span></button>${full ? "" : `<a class="btn sm" href="/quote/" data-open>Open full page${icon("right")}</a>`}</div>
+${full ? `<details class="raw" data-chart-table><summary>Read the chart as a table</summary><table class="numbers"><thead><tr><th scope="col">Years until full</th><th scope="col">Worst case</th><th scope="col">Best case</th></tr></thead><tbody data-table></tbody></table></details>` : ""}
+<details class="raw" data-response><summary>See the engine’s full answer</summary><p>Save the profile and use the matching CLI build to check the price or refusal at the same time. The CLI can add recovery advice.</p><p><code data-command>${escape(quoteCommand(e.as_of))}</code></p>
+<div data-review><p>Save both files outside the project. From the project root, check the amounts with the command below. Adjust the paths if you saved the files elsewhere.</p>
+<div class="code"><button type="button" class="copy" aria-label="Copy the comparison command">Copy</button><pre tabindex="0"><code>python3 -I -B tools/decision_checks/check.py measurement \\
+  --profile "$HOME/Downloads/my-offer.json" \\
+  --quote "$HOME/Downloads/my-quote.json"</code></pre></div></div>
+<div class="code"><button type="button" class="copy">Copy</button><pre tabindex="0"><code data-json>${escape(JSON.stringify(e, null, 2))}</code></pre></div></details>
+</div><p class="sr" role="status" data-live></p>${full ? timing : ""}</div>`;
 }

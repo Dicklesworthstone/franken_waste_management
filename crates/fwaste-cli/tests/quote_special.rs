@@ -7,6 +7,8 @@
 
 #[path = "support/cli_step.rs"]
 mod cli_step;
+#[path = "quote_special/transfer.rs"]
+mod transfer;
 
 use fwaste_core::claim::{Estimation, EvidenceClass, KnowledgeStatus};
 use fwaste_wire::claimcheck;
@@ -313,6 +315,147 @@ fn each_refusal_reaches_the_envelope_with_its_code_and_next_action() {
     );
     assert!(env.receipts.is_empty());
     assert!(env.plan_digest.is_none());
+}
+
+#[test]
+fn the_annual_reader_prices_only_the_years_actually_displaced() {
+    let d = fresh("timing");
+    let mut p = e124();
+    p["life_years"] = json!({"lo":"10","hi":"10"});
+    let args = ["--annual-cy", "1000000", "--as-of", "2025-12-31T23:59:59Z"];
+    let (code, read, _) = quote("annual-tail", &d, &p, &args);
+    assert_eq!(code, 0, "{read:?}");
+    let result = read.result.unwrap();
+    assert_eq!(result["kind"], "set");
+    assert_eq!(result["knowledge"]["estimation"], "estimated");
+    assert_eq!(result["basis"]["valued_at"], "2025-12-31");
+    assert_eq!(result["lambda_certified"], false);
+    assert_eq!(result["action"], Value::Null);
+    assert!(result.get("verdict").is_none());
+    assert!(claimcheck::check_result(&result).is_empty());
+    let rows = result["cases"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    let one = &rows[0];
+    assert_eq!(one["stock"]["value"]["amount"], "10000000");
+    assert_eq!(one["stock"]["value"]["unit"], "cy");
+    let years = one["years"].as_array().unwrap();
+    assert_eq!(years.len(), 10);
+    for (i, y) in years.iter().enumerate() {
+        assert_eq!(
+            y["offer"]["value"]["amount"],
+            if i < 5 { "250000" } else { "0" }
+        );
+        assert_eq!(
+            y["displaced"]["value"]["amount"],
+            match i {
+                8 => "250000",
+                9 => "1000000",
+                _ => "0",
+            }
+        );
+    }
+    for (name, lo, hi) in [
+        ("offer_pv", "16400789.743790374975", "16400789.743790374976"),
+        (
+            "displaced_pv",
+            "20618647.288984156570",
+            "20618647.288984156571",
+        ),
+        (
+            "annual_net_pv",
+            "-4217857.545193781595",
+            "-4217857.545193781594",
+        ),
+        (
+            "one_date_net_pv",
+            "-3933181.941598339591",
+            "-3933181.941598339590",
+        ),
+    ] {
+        let values = &one[name]["representation"];
+        assert_eq!(values["lo"]["amount"], lo);
+        assert_eq!(values["hi"]["amount"], hi);
+        assert_eq!(values["lo"]["unit"], "USD");
+    }
+    let prepared = [args.as_slice(), &["--plan"]].concat();
+    let (code, plan, _) = quote("annual-tail-plan", &d, &p, &prepared);
+    assert_eq!(code, 0);
+    let mut preview = plan.result.unwrap();
+    let details = preview.as_object_mut().unwrap().remove("plan").unwrap();
+    assert_eq!(details["profile_sha256"], result["profile_sha256"]);
+    assert_eq!(details["effects"], json!([]));
+    assert_eq!(details["commit_supported"], false);
+    assert_eq!(preview, result);
+    // The displayed crossover is rounded. At exactly that rate the
+    // one-date model gains money while the annual schedule still loses.
+    p["rate"] = json!("0.1058");
+    let (code, shifted, _) = quote("annual-rate", &d, &p, &args);
+    assert_eq!(code, 0);
+    let change = &shifted.result.unwrap()["cases"][0];
+    assert_eq!(change["one_date_net_pv"]["sign"], "gain");
+    assert_eq!(change["annual_net_pv"]["sign"], "loss");
+    p["rate"] = json!("0");
+    let (code, zero, _) = quote("annual-no-discount", &d, &p, &args);
+    assert_eq!(code, 0);
+    let flat = &zero.result.unwrap()["cases"][0];
+    assert_eq!(flat["annual_net_pv"], flat["one_date_net_pv"]);
+    assert_eq!(
+        flat["annual_net_pv"]["representation"]["value"]["amount"],
+        "-20000000"
+    );
+}
+
+#[test]
+fn the_annual_reader_keeps_all_corners_and_refuses_an_incomplete_delivery() {
+    let d = fresh("timing-corners");
+    let mut p = e124();
+    p["auf_st_per_cy"]["hi"] = json!("0.55");
+    let extra = ["--annual-cy", "1000000"];
+    let (code, env, _) = quote("annual-corners", &d, &p, &extra);
+    assert_eq!(code, 0, "{env:?}");
+    let result = env.result.unwrap();
+    assert_eq!(result["cases"].as_array().unwrap().len(), 4);
+    assert_eq!(result["cases"][0]["annual_net_pv"]["sign"], "loss");
+    assert_eq!(result["cases"][3]["annual_net_pv"]["sign"], "gain");
+    assert!(claimcheck::check_result(&result).is_empty());
+    for (i, bad) in ["0", "-1", "1e3", "1 st"].into_iter().enumerate() {
+        let (code, env, _) = quote(
+            &format!("annual-invalid-{i}"),
+            &d,
+            &p,
+            &["--annual-cy", bad, "--plan"],
+        );
+        assert_eq!(code, 2);
+        assert!(env.result.is_none());
+    }
+    for (step, extra) in [
+        ("annual-no-room", &["--annual-cy", "100000"][..]),
+        (
+            "annual-no-room-plan",
+            &["--annual-cy", "100000", "--plan"][..],
+        ),
+    ] {
+        let (code, refusal, _) = quote(step, &d, &p, extra);
+        assert_eq!(code, 6);
+        let r = &refusal.refusals[0];
+        assert_eq!(r.code, "FWASTE-REF-302");
+        assert!(r.cause.contains("year 3"), "{r:?}");
+        assert!(r.evidence[0].contains("800000 cy"));
+        assert_eq!(r.next.kind, NextActionKind::Human);
+        assert_eq!(
+            refusal.next_actions.as_slice(),
+            std::slice::from_ref(&r.next)
+        );
+        assert!(refusal.result.is_none());
+    }
+    p["displaced_basis"] = json!("gross");
+    let (code, refusal, _) = quote("annual-mixed-bases", &d, &p, &extra);
+    assert_eq!(code, 3);
+    assert_eq!(refusal.refusals[0].code, "FWASTE-REF-122");
+    p.as_object_mut().unwrap().remove("determination");
+    let (code, refusal, _) = quote("annual-no-approval", &d, &p, &extra);
+    assert_eq!(code, 3);
+    assert_eq!(refusal.refusals[0].code, "FWASTE-REF-808");
 }
 
 #[test]

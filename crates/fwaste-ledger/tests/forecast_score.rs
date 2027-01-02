@@ -416,6 +416,18 @@ fn a_monitor_breaches_when_the_model_trails_its_baseline() {
         .evaluate(&views)
         .unwrap();
     assert_eq!(breach(&s), (3, "1933.333333333333333333".to_string()));
+    let first = monitor(3, "100", Vintage::FirstRelease)
+        .review_in(&dir.0, &views)
+        .unwrap();
+    assert_eq!(first.current, s);
+    assert_eq!(first.first_breach, Some((published + 7200, s.clone())));
+    for other in [
+        monitor(3, "5000", Vintage::FirstRelease),
+        monitor(4, "100", Vintage::FirstRelease),
+        monitor(1, "100", Vintage::Final),
+    ] {
+        assert_eq!(other.review_in(&dir.0, &views).unwrap().first_breach, None);
+    }
     let demoted = s.demote(&KnowledgeStatus::observed(Estimation::Known));
     assert_eq!(demoted.estimation, Estimation::Estimated);
     assert_eq!(demoted, KnowledgeStatus::observed(Estimation::Estimated));
@@ -441,6 +453,62 @@ fn a_monitor_breaches_when_the_model_trails_its_baseline() {
         monitor(1, "100", Vintage::Final).evaluate(&views).unwrap(),
         MonitorStatus::Insufficient { pairs: 0 }
     );
+    // Selecting a vintage must never change that row's denominator. One
+    // model release and one baseline-only correction both cover three
+    // registrations, even though neither can yet be paired.
+    use fwaste_ledger::forecast_score::comparison::{Exclusion, comparisons_in};
+    let corrected = Vintage::Named {
+        name: "recount".into(),
+    };
+    resolve(
+        &mut w,
+        OccurrenceId::from_bytes([n + 1; 16]),
+        World::Sim,
+        &ResolutionRecord {
+            forecast: keys[3].clone(),
+            vintage: corrected.clone(),
+            outcome: value("12500"),
+            published: published + 2 * DAY,
+            retrieved: published + 3 * DAY,
+        },
+        TxTime::from_unix_seconds(published + 2 * DAY),
+    )
+    .unwrap();
+    let read = |t| known_at(&dir.0, TxTime::from_unix_seconds(t)).unwrap();
+    let board = |v: &[_]| comparisons_in(&dir.0, v, Some("fcst-v1"), None).unwrap();
+    let earlier = board(&views);
+    assert_eq!(earlier.len(), 2);
+    assert_eq!(board(&read(published + 3 * DAY - 1)), earlier);
+    let mut later = read(published + 3 * DAY);
+    let all = board(&later);
+    assert_eq!(all.len(), 3);
+    for group in &all {
+        let m = monitor(1, "100", group.vintage.clone());
+        let (_, matched) = m.report_in(&dir.0, &later).unwrap();
+        assert_eq!(matched.as_slice(), std::slice::from_ref(group));
+        assert_eq!(group.observations.len(), 3);
+        match &group.vintage {
+            Vintage::FirstRelease => assert_eq!((group.scored, group.pairs), (3, 3)),
+            Vintage::Final => {
+                assert_eq!((group.scored, group.unresolved, group.pairs), (1, 2, 0));
+                assert_eq!(
+                    group.observations[0].excluded,
+                    Some(Exclusion::MissingBaselineResolution)
+                );
+            }
+            Vintage::Named { .. } => {
+                assert_eq!(group.vintage, corrected);
+                assert_eq!((group.scored, group.unresolved, group.pairs), (0, 3, 0));
+                assert_eq!(group.mean_excess, None);
+                for row in &group.observations {
+                    assert_eq!(row.excluded, Some(Exclusion::MissingModelResolution));
+                }
+                assert_eq!(group.observations[1].baseline_resolutions.len(), 1);
+            }
+        }
+    }
+    later.reverse();
+    assert_eq!(board(&later), all);
     let within = MonitorStatus::Within {
         pairs: 3,
         mean_excess: dec("0"),
@@ -748,6 +816,11 @@ fn a_sample_forecast_is_stored_scored_from_the_cas_and_monitored() {
     assert_eq!(replay.payload_failures.len(), 1);
     assert!(replay.payload_failures[0].contains(digest));
     assert_eq!(replay.check().unwrap_err().code, RefCode::Ref530);
+    assert!(is_530(journal::replay_at(&dir.0, cut).unwrap_err()));
+    assert_eq!(
+        journal::replay_at(&restored, cut).unwrap(),
+        journal::as_known_at(&restored, cut).unwrap()
+    );
     assert!(is_530(
         journal::backup(&dir.0, &dir.0.join("bad-copy")).unwrap_err()
     ));
@@ -1024,6 +1097,10 @@ fn comparison_identity_includes_support_clock_and_numeric_truth() {
         vintage: Vintage::FirstRelease,
     };
     let partial = known_at(&dir.0, TxTime::from_unix_seconds(T0 + 61 * DAY)).unwrap();
+    assert_eq!(
+        monitor.review_in(&dir.0, &partial).unwrap().first_breach,
+        None
+    );
     assert_eq!(partial[0].resolutions.len(), 1);
     assert!(partial[1].resolutions.is_empty());
     assert_eq!(
@@ -1046,6 +1123,11 @@ fn comparison_identity_includes_support_clock_and_numeric_truth() {
     );
     let mut reversed = views.clone();
     reversed.reverse();
+    let history = monitor.review_in(&dir.0, &reversed).unwrap();
+    assert_eq!(
+        history.first_breach,
+        Some((T0 + 61 * DAY + 1, status.clone()))
+    );
     assert_eq!(
         monitor.report_in(&dir.0, &reversed).unwrap(),
         (status, groups)
@@ -1053,6 +1135,7 @@ fn comparison_identity_includes_support_clock_and_numeric_truth() {
 
     let excluded = |v: &[fwaste_ledger::forecast_registry::ForecastView], reason: Exclusion| {
         let (s, g) = monitor.report_in(&dir.0, v).unwrap();
+        assert_eq!(monitor.review_in(&dir.0, v).unwrap().first_breach, None);
         assert_eq!(s, MonitorStatus::Insufficient { pairs: 0 });
         assert_eq!(g[0].observations[0].excluded, Some(reason));
         assert_eq!(g[0].mean_excess, None);
@@ -1139,4 +1222,49 @@ fn comparison_identity_includes_support_clock_and_numeric_truth() {
     assert_eq!(status, MonitorStatus::Incomparable);
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|g| g.pairs == 1));
+    // Both bases first score in the same second. A loop over individual
+    // events would invent a short-lived breach in only one of them.
+    let inspect = |rows: &[_]| monitor.review_in(&dir.0, rows).unwrap().first_breach;
+    assert_eq!(inspect(&mixed), None);
+    let first = T0 + 61 * DAY + 1;
+    // Compare the event sweep to re-reading every distinct cut. Include
+    // delayed publication, duplicate releases/registrations (tied or
+    // staggered), and an incomparable basis arriving and leaving.
+    for arrival in [first, first + 1] {
+        for departure in [first, first + 1, first + 2] {
+            for event in 0..4 {
+                let mut trial = mixed.clone();
+                trial[3].resolutions[0].record.retrieved = arrival;
+                if event < 2 {
+                    let mut extra = trial[2 + event].resolutions[0].clone();
+                    extra.record.retrieved = departure;
+                    trial[2 + event].resolutions.insert(0, extra);
+                } else {
+                    let mut extra = trial[event].clone();
+                    extra.witness.tx_time = departure;
+                    extra.resolutions.clear();
+                    trial.insert(0, extra);
+                }
+                let mut expected = None;
+                for at in first - 1..=first + 3 {
+                    let mut visible = trial.clone();
+                    visible.retain(|v| v.witness.tx_time <= at);
+                    for row in &mut visible {
+                        row.resolutions.retain(|s| {
+                            s.tx_time <= at && s.record.published <= at && s.record.retrieved <= at
+                        });
+                    }
+                    let point = monitor.evaluate(&visible).unwrap();
+                    if expected.is_none() && matches!(point, MonitorStatus::Breached { .. }) {
+                        expected = Some((at, point));
+                    }
+                    assert_eq!(
+                        inspect(&visible),
+                        expected,
+                        "arrival={arrival} departure={departure} event={event} at={at}"
+                    );
+                }
+            }
+        }
+    }
 }

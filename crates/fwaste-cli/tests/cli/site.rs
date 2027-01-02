@@ -87,6 +87,58 @@ fn alias_and_radius_do_not_resolve_ambiguous_links() {
 }
 
 #[test]
+fn search_opens_the_matching_source_without_choosing_between_candidates() {
+    let follow = |step: &str, args: &[&str], id: &str| {
+        let found = invoke(step, args, 0);
+        assert_eq!(found.next_actions.len(), 1);
+        let argv = &found.next_actions[0].argv;
+        for pair in flags().as_chunks::<2>().0 {
+            assert_eq!(argv.windows(2).filter(|w| *w == pair).count(), 1);
+        }
+        let (exit, opened) = fwaste(&format!("{step}-follow"), &argv_of(argv));
+        assert_eq!(exit, 0);
+        assert_eq!(opened.as_of, found.as_of);
+        let result = opened.result.unwrap();
+        assert_eq!(
+            result["index_digest"],
+            found.result.unwrap()["index_digest"]
+        );
+        assert_eq!(result["site"]["id"], id);
+        assert_eq!(result["export_authorized"], false);
+        result
+    };
+    let alias = follow("by-alias", &["search", "--name", "OLD road"], "lmop:8");
+    assert_eq!(alias["site"]["program_match"], "ambiguous");
+    assert_eq!(alias["site"]["lmop"].as_array().unwrap().len(), 2);
+    let near = follow(
+        "three-hits",
+        &["search", "--near", "42,-74,111195", "--state", "TX"],
+        "hh:1000001",
+    );
+    assert_eq!(near["site"]["lmop"], alias["site"]["lmop"]);
+    let outside = follow("listing-only", &["search", "--id", "lmop:9"], "lmop:9");
+    assert_eq!(outside["site"]["remaining"]["status"], "no_hh_reporter");
+    let empty = invoke("no-results", &["search", "--near", "0,0,1"], 0);
+    assert!(empty.next_actions.is_empty());
+    let all = invoke("all", &["search", "--name", "Example"], 0);
+    assert_eq!(
+        all.result.unwrap()["search"]["hits"]
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+    assert_eq!(all.next_actions.len(), 3);
+    for (action, id) in all
+        .next_actions
+        .iter()
+        .zip(["hh:1000001", "hh:1000002", "hh:1000003"])
+    {
+        assert!(action.argv.windows(3).any(|w| w == ["site", "show", id]));
+    }
+}
+
+#[test]
 fn a_point_refusal_preserves_the_exact_conditional_interval_and_reruns() {
     let refused = invoke(
         "point",

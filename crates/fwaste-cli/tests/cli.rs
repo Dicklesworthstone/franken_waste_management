@@ -25,12 +25,18 @@ mod authority;
 mod cli_step;
 #[path = "cli/geo.rs"]
 mod geo;
+#[path = "cli/link_review.rs"]
+mod link_review;
 #[path = "cli/links.rs"]
 mod links;
+#[path = "cli/read_review.rs"]
+mod read_review;
 #[path = "cli/receipt_plan.rs"]
 mod receipt_plan;
 #[path = "cli/register.rs"]
 mod register;
+#[path = "cli/replay_integrity.rs"]
+mod replay_integrity;
 #[path = "cli/site.rs"]
 mod site;
 #[path = "../../../tests/e2e/bd-037/fixture.rs"]
@@ -137,7 +143,7 @@ fn the_verb_list_reports_every_verb_registered_by_a_milestone() {
     assert_eq!(get("replay")["built"], true);
     assert_eq!(
         get("replay")["command"],
-        "fwaste replay <run> [--as-known-at <t>]"
+        "fwaste replay <run> [--as-known-at <t>] [--calibrate <file>] [--calibration-pin <digest>] [--ledger-root <digest>]"
     );
     assert_eq!(get("doctor")["built"], true);
     assert_eq!(get("triage")["built"], true);
@@ -921,7 +927,7 @@ fn units_convert_refuses_every_conversion_that_crosses_a_basis() {
     assert_eq!(next, [vec!["fwaste", "robot-docs", "units"]]);
     let (exit, env) = fwaste("ref-906-next-action", &argv_of(&next[0]));
     assert_eq!(exit, 0, "{}", why(&env));
-    // With a density claim named, this build says it has no claim store to read it from.
+    // A W0 miss cannot fall back to an unrelated claim store.
     let (exit, env) = convert(
         "density-claim",
         "10 t",
@@ -943,6 +949,51 @@ fn units_convert_refuses_every_conversion_that_crosses_a_basis() {
     let (exit, env) = fwaste("no-to", &["units", "convert", "--from", "12.5 st"]);
     assert_eq!(exit, 2);
     assert!(why(&env).contains("--to"), "{}", why(&env));
+}
+
+#[test]
+fn conversion_preview_uses_the_same_physical_checks_and_preserves_thousands() {
+    for (step, from, to, expected) in [
+        ("ambiguous-kt", "500 kt", "st", "FWASTE-REF-100"),
+        ("target-kt", "500000 t", "KT dry", "FWASTE-REF-100"),
+        ("bare", "500 ton", "t", "FWASTE-REF-100"),
+        ("state", "2 cy loose", "m3 baled", "FWASTE-REF-101"),
+        ("basis", "10 t dry", "st as_received", "FWASTE-REF-103"),
+        ("density", "1 t", "cy loose", "FWASTE-REF-906"),
+    ] {
+        let (exit, read) = convert(&format!("unit-read-{step}"), from, to, &[]);
+        assert_eq!(exit, 3);
+        assert_eq!(read.refusals[0].code, expected);
+        let (exit, plan) = convert(&format!("unit-plan-{step}"), from, to, &["--plan"]);
+        assert_eq!(exit, 3);
+        assert!(plan.result.is_none());
+        assert_eq!(plan.refusals, read.refusals);
+        assert_eq!(plan.next_actions, read.next_actions);
+        if step.ends_with("-kt") {
+            assert!(why(&plan).contains("1000"));
+        }
+    }
+    for (unit, kg) in [("st", "453592370"), ("t", "500000000")] {
+        let from = format!("500000 {unit}");
+        let (exit, preview) = convert(&format!("explicit-plan-{unit}"), &from, "kg", &["--plan"]);
+        assert_eq!(exit, 0);
+        let report = preview.result.as_ref().unwrap();
+        assert_eq!(report["plan"]["ready"], true);
+        assert_eq!(report["plan"]["effects"], json!([]));
+        assert_eq!(report["plan"]["commit_supported"], false);
+        assert!(report.get("representation").is_none());
+        let actions = cmd_argvs(&preview);
+        assert_eq!(actions.len(), 1);
+        let args = argv_of(&actions[0]);
+        assert!(!args.contains(&"--plan") && !args.contains(&"--pin"));
+        let (exit, read) = fwaste(&format!("explicit-follow-{unit}"), &args);
+        assert_eq!(exit, 0);
+        assert_eq!(read.as_of, preview.as_of);
+        let claim = read.result.unwrap();
+        assert_eq!(claim["representation"]["value"]["unit"], "kg");
+        assert_eq!(claim["representation"]["value"]["amount"], kg);
+        assert!(fwaste_wire::claimcheck::check_result(&claim).is_empty());
+    }
 }
 
 #[test]
@@ -1189,6 +1240,14 @@ mod forecasts {
         assert_eq!(r["count"], 7);
         let m = of_model(&r, MODEL, "2027-02-01");
         assert_eq!(m["forecast"], feb.as_str());
+        assert_eq!(r["as_known_at"], "head");
+        assert_eq!(m["target"]["state"], "resolved");
+        assert_eq!(m["target"]["deadline_passed"], Value::Null);
+        assert_eq!(m["target"]["published_after_deadline"], true);
+        assert_eq!(m["target"]["retrieved_after_deadline"], true);
+        assert_eq!(m["target"]["admitted_after_deadline"], true);
+        let april = of_model(&r, MODEL, "2027-04-01");
+        assert_eq!(april["target"]["published_after_deadline"], false);
         assert_eq!(m["world"], "sim");
         assert_eq!(m["witness"]["strength"]["kind"], "local_sequence");
         assert_eq!(m["witness"]["tx_time"], "2027-01-05T00:01:00Z");
@@ -1284,6 +1343,241 @@ mod forecasts {
         );
         assert_eq!(exit, 2);
         assert!(why(&env).contains("--as-known-at"), "{}", why(&env));
+    }
+
+    #[test]
+    fn publication_on_the_last_second_is_on_time_even_if_seen_the_next_day() {
+        let dir = fresh("target-clocks");
+        let run = dir.0.to_str().unwrap();
+        let registration = TxTime::from_unix_seconds(T0);
+        let (mut writer, _) = Writer::open(&dir.0, "cli-test", registration, 3600).unwrap();
+        let rec = record(
+            Date::new(2027, 2, 1).unwrap(),
+            10_000,
+            MODEL,
+            BASELINE,
+            Purpose::Prospective,
+        );
+        let key = register(
+            &mut writer,
+            OccurrenceId::from_bytes([1; 16]),
+            World::Sim,
+            &rec,
+            registration,
+        )
+        .unwrap()
+        .forecast;
+        let published = TxTime::parse("2027-04-01T23:59:59Z")
+            .unwrap()
+            .unix_seconds();
+        let resolution = ResolutionRecord {
+            forecast: key.to_string(),
+            vintage: Vintage::FirstRelease,
+            outcome: Outcome::Value {
+                value: Decimal::new(12_000, 0).unwrap(),
+            },
+            published,
+            retrieved: published + 1,
+        };
+        let receipt = resolve(
+            &mut writer,
+            OccurrenceId::from_bytes([2; 16]),
+            World::Sim,
+            &resolution,
+            TxTime::from_unix_seconds(published + 2),
+        )
+        .unwrap();
+        drop(writer);
+        for (step, cut, state, passed) in [
+            (
+                "publication",
+                "2027-04-01T23:59:59Z",
+                "no_resolution",
+                false,
+            ),
+            ("retrieval", "2027-04-02T00:00:00Z", "no_resolution", true),
+            ("admission", "2027-04-02T00:00:01Z", "resolved", true),
+        ] {
+            let (exit, env) = super::checked_in(
+                "GATE-FCST-01",
+                "BD-016",
+                step,
+                &["forecast", "show", run, "--as-known-at", cut],
+                None,
+            );
+            assert_eq!(exit, 0, "{}", why(&env));
+            let result = env.result.unwrap();
+            assert_eq!(result["as_known_at"], cut);
+            let target = &result["forecasts"][0]["target"];
+            assert_eq!(target["state"], state);
+            assert_eq!(target["deadline_passed"], passed);
+            if state == "resolved" {
+                assert_eq!(target["published_after_deadline"], false);
+                assert_eq!(target["retrieved_after_deadline"], true);
+                assert_eq!(target["admitted_after_deadline"], true);
+                assert_eq!(target["resolution_seqs"], json!([receipt.seq]));
+            } else {
+                assert_eq!(target["published_after_deadline"], Value::Null);
+                assert_eq!(target["resolution_seqs"], json!([]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_correction_keeps_the_other_months_and_baseline_only_releases_visible() {
+        use fwaste_ledger::forecast_registry::known_at;
+
+        let (dir, feb) = registry();
+        let at = TxTime::from_unix_seconds(PUBLISHED + 86_400);
+        let registered = known_at(&dir.0, at).unwrap();
+        let key = |month| {
+            registered
+                .iter()
+                .find(|v| v.record.model == BASELINE && v.record.horizon_start.month() == month)
+                .unwrap()
+                .forecast
+                .to_string()
+        };
+        let recount = Vintage::Named {
+            name: "recount".into(),
+        };
+        let (mut writer, _) = Writer::open(&dir.0, "cli-test", at, 3600).unwrap();
+        for (i, (forecast, vintage)) in [
+            (feb, Vintage::Final),
+            (key(2), Vintage::Final),
+            (key(3), recount.clone()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let res = ResolutionRecord {
+                forecast,
+                vintage,
+                outcome: Outcome::Value {
+                    value: Decimal::parse(if i == 0 { "10000" } else { "10000.00" }).unwrap(),
+                },
+                published: at.unix_seconds(),
+                retrieved: at.unix_seconds() + i as i64,
+            };
+            resolve(
+                &mut writer,
+                OccurrenceId::from_bytes([50 + i as u8; 16]),
+                World::Sim,
+                &res,
+                at,
+            )
+            .unwrap();
+        }
+        drop(writer);
+        let run = dir.0.to_str().unwrap();
+        let read = |step: &str, args: &[&str]| {
+            let (code, env) = super::checked_in("GATE-FCST-01", "BD-016", step, args, None);
+            assert_eq!(code, 0, "{}", why(&env));
+            env.result.unwrap()
+        };
+        let board = |step: &str, cut: &str| {
+            read(
+                step,
+                &[
+                    "forecast",
+                    "leaderboard",
+                    "--run",
+                    run,
+                    "--model",
+                    MODEL,
+                    "--as-known-at",
+                    cut,
+                ],
+            )
+        };
+        let early = board("revision-early", "2027-05-06T00:00:01Z");
+        let cut = "2027-05-06T00:00:02Z";
+        let full = board("revision-board", cut);
+        // Three prospective rows plus one first-release row for the
+        // January backtest. The later vintages never reach the backtest.
+        assert_eq!(early["count"], 3);
+        assert_eq!(full["count"], 4);
+        for (label, vintage, expected) in
+            [("final", Vintage::Final, 1), ("named:recount", recount, 0)]
+        {
+            let row = full["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["vintage"] == label)
+                .unwrap();
+            assert_eq!(row["prospective"], 3);
+            assert_eq!(row["paired_with_baseline"], expected);
+            assert_eq!(row["unresolved"], 3 - expected);
+            let config = dir.0.join(format!("monitor-{expected}.json"));
+            let m = json!({
+                "model":MODEL, "baseline":BASELINE, "vintage":vintage,
+                "threshold":"0", "min_pairs":1
+            });
+            std::fs::write(&config, m.to_string()).unwrap();
+            let monitored = read(
+                &format!("revision-monitor-{expected}"),
+                &[
+                    "forecast",
+                    "monitor",
+                    run,
+                    "--monitor",
+                    config.to_str().unwrap(),
+                    "--as-known-at",
+                    cut,
+                ],
+            );
+            // Requesting a vintage explicitly includes even the January
+            // backtest, where no such release was ever published.
+            let filtered = read(
+                &format!("revision-filtered-{expected}"),
+                &[
+                    "forecast",
+                    "leaderboard",
+                    "--run",
+                    run,
+                    "--model",
+                    MODEL,
+                    "--vintage",
+                    label,
+                    "--as-known-at",
+                    cut,
+                ],
+            );
+            let groups = monitored["comparisons"].as_array().unwrap();
+            assert_eq!(groups.len(), 2);
+            let rows = filtered["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            for (filtered_row, group) in rows.iter().zip(groups) {
+                assert_eq!(filtered_row["comparison"], *group);
+                if group["basis"]["purpose"] == "prospective" {
+                    assert_eq!(filtered_row, row);
+                } else {
+                    assert_eq!(group["basis"]["purpose"], "backtest");
+                    assert_eq!(filtered_row["backtest"], 1);
+                    assert_eq!(filtered_row["unresolved"], 1);
+                    assert_eq!(filtered_row["paired_with_baseline"], 0);
+                }
+            }
+            assert!(rows.contains(row));
+            let obs = row["comparison"]["observations"].as_array().unwrap();
+            assert_eq!(obs.len(), 3);
+            if expected == 1 {
+                assert_eq!(obs[0]["horizon_start"], "2027-02-01");
+                assert_eq!(
+                    obs[0]["paired_loss"]["model"],
+                    json!({"num":"20","den":"3"})
+                );
+                assert_eq!(obs[0]["excess"], json!({"num":"-5800","den":"3"}));
+            } else {
+                assert_eq!(obs[1]["baseline_resolutions"].as_array().unwrap().len(), 1);
+                assert!(
+                    obs.iter()
+                        .all(|o| o["excluded"] == "missing_model_resolution")
+                );
+            }
+        }
+        assert_eq!(board("revision-early-again", "2027-05-06T00:00:01Z"), early);
     }
 
     #[test]

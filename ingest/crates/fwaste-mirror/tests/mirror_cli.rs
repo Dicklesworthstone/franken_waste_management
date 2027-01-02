@@ -5,6 +5,7 @@
 
 use fwaste_ingest::gzip::compress_gzip_stored;
 use fwaste_ingest::warc::build_warc_response_record;
+use fwaste_wire::envelope::Envelope;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::fs::{self, OpenOptions};
@@ -105,11 +106,11 @@ fn cumulative_checks_every_row_and_the_original_extraction() {
 fn source_catalog_handoff() {
     use fixture::*;
     let root = TempDir::new("handoff");
-    let local = root.path().join("store");
-    let store = local.to_str().unwrap();
     let out = root.path().join("catalog");
     let file = root.path().join("input");
-    let run = |step: &str, args: &[&str]| run_mirror("GATE-SURF-01", "BD-037", step, args);
+    let run = |step: &str, args: &[&str]| {
+        run_mirror_in("GATE-SURF-01", "BD-037", step, args, Some(root.path()))
+    };
     for (src, day, valid, status, parser, body) in ROWS {
         fs::write(&file, body).unwrap();
         let (code, result) = run(
@@ -117,13 +118,13 @@ fn source_catalog_handoff() {
             &[
                 "put",
                 "--store",
-                store,
+                "store",
                 "--source",
                 src,
                 "--url",
                 URL,
                 "--file",
-                file.to_str().unwrap(),
+                "input",
                 "--tier",
                 if src == PUBLIC { "T1" } else { "T3" },
                 "--rights-ref",
@@ -149,29 +150,31 @@ fn source_catalog_handoff() {
     let export = [
         "export-catalog",
         "--store",
-        store,
+        "store",
         "--as-known-at",
         CUT,
         "--out",
-        out.to_str().unwrap(),
+        "catalog",
     ];
     let (code, result) = run("publish", &export);
     assert_eq!(code, 0, "{result}");
     fwaste_wire::envelope::Envelope::<Value>::decode(&serde_json::to_vec(&result).unwrap())
         .unwrap();
     let (catalog, rights) = expected();
-    let bytes = serde_json::to_vec(&catalog).unwrap();
+    let bytes = fs::read(out.join("catalog.json")).unwrap();
+    let grants = fs::read(out.join("rights.json")).unwrap();
+    assert_eq!(bytes, serde_json::to_vec(&catalog).unwrap());
+    assert_eq!(grants, serde_json::to_vec(&rights).unwrap());
     assert_eq!(result["result"]["catalog_digest"], digest(&bytes));
-    assert_eq!(
-        fs::read(out.join("rights.json")).unwrap(),
-        serde_json::to_vec(&rights).unwrap()
-    );
-    assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
+    assert_eq!(result["result"]["rights_digest"], digest(&grants));
     let (code, error) = run("refuse-overwrite", &export);
     assert_eq!(code, 2);
     assert_eq!(error["as_of"], CUT);
     fwaste_wire::envelope::Envelope::<Value>::decode(&serde_json::to_vec(&error).unwrap()).unwrap();
     assert_eq!(fs::read(out.join("catalog.json")).unwrap(), bytes);
+    assert_eq!(fs::read(out.join("rights.json")).unwrap(), grants);
+    // Only the byte-checked synthetic pair above can reach the other worker.
+    println!("BD037-FILES {}:{}", hex_lower(&bytes), hex_lower(&grants));
 }
 
 #[test]
@@ -259,6 +262,21 @@ fn catalog_refuses_borrowed_rights_and_damaged_content_before_writing() {
         );
         assert_eq!(error["as_of"], CUT);
         assert!(error["result"].is_null());
+        if expected == 250 {
+            let refusal = &error["refusals"][0];
+            assert_eq!(
+                refusal["evidence"],
+                serde_json::json!([format!("source={source}")])
+            );
+            assert_eq!(refusal["next"]["kind"], "human");
+            assert!(
+                refusal["next"]["why"]
+                    .as_str()
+                    .unwrap()
+                    .contains("fwaste-mirror lint-rights")
+            );
+            assert_eq!(refusal["next"], error["next_actions"][0]);
+        }
         assert!(!dest.exists());
     }
 }
@@ -291,9 +309,23 @@ impl Drop for TempDir {
 }
 
 fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value) {
+    run_mirror_in(gate, bead, step, args, None)
+}
+
+fn run_mirror_in(
+    gate: &str,
+    bead: &str,
+    step: &str,
+    args: &[&str],
+    dir: Option<&Path>,
+) -> (i32, Value) {
     let bin = env!("CARGO_BIN_EXE_fwaste-mirror");
+    let mut command = Command::new(bin);
+    if let Some(path) = dir {
+        command.current_dir(path);
+    }
     let start = Instant::now();
-    let out = Command::new(bin)
+    let out = command
         .args(args)
         .output()
         .expect("spawn fwaste-mirror binary");
@@ -308,6 +340,18 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
         )
     });
 
+    let reply = Envelope::<Value>::decode(stdout.as_bytes())
+        .unwrap_or_else(|error| panic!("{step}: invalid FMT-ENV-1 reply: {error}"));
+    let mut expected = reply.to_canonical_bytes().unwrap();
+    expected.push(b'\n');
+    assert_eq!(
+        stdout.as_bytes(),
+        expected,
+        "{step} must be canonical JSON plus one LF"
+    );
+    if reply.result.is_some() {
+        assert_eq!(env["result"]["kind"], "report", "missing report at {step}");
+    }
     assert_eq!(env["fmt"], "FMT-ENV-1", "step {step} must emit FMT-ENV-1");
     assert_eq!(
         env["exit"].as_i64(),
@@ -323,20 +367,49 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
 
     let run_id = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local".into());
     let mut h = Sha256::new();
-    h.update(stdout.trim().as_bytes());
+    let handoff = bead == "BD-037" && dir.is_some();
+    if bead == "BD-003"
+        || (bead == "BD-005" && step.starts_with("swis-"))
+        || handoff
+        || (bead == "BD-140a" && dir.is_some())
+    {
+        assert!(
+            out.stderr.is_empty(),
+            "{step}: unexpected mirror diagnostics"
+        );
+        h.update(stdout.as_bytes());
+        println!(
+            "{}-OUTPUT {step} {}",
+            bead.replace('-', ""),
+            hex_lower(stdout.as_bytes())
+        );
+    } else {
+        h.update(stdout.trim().as_bytes());
+    }
     let digest = format!("sha256:{}", hex_lower(&h.finalize()));
     let refusal_codes: Vec<&str> = env["refusals"]
         .as_array()
         .map(|a| a.iter().filter_map(|r| r["code"].as_str()).collect())
         .unwrap_or_default();
     let next_actions: Vec<Value> = env["next_actions"].as_array().cloned().unwrap_or_default();
+    let words = if handoff {
+        args.iter()
+            .map(|&arg| match arg {
+                fixture::URL | "private notes" => format!("'{arg}'"),
+                _ => arg.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        args.join(" ")
+    };
     let mut line = serde_json::json!({
         "log": "ADR-VER-04",
         "gate": gate,
         "bead": bead,
         "run_id": run_id,
         "step": step,
-        "command": format!("fwaste-mirror {}", args.join(" ")),
+        "command": format!("fwaste-mirror {words}"),
         "exit_code": code,
         "envelope_digest": digest,
         "duration_ms": dur_ms,
@@ -354,6 +427,72 @@ fn run_mirror(gate: &str, bead: &str, step: &str, args: &[&str]) -> (i32, Value)
     }
 
     (code, env)
+}
+
+#[test]
+fn mirror_errors_are_readable_even_when_the_input_is_not_a_verb() {
+    let run = |args: &[&str], code: i32| {
+        let out = Command::new(env!("CARGO_BIN_EXE_fwaste-mirror"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code));
+        let env = Envelope::<Value>::decode(&out.stdout).unwrap();
+        assert_eq!(i32::from(env.exit.code()), code);
+        env
+    };
+    let help = run(&["--help"], 0);
+    assert_eq!(help.verb, "mirror.help");
+    assert_eq!(help.as_of, "2026-12-02T00:00:00Z");
+    assert_eq!(help.result.unwrap()["kind"], "report");
+    for args in [&[][..], &["."], &["bad verb"], &["e\u{301}"]] {
+        let usage = run(args, 2);
+        assert_eq!(usage.verb, "mirror");
+        assert!(usage.next_actions[0].argv.is_empty());
+        assert!(usage.next_actions[0].why.contains("fwaste-mirror help"));
+        assert!(usage.result.unwrap()["error"].is_string());
+    }
+    let missing = run(&["read"], 2);
+    assert_eq!(missing.verb, "mirror.read");
+    assert!(!missing.next_actions.is_empty());
+}
+
+#[test]
+fn invalid_results_never_publish_a_success_status() {
+    let (_, mut env) = fwaste_mirror::dispatch(&["help".into()]);
+    for invalid in [
+        serde_json::json!(1_u64 << 53),
+        serde_json::json!("e\u{301}"),
+    ] {
+        env.result.as_mut().unwrap()["diagnostic"] = invalid;
+        let (exit, bytes) = fwaste_mirror::encode_envelope(&env);
+        let refused = Envelope::<Value>::decode(&bytes).unwrap();
+        assert_eq!(refused.exit, exit);
+        assert_eq!(exit.code(), 8);
+        assert_eq!(refused.refusals[0].code, "FWASTE-REF-531");
+        assert!(refused.result.is_none());
+        assert!(refused.next_actions[0].why.contains("before retrying"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_arguments_never_reach_the_store() {
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_fwaste-mirror"))
+        .args(["put", "--store"])
+        .arg(std::ffi::OsStr::from_bytes(&[0xff]))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let env = Envelope::<Value>::decode(&out.stdout).unwrap();
+    assert_eq!(env.verb, "mirror");
+    assert!(
+        env.result.unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("UTF-8")
+    );
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -484,6 +623,8 @@ fn cli_end_to_end_bd_001_exact_page_and_replay() {
     assert_eq!(empty["result"]["count"], 0);
     let (code, env) = run("import_pages", &import);
     assert_eq!(code, 0, "{env}");
+    assert_eq!(env["verb"], "mirror.import-warc");
+    assert_eq!(env["as_of"], "2026-12-01T00:00:00Z");
     assert_eq!(env["result"]["report"]["warc_sha256"], hash);
     let ids = env["result"]["report"]["snapshot_ids"].as_array().unwrap();
     assert_eq!(ids.len(), 2);
@@ -507,6 +648,9 @@ fn cli_end_to_end_bd_001_exact_page_and_replay() {
         ],
     );
     assert_eq!(code, 0);
+    assert_eq!(latest["verb"], "mirror.read");
+    assert_eq!(latest["as_of"], "2026-12-01T00:00:00Z");
+    assert_eq!(latest["result"]["as_known_at"], cut);
     assert_eq!(latest["result"]["snapshot"]["id"], ids[1]);
     let read = |step: &str, src: &str, at: &str, selected: &str, extra: &[&str]| {
         let mut args = vec![
@@ -575,6 +719,483 @@ fn cli_end_to_end_bd_001_exact_page_and_replay() {
     }
     assert_eq!(fs::read(&out).unwrap(), first);
     assert_eq!(fs::read(object).unwrap(), b"truncated");
+}
+
+#[test]
+fn cli_keeps_two_retrieval_days_at_a_single_release_cut() {
+    let temp = TempDir::new("two-days");
+    let mut archive = Vec::new();
+    let observed = ["2026-12-30T23:59:59Z", "2026-12-31T00:00:01Z"];
+    for (i, instant) in observed.iter().enumerate() {
+        let record = build_warc_response_record(
+            &format!("https://example.org/part-{i}"),
+            instant,
+            &format!("urn:uuid:00000000-0000-0000-0000-{i:012}"),
+            200,
+            "text/plain",
+            b"counts",
+        );
+        archive.extend(compress_gzip_stored(&record));
+    }
+    fs::write(temp.path().join("input.warc.gz"), archive).unwrap();
+    let run = |step: &str, args: &[&str]| {
+        run_mirror_in("GATE-DATA-01", "BD-002", step, args, Some(temp.path()))
+    };
+    let publish = |step: &str, at: &str| {
+        run(
+            step,
+            &[
+                "import-warc",
+                "--store",
+                "store",
+                "--warc",
+                "input.warc.gz",
+                "--source",
+                "epa.ghgrp_hh_tt",
+                "--tier",
+                "T1",
+                "--rights-ref",
+                "holding",
+                "--parser",
+                "http",
+                "--valid-from",
+                "2026-12-30",
+                "--known-from",
+                at,
+                "--retrieval-days",
+            ],
+        )
+    };
+    let early = "2026-12-31T00:00:00Z";
+    let cut = "2026-12-31T00:00:02Z";
+    let (status, failure) = publish("late-response", early);
+    assert_eq!(status, 8, "{failure}");
+    assert_eq!(failure["refusals"][0]["code"], "FWASTE-REF-531");
+    let snapshots = |step: &str, at: &str| {
+        let (status, env) = run(
+            step,
+            &["snapshots", "--store", "store", "--as-known-at", at],
+        );
+        assert_eq!(status, 0, "{env}");
+        env["result"]["snapshots"].as_array().unwrap().clone()
+    };
+    assert!(snapshots("before-repair", cut).is_empty());
+    let (status, success) = publish("arrival", cut);
+    assert_eq!(status, 0, "{success}");
+    assert_eq!(success["result"]["imported_count"], 2);
+    assert_eq!(publish("repeat", cut), (0, success));
+    assert!(snapshots("earlier-day", early).is_empty());
+    let rows = snapshots("both-days", cut);
+    assert_eq!(rows.len(), 2);
+    for (row, at) in rows.iter().zip(observed) {
+        assert_eq!(row["known_from"], cut);
+        assert_eq!(row["retrieval_time"], at);
+        assert_eq!(row["valid_from"], &at[..10]);
+    }
+}
+
+#[test]
+fn cli_end_to_end_bd_140a_holdout_tables() {
+    let tmp = TempDir::new("holdout-table");
+    let root = tmp.path();
+    // Synthetic counts. Include a facility with zero reported years and
+    // another whose own projection differs from the calculated column.
+    let table = "facility_name,remaining_capacity_cy,capacity_used_cy,facility_years,egle_years\n\
+        C,48,4,12,12\n\"A, North\",\"1,250\",100,8,13\nB,10,101,0,0\nTOTAL,\"1,308\",205,,\n";
+    let nc = "permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_tons_st,posted_tip_usd_per_st,owner_name\n\
+        P1,North,Fair,FY2024,124,128,$44,X\nP1,North,Fair,FY2025,\"1,230.50\",322,$0.00,X\n\
+        P2,East,Fair,FY2025,4.25,0.75,N/A,Y\n";
+    fs::write(root.join("table.csv"), table).unwrap();
+    fs::write(
+        root.join("altered.csv"),
+        table.replace("100,8,13", "100,7,13"),
+    )
+    .unwrap();
+    fs::write(root.join("nc.csv"), nc).unwrap();
+    fs::write(root.join("bad.csv"), nc.replace("322", "$322")).unwrap();
+    let invoke = |name: &str, args: &[&str]| {
+        let mut words = args.to_vec();
+        words.extend([
+            "--source-snapshot",
+            "snap:survey",
+            "--valid-from",
+            "2026-03-11",
+            "--known-from",
+            "2026-12-02T00:00:00Z",
+        ]);
+        run_mirror_in("GATE-TWIN-01", "BD-140a", name, &words, Some(root))
+    };
+    let mi = |name: &str, path: &str| {
+        invoke(
+            name,
+            &[
+                "twin-parse-mi",
+                "--mi-table",
+                path,
+                "--fiscal-year",
+                "2025",
+                "--rows-sha256",
+                "f27ea12af626cfa26b7cd9ea625a734bdc9adff8a87a95e2cbd5032c0a5fdd4b",
+            ],
+        )
+    };
+    let (status, original) = mi("mi-table", "table.csv");
+    assert_eq!(status, 0, "{original}");
+    let result = &original["result"];
+    assert_eq!(result["pin_checked"], true);
+    assert_eq!(result["holdout_provenance_verified"], false);
+    assert_eq!(result["table"]["total_remaining_cy"], 1308);
+    assert_eq!(result["table"]["total_used_cy"], 205);
+    assert_eq!(result["table"]["differing_projections"], 1);
+    let (status, failed) = mi("mi-changed", "altered.csv");
+    assert_eq!(status, 4);
+    assert_eq!(failed["refusals"][0]["code"], "FWASTE-REF-257");
+    assert_eq!(failed["next_actions"][0], failed["refusals"][0]["next"]);
+    let (status, restored) = mi("mi-recovered", "table.csv");
+    assert_eq!(status, 0);
+    assert_eq!(restored, original);
+    for (name, args) in [
+        (
+            "mi-choice",
+            &[
+                "twin-parse-mi",
+                "--mi-table",
+                "table.csv",
+                "--mi-egle",
+                "nc.csv",
+            ][..],
+        ),
+        ("mi-no-year", &["twin-parse-mi", "--mi-table", "table.csv"]),
+        (
+            "nc-other-state",
+            &["twin-parse-nc", "--mi-egle", "table.csv"],
+        ),
+        (
+            "nc-fiscal-year",
+            &[
+                "twin-parse-nc",
+                "--nc-deq",
+                "nc.csv",
+                "--fiscal-year",
+                "2025",
+            ],
+        ),
+    ] {
+        assert_eq!(invoke(name, args).0, 2, "{name}");
+    }
+    let ok = [
+        "twin-parse-nc",
+        "--nc-deq",
+        "nc.csv",
+        "--as-of",
+        "2026-03-12",
+        "--max-age-days",
+        "1",
+    ];
+    let (status, survey) = invoke("nc-survey", &ok);
+    assert_eq!(status, 0, "{survey}");
+    let result = &survey["result"];
+    assert_eq!(result["posted_fees_are_paid_prices"], false);
+    assert_eq!(result["summary"]["fiscal_year"], 2025);
+    assert_eq!(result["summary"]["permit_count"], 2);
+    assert_eq!(result["summary"]["total_annual_tons_st"], "1234.75");
+    assert_eq!(result["summary"]["total_remaining_tons_st"], "322.75");
+    assert_eq!(result["summary"]["permits_with_posted_tip"], 1);
+    assert_eq!(result["records"][1]["posted_tip_usd_per_st"], "0.00");
+    assert!(result["records"][2].get("posted_tip_usd_per_st").is_none());
+    let (status, bad) = invoke("nc-wrong-unit", &["twin-parse-nc", "--nc-deq", "bad.csv"]);
+    assert_eq!(status, 4);
+    assert_eq!(bad["refusals"][0]["code"], "FWASTE-REF-254");
+    let mut stale = ok;
+    stale[4] = "2026-03-13";
+    let (status, old) = invoke("nc-stale", &stale);
+    assert_eq!(status, 4);
+    assert_eq!(old["refusals"][0]["code"], "FWASTE-REF-231");
+    assert_eq!(old["next_actions"][0]["argv"][3], "nc.deq_solid_waste");
+    assert_eq!(invoke("nc-recovered", &ok), (0, survey));
+
+    // These cases run through the installed command. A missing or invalid
+    // file cannot mask an impossible cut. No private path enters a refusal.
+    let dated = |name: &str, args: &[&str], known: &str, expected: i32, code: &str| {
+        let mut words = args.to_vec();
+        words.extend(["--known-from", known]);
+        let (exit, answer) = run_mirror_in("GATE-TWIN-01", "BD-140a", name, &words, Some(root));
+        assert_eq!(exit, expected, "{name}: {answer}");
+        assert_eq!(answer["as_of"], known);
+        if expected != 0 {
+            assert!(answer["result"].is_null());
+            assert_eq!(answer["refusals"][0]["code"], code);
+            assert_eq!(answer["refusals"][0]["next"], answer["next_actions"][0]);
+            assert!(!answer.to_string().contains("unavailable.csv"));
+        }
+        answer
+    };
+    let release = [
+        "twin-parse-mi",
+        "--mi-table",
+        "table.csv",
+        "--fiscal-year",
+        "2025",
+        "--source-snapshot",
+        "snap:survey",
+        "--valid-from",
+        "2026-03-11",
+        "--rows-sha256",
+        "f27ea12af626cfa26b7cd9ea625a734bdc9adff8a87a95e2cbd5032c0a5fdd4b",
+    ];
+    let early = "2026-03-10T23:59:59Z";
+    let midnight = "2026-03-11T00:00:00Z";
+    dated("mi-early", &release, early, 3, "FWASTE-REF-208");
+    let mut previous = release.to_vec();
+    previous.extend(["--as-of", "2026-03-10", "--max-age-days", "1"]);
+    let hidden = dated("mi-not-valid", &previous, midnight, 5, "FWASTE-REF-253");
+    assert_eq!(hidden["next_actions"][0]["argv"][3], "mi.rswl");
+    let mut tagged = release;
+    tagged[6] = "mi.rswl:FY2025:table4";
+    tagged[8] = "2026-03-10";
+    dated("mi-moved-date", &tagged, early, 4, "FWASTE-REF-257");
+    tagged[8] = "2026-03-11";
+    tagged[4] = "2024";
+    dated("mi-moved-year", &tagged, midnight, 4, "FWASTE-REF-257");
+    let mut missing = release;
+    missing[2] = "unavailable.csv";
+    dated("mi-missing", &missing, midnight, 5, "FWASTE-REF-253");
+    fs::write(root.join("invalid.csv"), [0xfe, 0xff]).unwrap();
+    missing[2] = "invalid.csv";
+    dated("mi-encoding", &missing, midnight, 4, "FWASTE-REF-254");
+    let first = dated("mi-release", &release, midnight, 0, "");
+    assert_eq!(first["result"]["table"], original["result"]["table"]);
+    assert_eq!(first["result"]["as_known_at"], midnight);
+    let mut nc = [
+        "twin-parse-nc",
+        "--nc-deq",
+        "unavailable.csv",
+        "--source-snapshot",
+        "snap:survey",
+        "--valid-from",
+        "2026-03-11",
+    ];
+    dated("nc-early", &nc, early, 3, "FWASTE-REF-208");
+    nc[2] = "nc.csv";
+    let mut on_time = nc.to_vec();
+    on_time.extend(["--as-of", "2026-03-12", "--max-age-days", "1"]);
+    let nc_cut = dated("nc-release", &on_time, midnight, 0, "");
+    assert_eq!(
+        nc_cut["result"]["summary"]["total_remaining_tons_st"],
+        "322.75"
+    );
+    assert_eq!(nc_cut["result"]["posted_fees_are_paid_prices"], false);
+    assert_eq!(dated("mi-release-replay", &release, midnight, 0, ""), first);
+}
+
+#[test]
+fn compare_pairs_reports_the_original_verdict_and_200_integer_triples() {
+    let markets = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/e2e/bd-227/markets.json"
+    );
+    let run = |step: &str, extra: &[&str]| {
+        let mut args = vec!["twin-f3-eval", "--markets", markets];
+        args.extend_from_slice(extra);
+        run_mirror("GATE-TWIN-01", "BD-229", step, &args)
+    };
+    let (status, mut original) = run("original", &[]);
+    assert_eq!(status, 0);
+    assert_eq!(original["result"]["kind"], "report");
+    let result = original["result"].as_object_mut().unwrap();
+    result.remove("kind");
+    assert!(!result.contains_key("draws"));
+    let (status, comparison) = run("compare", &["--compare-pairs"]);
+    assert_eq!(status, 0);
+    assert_eq!(comparison["result"]["report"], original["result"]);
+    assert_eq!(comparison["result"]["diagnostic_only"], true);
+    let trace: Vec<[u8; 3]> =
+        serde_json::from_value(comparison["result"]["draws"].clone()).unwrap();
+    assert_eq!(trace.len(), 200);
+    assert_eq!(
+        hex_lower(&Sha256::digest(trace.as_flattened())),
+        "8caa2809ed8c87491431b09d97d2b655817c1968352fcfbb9faddb55f72f4c1a"
+    );
+    let (status, invalid) = run("duplicate-flag", &["--compare-pairs", "--compare-pairs"]);
+    assert_eq!(status, 2);
+    assert!(!invalid["next_actions"].as_array().unwrap().is_empty());
+    assert_eq!(run("recover", &["--compare-pairs"]), (0, comparison));
+}
+
+#[test]
+fn compare_policies_preserves_the_registered_outcome_under_input_permutation() {
+    let tmp = TempDir::new("f3-policies");
+    let bytes = include_bytes!("../../../../tests/e2e/bd-227/markets.json");
+    let mut markets: Vec<Value> = serde_json::from_slice(bytes).unwrap();
+    let call = |step: &str, file: &str, options: &[&str]| {
+        let mut args = vec!["twin-f3-eval", "--markets", file];
+        args.extend_from_slice(options);
+        run_mirror_in("GATE-TWIN-01", "BD-233", step, &args, Some(tmp.path()))
+    };
+    fs::write(tmp.path().join("markets.json"), bytes).unwrap();
+    let mode = ["--compare-policies"];
+    let (status, original) = call("both", "markets.json", &mode);
+    assert_eq!(status, 0, "{original}");
+    let result = &original["result"];
+    assert_eq!(result["publication_authorized"], false);
+    assert_eq!(result["diagnostic_only"], true);
+    assert_eq!(
+        result["markets_sha256"],
+        format!("sha256:{:x}", Sha256::digest(bytes))
+    );
+    let v = &result["comparison"];
+    assert_eq!(
+        v["report"]["gate_outcome"]["outcome"],
+        "kill_twin_cap_triggered"
+    );
+    assert_eq!(v["sensitivity_outcome"]["outcome"], "failed_cap_no_kill");
+    assert_eq!(
+        v["supported_outputs"]["01"],
+        serde_json::json!(["catalogue", "state_one_method_sets", "scarcity_ranking"])
+    );
+    assert_eq!(
+        v["supported_outputs"]["11"],
+        serde_json::json!(["catalogue", "state_one_method_sets"])
+    );
+    let (status, prior) = call("pair-evidence", "markets.json", &["--compare-pairs"]);
+    assert_eq!(status, 0);
+    for key in ["draws", "report"] {
+        assert_eq!(prior["result"][key], v[key]);
+    }
+    markets.reverse();
+    let reordered = serde_json::to_vec(&markets).unwrap();
+    fs::write(tmp.path().join("reversed.json"), &reordered).unwrap();
+    let (status, other) = call("permutation", "reversed.json", &mode);
+    assert_eq!(status, 0);
+    assert_eq!(other["result"]["comparison"], *v);
+    assert_eq!(
+        other["result"]["markets_sha256"],
+        format!("sha256:{:x}", Sha256::digest(&reordered))
+    );
+    assert_ne!(other["result"]["markets_sha256"], result["markets_sha256"]);
+    for (name, extra, exit) in [
+        (
+            "two-modes",
+            &["--compare-policies", "--compare-pairs"][..],
+            2,
+        ),
+        (
+            "duplicate",
+            &["--compare-policies", "--compare-policies"][..],
+            2,
+        ),
+        ("missing", &mode[..], 5),
+    ] {
+        let (status, err) = call(name, "absent.json", extra);
+        assert_eq!(status, exit);
+        assert!(!err["next_actions"].as_array().unwrap().is_empty());
+        assert!(err["result"].get("comparison").is_none());
+    }
+    assert_eq!(call("restored", "markets.json", &mode), (0, original));
+}
+
+#[test]
+fn cli_end_to_end_bd_227_registered_roster() {
+    registered_f3_run(false);
+}
+
+#[test]
+fn cli_end_to_end_bd_229_pair_comparison() {
+    registered_f3_run(true);
+}
+
+fn registered_f3_run(pairs: bool) {
+    let (number, count, fault, fault_name) = if pairs {
+        (229, 293, 291, "altered-draw")
+    } else {
+        (227, 257, 255, "altered-bound")
+    };
+    let bead = format!("BD-{number}");
+    let script = format!("tests/e2e/bd-{number}/run.sh");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let run = std::env::var("FWASTE_E2E_RUN_ID").unwrap_or_else(|_| "local-f3".into());
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let dir = base.join(format!("bd-{number}-{}", std::process::id()));
+    fs::create_dir_all(base).unwrap();
+    fs::create_dir(&dir).unwrap();
+    let capture = TempDir(dir);
+    let output = Command::new("timeout")
+        .args(["-k", "10", "780", "bash", &script, "--registered"])
+        .current_dir(root)
+        .env("FWASTE_E2E_RUN_ID", &run)
+        .env("FWASTE_E2E_CAPTURE", capture.path())
+        .env("FWASTE_MIRROR", env!("CARGO_BIN_EXE_fwaste-mirror"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = String::from_utf8(output.stdout).unwrap();
+    assert!(log.ends_with('\n'));
+    assert_eq!(log.lines().count(), count);
+    assert_eq!(fs::read_dir(capture.path()).unwrap().count(), count);
+    let mut names = std::collections::BTreeSet::new();
+    for (i, line) in log.lines().enumerate() {
+        let step: Value = serde_json::from_str(line).unwrap();
+        let name = step["step"].as_str().unwrap();
+        assert!(names.insert(name.to_owned()), "repeated {name}");
+        assert_eq!(step["bead"], bead);
+        assert_eq!(step["gate"], "GATE-TWIN-01");
+        assert_eq!(step["run_id"], run);
+        let exit = match i {
+            246..=252 if !pairs => 2,
+            _ if i == fault => 8,
+            _ => 0,
+        };
+        assert_eq!(step["exit_code"], exit, "{name}");
+        let file = format!("{:x}", Sha256::digest(name.as_bytes()));
+        let frame = fs::read(capture.path().join(file)).unwrap();
+        let raw = frame
+            .strip_prefix(format!("{line}\n").as_bytes())
+            .expect("logged capture");
+        let env = Envelope::<Value>::decode(raw).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(i32::from(env.exit.code()), exit);
+        assert_eq!(
+            step["envelope_digest"],
+            format!("sha256:{:x}", Sha256::digest(raw))
+        );
+        if i == fault {
+            assert_eq!(name, fault_name);
+            assert_eq!(env.refusals[0].code, "FWASTE-REF-531");
+            if pairs {
+                assert!(env.refusals[0].cause.contains("draw 17"));
+            }
+        }
+        // The host can feed the original synthetic replies to step_log.worker_outputs
+        // and fwaste-verify steps after a remote --show-output test.
+        println!("{line}");
+        let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+        println!("BD{number}-OUTPUT {name} {hex}");
+    }
+    assert_eq!(names.len(), count);
+}
+
+#[test]
+fn cli_end_to_end_bd_004_pages_at_one_cut() {
+    let tmp = TempDir::new("bd004");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/e2e/bd-004/batch.py");
+    let output = Command::new("timeout")
+        .args(["-k", "10", "300", "python3", "-I", "-B"])
+        .arg(script)
+        .args(["--binary", env!("CARGO_BIN_EXE_fwaste-mirror"), "--work"])
+        .arg(tmp.path().join("exercise"))
+        .arg("--relay")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "bd-004: {}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    print!("{}", String::from_utf8(output.stdout).unwrap());
 }
 
 #[test]
@@ -701,14 +1322,14 @@ fn cli_end_to_end_bd_001_warc_import_read_and_fetch_failed() {
 #[test]
 fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     let tmp = TempDir::new("bd003");
-    let store = tmp.path().join("store");
     let data_file = tmp.path().join("sample.csv");
     fs::write(&data_file, b"id,val\n1,10\n").unwrap();
 
+    let run = |step: &str, args: &[&str]| {
+        run_mirror_in("GATE-TWIN-09", "BD-003", step, args, Some(tmp.path()))
+    };
     // Overture Places vs Overture Transportation routes differ; ODbL commercial is admitted.
-    let (c1, e1) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c1, e1) = run(
         "check_overture_places",
         &[
             "check-rights",
@@ -723,9 +1344,7 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(c1, 0);
     assert_eq!(e1["result"]["obligations"]["route"], "standard_permissive");
 
-    let (c2, e2) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c2, e2) = run(
         "check_overture_transportation",
         &[
             "check-rights",
@@ -745,9 +1364,7 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(e2["result"]["obligations"]["share_alike_odbl"], true);
 
     // EIP RY2024 in T1 lane -> exit 7 FWASTE-REF-252
-    let (c3, e3) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c3, e3) = run(
         "refuse_eip_t1_lane",
         &[
             "check-rights",
@@ -763,9 +1380,7 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(e3["refusals"][0]["code"], "FWASTE-REF-252");
 
     // Private tenant rates aggregate export -> exit 7 FWASTE-REF-250
-    let (c4, e4) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c4, e4) = run(
         "refuse_private_aggregate_export",
         &[
             "check-rights",
@@ -780,21 +1395,19 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     assert_eq!(c4, 7);
     assert_eq!(e4["refusals"][0]["code"], "FWASTE-REF-250");
 
-    // Store lint passes on clean T1 store, then catches T3 isolated entry.
-    let (c5, _) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    // An LMOP row cannot borrow GHGRP's grant even on the same tier.
+    let (c5, _) = run(
         "put_t1_snapshot",
         &[
             "put",
             "--store",
-            store.to_str().unwrap(),
+            "store",
             "--source",
             "epa.ghgrp_hh_tt",
             "--url",
             "https://epa.gov/ghgrp",
             "--file",
-            data_file.to_str().unwrap(),
+            "sample.csv",
             "--tier",
             "T1",
             "--rights-ref",
@@ -809,14 +1422,12 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
     );
     assert_eq!(c5, 0);
 
-    let (c6, _) = run_mirror(
-        "GATE-TWIN-09",
-        "BD-003",
+    let (c6, clean) = run(
         "lint_clean_store",
         &[
             "lint-rights",
             "--store",
-            store.to_str().unwrap(),
+            "store",
             "--as-known-at",
             "2026-12-01T10:00:00Z",
             "--use",
@@ -824,6 +1435,225 @@ fn cli_end_to_end_gate_twin_09_rights_and_store_lint() {
         ],
     );
     assert_eq!(c6, 0);
+    assert_eq!(clean["result"]["snapshots_checked"], 1);
+    assert_eq!(clean["result"]["findings"], serde_json::json!([]));
+
+    for (step, source, grant, usage) in [
+        (
+            "refuse_crossed_theme",
+            "overture.transportation",
+            "rights:overture.places@2026-10",
+            "commercial_internal",
+        ),
+        (
+            "refuse_public_for_private",
+            "tenant.private_rates",
+            fixture::PUBLIC_REF,
+            "aggregate_external_export",
+        ),
+        (
+            "refuse_crossed_release",
+            "ms.building_footprints",
+            "rights:ms.global_ml_building_footprints@current-cdla2",
+            "redistribute_derived_database",
+        ),
+    ] {
+        let (code, refused) = run(
+            step,
+            &[
+                "check-rights",
+                "--source",
+                source,
+                "--rights-ref",
+                grant,
+                "--use",
+                usage,
+            ],
+        );
+        assert_eq!(code, 7);
+        assert_eq!(refused["refusals"][0]["code"], "FWASTE-REF-250");
+        let cause = refused["refusals"][0]["cause"].as_str().unwrap();
+        assert!(cause.contains(source) && cause.contains(grant));
+        assert!(refused["result"].is_null());
+        assert_eq!(refused["next_actions"][0]["kind"], "human");
+    }
+    let earlier = "2026-12-01T10:00:00Z";
+    let later = "2026-12-01T10:00:01Z";
+    let (code, staged) = run(
+        "stage_unmatched",
+        &[
+            "put",
+            "--store",
+            "store",
+            "--source",
+            "epa.lmop",
+            "--url",
+            "https://example.invalid/lmop",
+            "--file",
+            "sample.csv",
+            "--tier",
+            "T1",
+            "--rights-ref",
+            fixture::PUBLIC_REF,
+            "--parser",
+            "p1",
+            "--valid-from",
+            "2026-12-01",
+            "--known-from",
+            later,
+        ],
+    );
+    assert_eq!(code, 0);
+    let id = staged["result"]["snapshot"]["id"].as_str().unwrap();
+    for (step, extra) in [
+        ("lint_unmatched", &[][..]),
+        ("lint_unmatched_for_use", &["--use", "internal_t1_lane"][..]),
+    ] {
+        let (code, refused) = run(
+            step,
+            &[
+                &["lint-rights", "--store", "store", "--as-known-at", later][..],
+                extra,
+            ]
+            .concat(),
+        );
+        assert_eq!(code, 7);
+        assert!(refused["result"].is_null());
+        let failure = &refused["refusals"][0];
+        assert_eq!(failure["code"], "FWASTE-REF-250");
+        let [finding] = failure["evidence"].as_array().unwrap().as_slice() else {
+            panic!("expected one mismatched snapshot")
+        };
+        let text = finding.as_str().unwrap();
+        assert!(
+            text.contains(id) && text.contains("epa.lmop") && text.contains(fixture::PUBLIC_REF)
+        );
+        assert_eq!(failure["next"]["kind"], "human");
+        assert!(
+            failure["next"]["why"]
+                .as_str()
+                .unwrap()
+                .contains("fwaste-mirror check-rights")
+        );
+    }
+    let (code, denied) = run(
+        "refuse_mixed_catalog",
+        &[
+            "export-catalog",
+            "--store",
+            "store",
+            "--as-known-at",
+            later,
+            "--out",
+            "denied",
+        ],
+    );
+    assert_eq!(code, 7);
+    assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-250");
+    assert!(!tmp.path().join("denied").exists());
+    let (code, repeat) = run(
+        "earlier_store",
+        &[
+            "lint-rights",
+            "--store",
+            "store",
+            "--as-known-at",
+            earlier,
+            "--use",
+            "internal_t1_lane",
+        ],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(repeat, clean);
+}
+
+fn check_dialects(step: &str) {
+    let (code, reply) = run_mirror("GATE-DATA-03", "BD-005", step, &["check-gate-data-03"]);
+    assert_eq!(code, 0);
+    assert_eq!(reply["result"]["rule_count"], 9);
+    assert_eq!(reply["result"]["all_passed"], true);
+}
+
+#[test]
+fn cli_end_to_end_bd_005_swis_dialects() {
+    check_dialects("swis-rules");
+    let tmp = TempDir::new("swis");
+    let dir = tmp.path();
+    // Synthetic data only. Carry the source's joined field and trailing
+    // comma through the real state adapter, including a corrected export.
+    let header = concat!(
+        "SWIS Number,Site Name,Activity,Activity Category,Activity Operational Status,County,",
+        "ZIP Code.Reporting Agency Legal Name,EPA Federal RegistryID,Remaining Capacity,",
+        "Remaining Capacity Date,Max Permit Capacity,Capacity UoM,Cease Operation,",
+        "Cease Operation Type,Latitude,Longitude,"
+    );
+    let row = concat!(
+        "\"test-01\",\"Example, Inc.\",\"Landfill\",\"Disposal\",\"Active\",\"Example\",",
+        "\"00123\".\"Agency A.\",\"00111\",\"12.75\",\"1/31/2026\",\"20\",\"Cubic Yards\",",
+        "\"12/31/2080\",\"Estimated\",\"35.123456\",\"-119.25\","
+    );
+    let invoke = |step: &str, text: &str| {
+        fs::write(
+            dir.join("activity.bin"),
+            fwaste_ingest::dialects::encode_utf16le_no_bom(text),
+        )
+        .unwrap();
+        run_mirror_in(
+            "GATE-DATA-03",
+            "BD-005",
+            step,
+            &[
+                "twin-parse-ca",
+                "--swis",
+                "activity.bin",
+                "--source-snapshot",
+                "snap:example",
+                "--valid-from",
+                "2026-12-01",
+                "--known-from",
+                "2026-12-02T00:00:00Z",
+            ],
+            Some(dir),
+        )
+    };
+    let original = format!("{header}\r\n{row}\r\n");
+    let (code, reply) = invoke("swis-joined", &original);
+    assert_eq!(code, 0, "{reply}");
+    let record = &reply["result"]["swis_records"][0];
+    assert_eq!(record["header_shift_repaired"], true);
+    assert_eq!(record["frs_id"], "00111");
+    assert_eq!(record["remaining_capacity_cy"], "12.75");
+    assert_eq!(record["measured_on"], "2026-01-31");
+    let normal = row.replace("\".\"", "\",\"");
+    for (step, bad) in [
+        (
+            "swis-misplaced",
+            format!("{header}\n{}", normal.replacen("\",\"", "\".\"", 1)),
+        ),
+        (
+            "swis-duplicate",
+            format!("{header}Remaining Capacity,\n{row}\"0\","),
+        ),
+    ] {
+        let (code, err) = invoke(step, &bad);
+        assert_eq!(code, 4);
+        assert!(err["result"].is_null());
+        assert_eq!(err["refusals"][0]["code"], "FWASTE-REF-254");
+        let next = &err["next_actions"][0];
+        assert_eq!(next, &err["refusals"][0]["next"]);
+        assert_eq!(next["kind"], "human");
+        assert!(next["why"].as_str().unwrap().contains("twin-parse-ca"));
+    }
+    let corrected = format!(
+        "{}\n{normal}\n",
+        header.replace("Code.Reporting", "Code,Reporting")
+    );
+    let (code, mut final_reply) = invoke("swis-corrected", &corrected);
+    assert_eq!(code, 0);
+    let flag = &mut final_reply["result"]["swis_records"][0]["header_shift_repaired"];
+    assert_eq!(*flag, false);
+    *flag = true.into();
+    assert_eq!(final_reply, reply);
 }
 
 #[test]
@@ -836,15 +1666,7 @@ fn cli_end_to_end_gate_data_03_04_05_and_capture_report() {
     fs::write(&payload_file, b"site,tons\nS1,1234\n").unwrap();
 
     // GATE-DATA-03: all 9 dialect rules
-    let (c3, e3) = run_mirror(
-        "GATE-DATA-03",
-        "BD-005",
-        "check_dialects",
-        &["check-gate-data-03"],
-    );
-    assert_eq!(c3, 0);
-    assert_eq!(e3["result"]["rule_count"], 9);
-    assert_eq!(e3["result"]["all_passed"], true);
+    check_dialects("check_dialects");
 
     // GATE-DATA-04: all 6 planted semantic drifts
     let (c4, e4) = run_mirror(
@@ -1515,7 +2337,7 @@ fn cli_end_to_end_wp05_m1_tasks_mi_tape_f3() {
         "task:no-dec-huge"
     );
 
-    // 2. twin-parse-mi (BD-140a): MI EGLE dialect parser reproduces FY25 capacity & import share!
+    // 2. Check the origin shares of the synthetic Michigan volume extract.
     let mi_path = tmp.path().join("mi_egle.csv");
     fs::write(
         &mi_path,
@@ -1882,7 +2704,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(c_jr_230, 3);
-    assert_eq!(e_jr_230["as_of"], "2027-04-11");
+    assert_eq!(e_jr_230["as_of"], "2027-04-11T00:00:00Z");
     assert_eq!(e_jr_230["refusals"][0]["code"], "FWASTE-REF-230");
 
     // Boundary REF-445: causal lift under contrast_only design must exit 3 with FWASTE-REF-445!
@@ -1935,7 +2757,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(changed, 2);
-    assert_eq!(reply["as_of"], "2027-01-15");
+    assert_eq!(reply["as_of"], "2027-01-15T00:00:00Z");
     assert!(reply["result"].get("outcome").is_none());
     assert!(
         reply["result"]["error"]
@@ -1956,7 +2778,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(pending, 0);
-    assert_eq!(reply["as_of"], "2027-05-30");
+    assert_eq!(reply["as_of"], "2027-05-30T00:00:00Z");
     assert_eq!(reply["result"]["outcome"], "awaiting_sample");
     assert_eq!(reply["result"]["checkpoint_recorded"], false);
     assert!(reply["result"].get("kill_id").is_none());
@@ -1973,7 +2795,7 @@ fn cli_end_to_end_bd040b_bd135_bd136() {
         ],
     );
     assert_eq!(future, 5);
-    assert_eq!(reply["as_of"], "2027-04-07");
+    assert_eq!(reply["as_of"], "2027-04-07T00:00:00Z");
     assert_eq!(reply["refusals"][0]["code"], "FWASTE-REF-253");
 
     // A modeled no-sample disposition is available at the deadline.

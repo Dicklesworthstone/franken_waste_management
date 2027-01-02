@@ -160,6 +160,47 @@ fn gate_status_lists_the_register_and_one_milestones_rows() {
 }
 
 #[test]
+fn a_selected_run_needs_a_concrete_milestone_and_records() {
+    let d = fresh("selected");
+    let tf = write_trust(&d.0);
+    let selected = d.0.join("checked.jsonl");
+    std::fs::write(&selected, b"").unwrap();
+    let picks = selected.to_str().unwrap();
+    let history = d.0.join("history");
+    std::fs::create_dir(&history).unwrap();
+    let dir = history.to_str().unwrap();
+    let review = ["gate", "status", "--selected", picks, "--json"];
+    let records = ["--records", dir, "--trust", tf.as_str()];
+    for (label, args) in [
+        ("inventory", review.to_vec()),
+        ("no-records", [&review[..], &["--milestone", "M0"]].concat()),
+        ("all-milestones", [&review[..], &records].concat()),
+        (
+            "m4-decision",
+            [&review[..], &records, &["--milestone", "M4"]].concat(),
+        ),
+    ] {
+        let (exit, v) = fwaste(label, &args);
+        assert_eq!(exit, 2, "{v}");
+        assert!(v["result"].is_null());
+        assert!(!v["next_actions"].as_array().unwrap().is_empty());
+    }
+    let args = [&review[..], &records, &["--milestone", "M0"]].concat();
+    let (exit, v) = fwaste("unreviewed", &args);
+    assert_eq!(exit, 8, "{v}");
+    assert_eq!(v["refusals"][0]["code"], "FWASTE-REF-536");
+    assert!(!v["next_actions"].as_array().unwrap().is_empty());
+    assert_eq!(v["result"]["closable"], false);
+    assert_eq!(
+        v["result"]["selection"]["missing"]
+            .as_array()
+            .unwrap()
+            .len(),
+        22
+    );
+}
+
+#[test]
 fn gate_status_usage_errors_say_what_to_add() {
     let d = fresh("usage");
     let tf = write_trust(&d.0);

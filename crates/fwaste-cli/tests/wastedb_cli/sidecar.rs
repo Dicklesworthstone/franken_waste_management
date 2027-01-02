@@ -119,6 +119,16 @@ fn each_required_attachment_and_field_controls_its_own_query() {
             assert_eq!(read["uncertainty"], answer["uncertainty"]);
             assert_eq!(read["sidecar_entries"], json!([changed["entries"][i]]));
             assert_ne!(read["bundle_digest"], base.bundle_digest);
+            let pinned = [query.as_slice(), &["--pin", base.bundle_digest.as_str()]].concat();
+            let mismatch = t.call(&root, &[], &pinned, 8);
+            assert!(mismatch.result.is_none(), "{id}");
+            assert_eq!(mismatch.refusals[0].code, "FWASTE-REF-513");
+            let action = &mismatch.refusals[0].next;
+            assert_eq!(
+                mismatch.next_actions.as_slice(),
+                std::slice::from_ref(action)
+            );
+            assert!(action.argv.is_empty() && action.why.contains("--pin"));
             for pin in &pins {
                 refused(
                     t.call(&root, std::slice::from_ref(pin), &query, 8),

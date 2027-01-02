@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "week1_capture"))
 import ghgrp
+from federal_mirror import filing_sites, with_filing_source
 import texas
 import texas_review
 
@@ -218,7 +219,7 @@ def compare_saved(result, balances, saved):
     return reference
 
 
-def review_balances(result, balances, reference, reviews, stress_pct, method):
+def review_balances(result, balances, reference, reviews, stress_pct, method, *, seconds=0.1, proposed=()):
     """Compare strict orders before and after reporting precision. Keep the site audit on timeout."""
     if (type(stress_pct) is not int or stress_pct not in texas_review.WIDTHS
             or method not in texas_review.METHODS
@@ -234,28 +235,31 @@ def review_balances(result, balances, reference, reviews, stress_pct, method):
                   changed_mandatory=sorted(pool.keys() ^ saved.keys()))
     if reviews is None:
         return
-    search = texas.compare(balances, stress_pct)
+    search = texas.compare(balances, stress_pct, seconds=seconds)
     if "unavailable" in search:
         result["review_unavailable"] = search["unavailable"]
         return
     try:
-        rows, _ = texas_review.checked_choices(pool, mandatory, stress_pct, search, edges)
+        rows, _ = texas_review.checked_choices(pool, mandatory, stress_pct, search, edges, seconds=seconds)
     except TimeoutError as exc:
         result["review_unavailable"] = str(exc)
         return
-    detail = texas_review.explain(result["sites"], pool, edges, stress_pct, rows[reviews-1], method)
+    detail = texas_review.explain(result["sites"], pool, edges, stress_pct, rows[reviews-1], method,
+                                  proposed=proposed)
+    if proposed:
+        detail["balance_basis"] = "unrounded_filings_plus_eight_months"
     # The full site records are already present at the top level.
     detail.pop("sites")
     result["review"] = detail
 
 
-def challenge(path=ghgrp.WARC, *, reviews=None, stress_pct=0, method="optimal"):
+def challenge(path=ghgrp.WARC, *, reviews=None, stress_pct=0, method="optimal", seconds=0.1, proposed=()):
     try:
-        sites = ghgrp.read_sites(path)
+        sites, receipt = filing_sites(path)
         links, unmatched = join(sites, read_csv(FRS), read_csv(STATE))
         result, balances = reconstruct(sites, links)
         reference = compare_saved(result, balances, read_csv(texas.SOURCE))
-        review_balances(result, balances, reference, reviews, stress_pct, method)
+        review_balances(result, balances, reference, reviews, stress_pct, method, seconds=seconds, proposed=proposed)
     except ghgrp.Refusal:
         raise
     except FileNotFoundError as exc:
@@ -263,7 +267,8 @@ def challenge(path=ghgrp.WARC, *, reviews=None, stress_pct=0, method="optimal"):
                             "Restore the pinned inputs or pass --warc with the local EPA archive.") from exc
     except (ValueError, KeyError, ArithmeticError, OSError) as exc:
         raise ghgrp.Refusal(531, 8, str(exc), "Inspect the reported facility and restore the frozen inputs.") from exc
-    return dict(result, reporting_year=2023, as_of="2024-08-31", archive_date="2026-12-01",
-                extrapolation="8/12 of last reported annual total", unmatched=unmatched,
-                matched=len(links), excluded=len(links) - len(balances),
-                digest_sha256={ghgrp.WARC.name: ghgrp.DIGEST, **{k.name: v for k, v in DIGESTS.items()}})
+    result.update(reporting_year=2023, as_of="2024-08-31", archive_date="2026-12-01",
+                  extrapolation="8/12 of last reported annual total", unmatched=unmatched,
+                  matched=len(links), excluded=len(links) - len(balances),
+                  digest_sha256={ghgrp.WARC.name: ghgrp.DIGEST, **{k.name: v for k, v in DIGESTS.items()}})
+    return with_filing_source(result, receipt)

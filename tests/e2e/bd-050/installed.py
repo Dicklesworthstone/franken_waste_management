@@ -124,7 +124,8 @@ def properties(call, pins, binding, claims, entries):
         call("read-" + key, args, pins, result=answer)
 
     def refused(name, selector, number, cause, why, listing=None):
-        argv = ["fwaste", "--world", "sim", "wastedb", "query", listing, "--as-of", CUT] if listing else []
+        argv = ["fwaste", "--world", "sim", "wastedb", "query", listing, "--pin", bundle,
+                "--as-of", CUT] if listing else []
         action = dict(kind="cmd" if argv else "human", argv=argv, why=why)
         refusal = dict(code=f"FWASTE-REF-{number}", exit=3, cause=cause, next=action,
                        retry="after_input_change", evidence=[])
@@ -184,6 +185,23 @@ def requests(call):
     properties(call, pins, binding, claims, entries)
 
 
+def property_actions(name, report):
+    """Project every catalog follow-up from the ordered claim rows, before execution."""
+    if name not in {"ambiguous-bale-recovery", "solid-as-bulk-recovery"}:
+        return []
+    actions = []
+    for field in dict.fromkeys(row["property"] for row in report["claims"]):
+        flags = ["--pin", report["bundle_digest"], "--property", field]
+        if name == "solid-as-bulk-recovery":
+            flags.insert(0, "--list-states")
+        else:
+            flags.append("--validity")
+        actions.append(dict(kind="cmd", argv=["fwaste", "--world", "sim", "wastedb", "query",
+                                              *flags, "--as-of", CUT],
+                            why=f"Inspect the available conditions for {field} in this W0 bundle."))
+    return actions
+
+
 def exercise(call):
     def compare(name, args, pins, *, result=None, refusal=None):
         require((result is None) != (refusal is None), f"ambiguous expectation at {name}")
@@ -193,6 +211,7 @@ def exercise(call):
             require(canonical(reply["refusals"]) == canonical([refusal])
                     and reply["next_actions"] == [refusal["next"]], f"incorrect refusal or recovery at {name}")
             return reply["next_actions"][0]["argv"]
+        require(reply["next_actions"] == property_actions(name, result), f"incorrect follow-ups at {name}")
 
     requests(compare)
 
@@ -219,7 +238,7 @@ def response(name, args, status, rc, out):
                          no_claim=dict.fromkeys(FLAGS, False))
     require(rc == status and not harness.status_error(env, rc, codes)
             and canonical(metadata) == canonical(expected_meta)
-            and (status != 0 or env["next_actions"] == env["refusals"] == []),
+            and (status != 0 or (env["refusals"] == [] and env["next_actions"] == property_actions(name, env["result"]))),
             f"{name} changed status, context or claim scope")
     return env, codes, actions
 
@@ -242,7 +261,7 @@ def registration(binary, pin):
                           command=shlex.join(command(binary, args, pins)),
                           exit_code=refusal["exit"] if refusal else 0,
                           refusal_codes=[refusal["code"]] if refusal else [],
-                          next_actions=[refusal["next"]] if refusal else []))
+                          next_actions=[refusal["next"]] if refusal else property_actions(name, result)))
         if refusal:
             return refusal["next"]["argv"]
 

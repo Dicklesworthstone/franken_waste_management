@@ -11,8 +11,10 @@
 //!
 //! Every outcome is one `FMT-ENV-1` envelope (ADR-SURF-02 rule 9); its `exit` is the process exit code.
 
+mod monitor;
+mod read_review;
 mod recovery;
-pub(crate) use recovery::{ReadContext, context_action, repeat_action};
+pub(crate) use recovery::{ReadContext, context_action, option as push_option, repeat_action};
 pub(crate) mod w0;
 
 use crate::claim_cmd::{self, ClaimCmdError};
@@ -37,7 +39,6 @@ use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::registry::{NextDef, REFUSALS};
 use fwaste_core::time::TxTime;
 use fwaste_ledger::forecast_registry::ResolutionRecord;
-use fwaste_ledger::forecast_score::Monitor;
 use fwaste_ledger::journal;
 use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
 use fwaste_verify::VerifyError;
@@ -203,7 +204,7 @@ fn missing_verb(next: &NextAction) -> Option<&'static VerbDef> {
     (!BUILT.contains(&verb.id)).then_some(verb)
 }
 
-fn is_sha256_digest(s: &str) -> bool {
+pub(crate) fn is_sha256_digest(s: &str) -> bool {
     s.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex
@@ -218,8 +219,9 @@ fn load_mandate(
     world: World,
     as_of: &str,
     principal: Option<&str>,
+    portable: bool,
 ) -> Result<Mandate, Box<Envelope>> {
-    let bytes = match std::fs::read(path) {
+    let bytes = match read_review::input(path, portable) {
         Ok(b) => b,
         Err(e) => {
             let mut env = envelope(verb, as_of, ExitCode::MissingInput, None);
@@ -480,16 +482,37 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         }
     };
 
+    let portable_quote = verb.id == "quote.special" && read_review::applies(&call);
+    if portable_quote && let Some(problem) = read_review::quote_inputs(&call, &globals, &as_of) {
+        return stamp(problem, world, principal_opt, None);
+    }
+    // A plain link comparison is public. Saving a local assignment is a
+    // governed Sim evidence request, never a change to the identity spine.
+    let save_review = crate::link_cmd::saving(&call);
+    let replay_review =
+        verb.id == "twin.link.stats" && (call.has("--review") || call.has("--review-pin"));
+    if (save_review && world != World::Sim)
+        || (replay_review && !matches!(world, World::Sim | World::Replay))
+    {
+        return AuthzRefusal::new(
+            authz_codes::REF_WORLD_DISALLOWS,
+            "Save a link scenario only in Sim. Read it in Sim or Replay. Omit the review flags for the original comparison.",
+        )
+        .envelope_with_context(verb.id, world, &as_of, None, principal_opt.map(str::to_string));
+    }
+
     // Load optional Charter mandate and run full authorization for governed actions or whenever a mandate is attached.
     let loaded_mandate = match mandate_arg {
-        Some(path) => match load_mandate(path, verb.id, world, &as_of, principal_opt) {
-            Ok(m) => Some(m),
-            Err(env) => return *env,
-        },
+        Some(path) => {
+            match load_mandate(path, verb.id, world, &as_of, principal_opt, portable_quote) {
+                Ok(m) => Some(m),
+                Err(env) => return *env,
+            }
+        }
         None => None,
     };
     let mandate_id = loaded_mandate.as_ref().map(|m| m.id.as_str());
-    if let Err(refusal) = authorize_call(&AuthzRequest {
+    let auth = AuthzRequest {
         verb: verb.id,
         world,
         action_class: action_class.clone(),
@@ -500,7 +523,21 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         requested_exposure: None,
         now_secs: effective_now_secs,
         receipt_world_for_reality_guard: None,
-    }) {
+    };
+    let permission = if save_review {
+        authorize(&auth).map(|_| ())
+    } else {
+        authorize_call(&auth)
+    };
+    let allowed = permission.and_then(|()| {
+        if verb.id == "claim.show" && call.has("--monitor") {
+            monitor::authorize_read(auth, "forecast.monitor")?;
+        } else if verb.id == "replay" && call.has("--calibrate") {
+            monitor::authorize_read(auth, "forecast.show")?;
+        }
+        Ok(())
+    });
+    if let Err(refusal) = allowed {
         return refusal.envelope_with_context(
             verb.id,
             world,
@@ -614,6 +651,15 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         let out = receipt_export(&call, &globals, loaded_mandate.as_ref(), &as_of);
         return stamp(out, world, principal_opt, mandate_id);
     }
+    if verb.id == "units.convert" {
+        // Only a W0-originated refusal should offer reference-pack recovery.
+        let out = units_convert(&call, context);
+        return stamp(out, world, principal_opt, mandate_id);
+    }
+    if let Some(mut out) = evidence_read(&call, context, world) {
+        w0::bind_recovery(&mut out, context, false);
+        return stamp(out, world, principal_opt, mandate_id);
+    }
     if matches!(verb.id, "airspace.auf" | "airspace.status") {
         let out = crate::airspace_cmd::read(&call, &globals, loaded_mandate.as_ref(), &as_of);
         return stamp(out, world, principal_opt, mandate_id);
@@ -645,8 +691,17 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             "--out extracts a verified W0 reference into a new directory and requires --reference".into(),
             vec![w0::action(context)]), world, principal_opt, mandate_id);
     }
+    // Plain replay has a syntax-only preview. An explicit review of a
+    // monitor or supplied observations must reach the real read below.
+    let calibration = verb.id == "replay"
+        && ["--calibrate", "--calibration-pin", "--ledger-root"]
+            .iter()
+            .any(|f| call.has(f));
+    let review_read = (globals.plan || call.has("--read-pin")) && read_review::applies(&call);
     if globals.plan
-        && !matches!(verb.id, "quote.special" | "twin.card.export")
+        && !matches!(verb.id, "quote.special" | "forecast.monitor")
+        && !review_read
+        && !calibration
         && !reference
         && !material_output
     {
@@ -687,31 +742,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "robot-docs.verb.list" => verb_list(&call, &as_of),
         "robot-docs.refusals" => refusals(&call, &as_of),
         "robot-docs.schema" => robot_docs_schema(&call, &as_of),
-        "site.search"
-        | "site.show"
-        | "set.show"
-        | "owner.show"
-        | "twin.bench"
-        | "twin.bench.plan"
-        | "twin.card.export"
-        | "twin.conflict.show"
-        | "twin.contradictions"
-        | "twin.link.review"
-        | "twin.link.stats"
-        | "twin.tasks" => {
-            let mut env = context.finish(crate::site_cmd::read(&call, context));
-            if env.ok && globals.plan && verb.id == "twin.card.export" {
-                env.next_actions.push(repeat_action(
-                    &call, &globals, Some(&as_of), false,
-                    "Recheck both files and the destination, then write the redacted card at this cut. Compare the digest before sharing.",
-                ));
-            }
-            env
-        }
-        "source.status" | "source.snapshots" | "source.drift" | "source.rights"
-        | "source.sentinel" => context.finish(crate::source_cmd::read(&call, &as_of)),
         "replay" => replay(&call, &globals, &as_of),
-        "replay.diff" => replay_diff_cmd(&call, &globals, &as_of),
+        "replay.diff" => replay_diff_cmd(&call, context, world),
         "effect.status" => effect_status_cmd(
             &call,
             effective_principal,
@@ -719,11 +751,8 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
             now,
             &as_of,
         ),
-        "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
-            claim_read(&call, &globals, loaded_mandate.as_ref(), &as_of)
-        }
         "forecast.show" => forecast_show(&call, context),
-        "forecast.monitor" => forecast_monitor(&call, context),
+        "forecast.monitor" => forecast_monitor(&call, context, world),
         "forecast.register" | "twin.forecast.register" => forecast_register(
             &call,
             &globals,
@@ -735,11 +764,9 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "forecast.score" => forecast_score(&call, &globals, caller, now, &as_of, None),
         "forecast.leaderboard" => forecast_leaderboard(&call, context),
         "gate.status" => gate_status(&call, &as_of),
-        "units.convert" => {
-            let out = units_convert(&call, context);
-            return stamp(out, world, principal_opt, mandate_id);
-        }
-        "quote.special" => quote_special(&call, &as_of, globals.plan),
+        // Hash the profile bytes in both phases, even when a different
+        // file with the same prices would produce an identical card.
+        "quote.special" => quote_special(&call, &as_of, globals.plan || review_read),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
         "wastedb.parity" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::parity()),
@@ -769,7 +796,141 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         out = context.finish(out);
     }
     w0::bind_recovery(&mut out, context, reference);
+    if review_read {
+        out = read_review::finish(&call, context, world, out);
+    }
     stamp(out, world, principal_opt, mandate_id)
+}
+
+/// Preview the same pinned evidence that the read will use. Keep refusal
+/// witnesses and recovery intact. A successful preview is neither a copy
+/// of the report nor a grant to skip checks on a subsequent invocation.
+fn evidence_read(call: &Call, context: ReadContext<'_>, world: World) -> Option<Envelope> {
+    let ReadContext { globals, as_of, .. } = context;
+    let verb = call.verb.id;
+    let read = match verb {
+        "claim.show" | "claim.why" | "claim.lineage" | "claim.diff" | "claim.fuse" => {
+            // Claims resolve an optional store and pin. They also bind their own recovery.
+            return Some(claim_read(call, context, world));
+        }
+        "site.search"
+        | "site.show"
+        | "set.show"
+        | "owner.show"
+        | "twin.bench"
+        | "twin.bench.plan"
+        | "twin.card.export"
+        | "twin.conflict.show"
+        | "twin.contradictions"
+        | "twin.link.review"
+        | "twin.link.stats"
+        | "twin.tasks" => crate::site_cmd::read(call, context),
+        "source.status" | "source.snapshots" | "source.drift" | "source.rights"
+        | "source.sentinel" => crate::source_cmd::read(call, as_of),
+        _ => return None,
+    };
+    if read.ok && crate::link_cmd::saving(call) {
+        return Some(crate::link_cmd::follow(call, context, read));
+    }
+    if !globals.plan || !read.ok {
+        return Some(context.finish(read));
+    }
+    if verb == "twin.card.export" {
+        // A different valid card can appear at the same path between preview and write.
+        let mut env = context.finish(read);
+        let pin = env
+            .result
+            .as_ref()
+            .and_then(|r| r["plan"]["out_pin"].as_str())
+            .expect("a successful export preview records the destination");
+        let mut request = call.clone();
+        request.flags.insert("--out-pin", Some(pin.to_owned()));
+        env.next_actions.push(repeat_action(
+            &request, globals, Some(as_of), false,
+            "Write this redacted card if the inputs and destination still match the preview. Compare the digest before sharing.",
+        ));
+        return Some(env);
+    }
+    Some(evidence_plan(call, globals, as_of))
+}
+
+fn evidence_plan(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+    let verb = call.verb.id;
+    let mut plan = json!({"verbs":[verb],"effects":[],"admissions":[],"commit_supported":false,
+        "pin":call.flag("--pin"),"ready":true,"expected_exit":0,"expected_refusals":[]});
+    if let Some(pin) = call.flag("--cards-pin") {
+        plan["cards_pin"] = json!(pin);
+    }
+    if let Some(pin) = call.flag("--review-pin") {
+        plan["review_pin"] = json!(pin);
+    }
+    if verb == "claim.show" && call.has("--monitor") {
+        plan["verbs"] = json!([verb, "forecast.monitor"]);
+        plan["monitor_pin"] = json!(call.flag("--monitor-pin"));
+        plan["ledger_root"] = json!(call.flag("--ledger-root"));
+    }
+    let mut env = envelope(
+        verb,
+        as_of,
+        ExitCode::Ok,
+        Some(json!({"kind":"report","plan":plan})),
+    );
+    env.next_actions.push(repeat_action(
+        call,
+        globals,
+        Some(as_of),
+        false,
+        if verb == "units.convert" && !call.has("--density") {
+            "Convert the stated quantity on the checked basis."
+        } else {
+            "Recheck the pins and read the same evidence at this cut."
+        },
+    ));
+    env
+}
+
+/// The review and its follow-up use a transaction cut, not the global
+/// observation date. With no explicit monitor cut, the root still pins HEAD.
+fn ledger_read_plan(
+    call: &Call,
+    globals: &Globals,
+    as_of: &str,
+    root: &str,
+    pin: &str,
+) -> Envelope {
+    let mut request = call.clone();
+    let mut plan = json!({
+        "verbs": [call.verb.id], "effects": [], "admissions": [],
+        "ready": true, "commit_supported": false, "expected_exit": 0,
+        "expected_refusals": [], "as_known_at": call.flag("--as-known-at"),
+        "ledger_root": root,
+    });
+    let flag = if call.verb.id == "replay" {
+        plan["verbs"] = json!(["replay", "forecast.show"]);
+        plan["calibration_pin"] = json!(pin);
+        plan["observation_source"] = json!("caller_supplied");
+        plan["admission_verified"] = json!(false);
+        "--calibration-pin"
+    } else {
+        plan["monitor_pin"] = json!(pin);
+        "--monitor-pin"
+    };
+    request.flags.insert(flag, Some(pin.to_owned()));
+    request.flags.insert("--ledger-root", Some(root.to_owned()));
+    let mut env = envelope(
+        call.verb.id,
+        as_of,
+        ExitCode::Ok,
+        Some(json!({"kind":"report", "plan":plan})),
+    );
+    env.next_actions.push(repeat_action(
+        &request,
+        globals,
+        None,
+        false,
+        "Recheck the reviewed input and journal prefix, then read the result at the same cut.",
+    ));
+    env
 }
 
 fn wastedb_result(
@@ -929,23 +1090,43 @@ fn context_flags(g: &Globals) -> impl Iterator<Item = (&'static str, &str)> {
 /// `fwaste forecast show <run> [--forecast <key>] [--as-known-at <t>]` ([`forecast::show`]).
 fn forecast_show(call: &Call, context: ReadContext<'_>) -> Envelope {
     let ReadContext { globals, as_of, .. } = context;
-    let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c.unwrap_or(forecast::HEAD),
         Err(env) => return *env,
     };
-    let only = match call.flag("--forecast").map(EffectKey::parse).transpose() {
+    let only = match forecast_key(call, context) {
         Ok(k) => k,
-        Err(e) => {
-            return usage(
-                id,
-                as_of,
+        Err(env) => return *env,
+    };
+    forecast_result(
+        call,
+        context,
+        forecast::show(Path::new(&call.args[0]), cut, only.as_ref()),
+    )
+}
+
+fn forecast_key(call: &Call, context: ReadContext<'_>) -> Result<Option<EffectKey>, Box<Envelope>> {
+    call.flag("--forecast")
+        .map(EffectKey::parse)
+        .transpose()
+        .map_err(|e| {
+            Box::new(usage(
+                call.verb.id,
+                context.as_of,
                 format!("--forecast takes a registration key, <occurrence>:sha256:<hex>: {e}"),
                 vec![context.show_action(&call.args[0], call.flag("--as-known-at"), None)],
-            );
-        }
-    };
-    match forecast::show(Path::new(&call.args[0]), cut, only.as_ref()) {
+            ))
+        })
+}
+
+fn forecast_result(
+    call: &Call,
+    context: ReadContext<'_>,
+    result: Result<Shown, LedgerError>,
+) -> Envelope {
+    let id = call.verb.id;
+    let as_of = context.as_of;
+    match result {
         Err(e) => ledger_failure(id, as_of, e),
         Ok(Shown::Report(r)) => envelope(id, as_of, ExitCode::Ok, Some(r)),
         Ok(Shown::NoSuchForecast(k)) => {
@@ -962,10 +1143,10 @@ fn forecast_show(call: &Call, context: ReadContext<'_>) -> Envelope {
 
 /// `fwaste gate status [--milestone <m>] [--records <dir> --trust <file>]` (plan §50.4): the read-only view of the
 /// gate register and of the records that count for it ([`fwaste_verify::gates::gates_view`], BD-008). Without
-/// records it lists the register, or one milestone's rows; with them, every record is checked offline against the
-/// trust file and the register, and a milestone is `closable` when each of its exit rows has a record that counts.
+/// records it lists the register or one milestone's rows. With `--selected`, verify the exact approved replies
+/// against all supplied runs, including later failures.
 fn gate_status(call: &Call, as_of: &str) -> Envelope {
-    use fwaste_verify::gates::{Trust, gates_view};
+    use fwaste_verify::gates::{Trust, gates_envelope};
     let id = call.verb.id;
     let register = || {
         vec![NextAction::cmd(
@@ -994,65 +1175,177 @@ fn gate_status(call: &Call, as_of: &str) -> Envelope {
             );
         }
     };
-    match gates_view(
+    match gates_envelope(
+        id,
+        as_of,
         call.flag("--milestone"),
         trust.as_ref().map(|(d, t)| (*d, t)),
+        call.flag("--selected").map(Path::new),
     ) {
-        Ok(v) => envelope(id, as_of, ExitCode::Ok, Some(v)),
+        Ok(env) => env,
         Err(VerifyError::Refused(r)) => r.envelope(id, as_of),
         Err(VerifyError::Usage(why)) => usage(id, as_of, why, register()),
     }
 }
 
-/// `fwaste forecast monitor <run> --monitor <file> [--as-known-at <t>]` ([`forecast::monitor`]).
-fn forecast_monitor(call: &Call, context: ReadContext<'_>) -> Envelope {
+/// `fwaste forecast monitor <run> --monitor <file> [--forecast <key>] [--as-known-at <t>]`.
+/// A monitored claim can also pin the input file and ledger prefix for this view.
+fn forecast_monitor(call: &Call, context: ReadContext<'_>, world: World) -> Envelope {
     let ReadContext { globals, as_of, .. } = context;
-    let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c.unwrap_or(forecast::HEAD),
         Err(env) => return *env,
     };
-    let file = call
-        .flag("--monitor")
-        .expect("--monitor is a required flag");
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) => {
-            let mut env = envelope(id, as_of, ExitCode::MissingInput, None);
-            env.next_actions.push(NextAction::human(&format!(
-                "the monitor file {file:?} could not be read ({e}); name a JSON file holding the declared monitor"
-            )));
-            return env;
-        }
+    let key = match forecast_key(call, context) {
+        Ok(k) => k,
+        Err(env) => return *env,
     };
-    let m: Monitor = match from_strict_json(text.as_bytes()) {
-        Ok(m) => m,
-        Err(e) => {
-            return usage(
-                id,
-                as_of,
-                format!(
-                    "--monitor {file:?} is not a monitor ({e}); it names model, baseline, vintage, min_pairs and threshold"
-                ),
-                Vec::new(),
-            );
-        }
+    let (m, pin) = match monitor::load(call, as_of) {
+        Ok(loaded) => loaded,
+        Err(env) => return *env,
     };
-    match forecast::monitor(Path::new(&call.args[0]), cut, &m) {
-        Err(e) => ledger_failure(id, as_of, e),
-        Ok(r) => {
-            let mut env = envelope(id, as_of, ExitCode::Ok, Some(r));
-            env.next_actions.push(context.show_action(
-                &call.args[0],
-                call.flag("--as-known-at"),
-                None,
-            ));
-            env
+    let run = Path::new(&call.args[0]);
+    let report = match key {
+        Some(key) => forecast::monitor_for(run, cut, &m, key, world),
+        None => forecast::monitor(run, cut, &m).map(Shown::Report),
+    };
+    let mut env = forecast_result(call, context, report);
+    if env.ok
+        && let Some(result) = &mut env.result
+    {
+        let Some(root) = result["ledger_root"].as_str() else {
+            return monitor::mismatch(call.verb.id, as_of, "monitor ledger prefix");
+        };
+        if call.flag("--ledger-root").is_some_and(|want| root != want) {
+            return monitor::mismatch(call.verb.id, as_of, "ledger prefix matching --ledger-root");
         }
+        if globals.plan {
+            return ledger_read_plan(call, globals, as_of, root, &pin);
+        }
+        result["monitor_pin"] = json!(pin);
+        env.next_actions.push(context.show_action(
+            &call.args[0],
+            call.flag("--as-known-at"),
+            call.flag("--forecast"),
+        ));
     }
+    env
 }
 
-/// `fwaste replay <run> [--as-known-at <t>]`: re-derive every committed root of the ledger at `<run>` and re-hash
+struct CalibrationRead {
+    pin: String,
+    result: fwaste_ledger::bitemporal::CalibrationResult,
+}
+
+fn calibration_bytes(path: &str) -> Result<Vec<u8>, LedgerError> {
+    use std::io::Read;
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let input = std::fs::File::open(path)
+        .map_err(|e| LedgerError::Io(format!("calibration input {path:?}: {e}")))?;
+    let mut bytes = Vec::new();
+    input
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| LedgerError::Io(format!("calibration input {path:?}: {e}")))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(LedgerError::Usage(
+            "--calibrate takes one JSON request of at most 8 MiB".into(),
+        ));
+    }
+    Ok(bytes)
+}
+
+fn parse_calibration(
+    path: &str,
+    bytes: &[u8],
+) -> Result<fwaste_ledger::bitemporal::CalibrationRequest, LedgerError> {
+    from_strict_json(bytes).map_err(|e| {
+        // Give the reader a stable repair, without quoting an observation's
+        // value in a transcript. Keep ordinary syntax diagnostics precise.
+        if e.detail.starts_with("duplicate key ") {
+            return LedgerError::Usage("Use each JSON key once in the calibration request.".into());
+        }
+        if from_strict_json::<Value>(bytes).is_ok_and(|input| {
+            input["observations"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["value"].is_number()))
+        }) {
+            return LedgerError::Usage("Write each calibration value as a decimal string.".into());
+        }
+        LedgerError::Usage(format!("invalid calibration input {path:?}: {e}"))
+    })
+}
+
+/// Use the same bytes for the pin and the request, and the same journal
+/// prefix for the calibration and its records. Never open a writer.
+fn replay_at(
+    call: &Call,
+    as_of: &str,
+    run: &Path,
+    cut: TxTime,
+) -> Result<(journal::KnownAt, Option<CalibrationRead>), Box<Envelope>> {
+    use fwaste_ledger::bitemporal::{BitemporalCut, replay_calibration};
+    let id = call.verb.id;
+    let failure = |e| Box::new(ledger_failure(id, as_of, e));
+    let Some(path) = call.flag("--calibrate") else {
+        return journal::replay_at(run, cut)
+            .map(|prefix| (prefix, None))
+            .map_err(failure);
+    };
+    let bytes = calibration_bytes(path).map_err(failure)?;
+    let pin = format!("sha256:{:x}", Sha256::digest(&bytes));
+    if call
+        .flag("--calibration-pin")
+        .is_some_and(|want| want != pin)
+    {
+        return Err(Box::new(monitor::mismatch(
+            id,
+            as_of,
+            "calibration file matching --calibration-pin",
+        )));
+    }
+    let request = parse_calibration(path, &bytes).map_err(failure)?;
+    let (prefix, result) =
+        replay_calibration(run, BitemporalCut::new(cut), request).map_err(failure)?;
+    if call
+        .flag("--ledger-root")
+        .is_some_and(|want| want != prefix.head.0.to_string())
+    {
+        return Err(Box::new(monitor::mismatch(
+            id,
+            as_of,
+            "ledger prefix matching --ledger-root",
+        )));
+    }
+    Ok((prefix, Some(CalibrationRead { pin, result })))
+}
+
+/// The series describes the aggregate. Keep the amounts inside that one
+/// claim, distinct from the journal and from the caller's admission flags.
+fn calibration_claim(c: &fwaste_ledger::bitemporal::CalibrationResult) -> Value {
+    use fwaste_core::claim::{Estimation, KnowledgeStatus};
+
+    json!({
+        "cut": c.cut.to_rfc3339(),
+        "ledger_head": c.ledger_head,
+        "snapshot_digest": c.snapshot_digest,
+        "source": c.series.source,
+        "entity": c.series.entity,
+        "measurand": c.series.measurand,
+        "basis": {"unit":c.total.unit(), "quantity":c.total.basis()},
+        "evidence": {"class":"derived", "derivation":"calibration.visible_total_and_mean"},
+        "knowledge": KnowledgeStatus::observed(Estimation::Estimated),
+        "calibration_window": c.calibration_window,
+        "validation_window": c.validation_window,
+        "sample_count": c.sample_count,
+        "total": c.total,
+        "mean_lo": c.mean_lo,
+        "mean_hi": c.mean_hi,
+        "exact_mean": c.exact_mean,
+    })
+}
+
+/// `fwaste replay <run> [--as-known-at <t>] [--calibrate <file>]`: re-derive every committed root of the ledger at `<run>` and re-hash
 /// every stored payload (INV-LEDGER-2), or, with `--as-known-at`, list what the ledger held at that cut (INV-P13).
 fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
     let id = call.verb.id;
@@ -1061,10 +1354,38 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         Err(env) => return *env,
     };
     let run = Path::new(&call.args[0]);
+    let calibration = call.flag("--calibrate");
+    if calibration.is_none() && (call.has("--calibration-pin") || call.has("--ledger-root")) {
+        return usage(
+            id,
+            as_of,
+            "replay uses --calibration-pin and --ledger-root only with --calibrate and --as-known-at".into(),
+            Vec::new(),
+        );
+    }
+    if calibration.is_some() && cut.is_none() {
+        return usage(
+            id,
+            as_of,
+            "--calibrate requires an explicit --as-known-at <t>".into(),
+            Vec::new(),
+        );
+    }
     match (cut, call.flag("--as-known-at")) {
-        (Some(cut), Some(t)) => match journal::as_known_at(run, cut) {
-            Err(e) => ledger_failure(id, as_of, e),
-            Ok(k) => {
+        (Some(cut), Some(t)) => match replay_at(call, as_of, run, cut) {
+            Err(env) => *env,
+            Ok((k, calibration)) => {
+                if globals.plan
+                    && let Some(input) = &calibration
+                {
+                    return ledger_read_plan(
+                        call,
+                        globals,
+                        as_of,
+                        &k.head.0.to_string(),
+                        &input.pin,
+                    );
+                }
                 let records: Vec<Value> = k
                     .records
                     .iter()
@@ -1082,7 +1403,7 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                         })
                     })
                     .collect();
-                let result = json!({
+                let mut result = json!({
                     "kind": "report",
                     "run": call.args[0],
                     "as_known_at": t,
@@ -1090,6 +1411,11 @@ fn replay(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
                     "head": k.head.0.to_string(),
                     "records": records,
                 });
+                if let Some(calibration) = calibration {
+                    result["calibration"] = calibration_claim(&calibration.result);
+                    result["observation_source"] = json!("caller_supplied");
+                    result["admission_verified"] = json!(false);
+                }
                 envelope(id, as_of, ExitCode::Ok, Some(result))
             }
         },
@@ -1222,11 +1548,16 @@ fn receipt_export(
         ));
         return env;
     }
-    match export::export(Path::new(run), Path::new(out)) {
-        Ok(report) => {
+    match export::export_pinned(Path::new(run), Path::new(out)) {
+        Ok((report, pin)) => {
             let mut result = report.to_json();
             result["run"] = json!(call.args[0]);
             result["bundle"] = json!(out);
+            result["portable_check"] = json!(NextAction::cmd(
+                &["fwaste-verify", "bundle", ".", "--receipt-pin", &pin],
+                "From inside the received directory, check all receipts against the sender's reviewed manifest. Obtain this pin separately from the bundle.",
+            ));
+            result["manifest_digest"] = json!(pin);
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(result));
             env.next_actions.push(recovery::bundle_check(out));
             env
@@ -1243,20 +1574,41 @@ fn receipt_export(
     }
 }
 
-/// `fwaste units convert --from <q> --to <basis> [--density <claim>]` (§9.6): an exact conversion, returned as a
-/// `value` claim, or the refusal for the basis it would cross.
+/// Evaluate the conversion even for a preview. Bind the next read to
+/// the very bundle that supplied the density and its uncertainty.
 fn units_convert(call: &Call, context: ReadContext<'_>) -> Envelope {
     let as_of = context.as_of;
     let id = call.verb.id;
     let from = call.flag("--from").expect("--from is a required flag");
     let to = call.flag("--to").expect("--to is a required flag");
-    let out = units::parse_quantity(from)
-        .map_err(units::ConvertError::Core)
-        .and_then(|q| {
-            let to_basis = units::parse_basis(to).map_err(units::ConvertError::Core)?;
-            units::convert_with_wastedb(&q, to_basis, call.flag("--density"))
-        });
+    let density = call.flag("--density");
+    let pin = call.flag("--pin");
+    if pin.is_some() && density.is_none() {
+        return usage(id, as_of, "--pin requires --density".into(), vec![]);
+    }
+    if let Err(why) = w0::check_pin(pin) {
+        return usage(id, as_of, why.into(), vec![]);
+    }
+    let operands =
+        units::parse_quantity(from).and_then(|q| units::parse_basis(to).map(|basis| (q, basis)));
+    let mut request = call.clone();
+    let out = match (operands, density) {
+        (Err(e), _) => Err(units::ConvertError::Core(e)),
+        (Ok((q, basis)), Some(claim)) if q.unit.needs_density(basis.0) => {
+            let bundle = match w0::load_for_read(id, context, pin) {
+                Ok(bundle) => bundle,
+                Err(env) => return *env,
+            };
+            let result = units::convert_via_wastedb_density(&q, basis, claim, &bundle);
+            request.flags.insert("--pin", Some(bundle.bundle_digest));
+            result
+        }
+        (Ok((q, basis)), _) => {
+            units::convert(&q, basis, density).map_err(units::ConvertError::Core)
+        }
+    };
     let env = match out {
+        Ok(_) if context.globals.plan => return evidence_plan(&request, context.globals, as_of),
         Ok(claim) => envelope(id, as_of, ExitCode::Ok, Some(claim)),
         Err(units::ConvertError::Core(CoreError::Refused(r))) => r.envelope(id, as_of),
         // A core qualifier error and a rejected W0 row can share a refusal
@@ -1305,7 +1657,7 @@ fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
     let input = if example {
         Ok(PROFILE.text.as_bytes().to_vec())
     } else {
-        std::fs::read(path)
+        read_review::input(path, read_review::applies(call))
     };
     let bytes = match input {
         Ok(b) => b,
@@ -1317,7 +1669,7 @@ fn quote_special(call: &Call, as_of: &str, plan: bool) -> Envelope {
             return env;
         }
     };
-    match special::parse_profile(&bytes).and_then(|p| special::card(&p)) {
+    match special::price(&bytes, call.flag("--annual-cy"), as_of) {
         Ok((mut result, next)) => {
             if example {
                 result["example"] =
@@ -1556,7 +1908,12 @@ fn effect_status_cmd(
         Ok(d) => d,
         Err(env) => return *env,
     };
-    let authorized_until = mandate.map_or(now, |m| TxTime::from_unix_seconds(m.expires_at_secs));
+    // A plain read was authorized for this invocation. Journal expiry is
+    // exclusive and the dispatcher and ledger use the same whole second.
+    let authorized_until = TxTime::from_unix_seconds(mandate.map_or_else(
+        || now.unix_seconds().saturating_add(1),
+        |m| m.expires_at_secs,
+    ));
     match effect_cmd::effect_status(Path::new(&run), &key, principal, authorized_until, now) {
         Ok(rep) => {
             let mut env = envelope(id, as_of, ExitCode::Ok, Some(rep.result));
@@ -1569,8 +1926,9 @@ fn effect_status_cmd(
     }
 }
 
-/// `fwaste replay diff [--a <dir> --b <dir> --as-known-at <t>]` (plan §13.4; `FWASTE-REF-531` next action).
-fn replay_diff_cmd(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
+/// `fwaste replay diff --a <dir> --b <dir> [--as-known-at <t>] [--common-prefix]` (plan §13.4).
+fn replay_diff_cmd(call: &Call, context: ReadContext<'_>, world: World) -> Envelope {
+    let ReadContext { globals, as_of, .. } = context;
     let id = call.verb.id;
     let cut = match known_at_cut(call, globals, as_of) {
         Ok(c) => c,
@@ -1585,12 +1943,35 @@ fn replay_diff_cmd(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
             Vec::new(),
         );
     };
-    match effect_cmd::replay_diff(Path::new(a), Path::new(b), cut, call.flag("--as-known-at")) {
+    let pair = match effect_cmd::Comparison::read(
+        Path::new(a),
+        Path::new(b),
+        cut,
+        call.flag("--as-known-at"),
+    ) {
+        Ok(pair) => pair,
+        Err(DiffError::Refused(r) | DiffError::Verify(VerifyError::Refused(r))) => {
+            return r.envelope(id, as_of);
+        }
+        Err(DiffError::Ledger(e)) => return ledger_failure(id, as_of, e),
+        Err(DiffError::Verify(VerifyError::Usage(why))) => {
+            return usage(id, as_of, why, Vec::new());
+        }
+    };
+    if call.has("--common-prefix") {
+        return envelope(id, as_of, ExitCode::Ok, Some(pair.prefix()));
+    }
+    match pair.require_match() {
         Ok(r) => envelope(id, as_of, ExitCode::Ok, Some(r)),
-        Err(DiffError::Refused(r)) => r.envelope(id, as_of),
-        Err(DiffError::Ledger(e)) => ledger_failure(id, as_of, e),
-        Err(DiffError::Verify(VerifyError::Refused(r))) => r.envelope(id, as_of),
-        Err(DiffError::Verify(VerifyError::Usage(why))) => usage(id, as_of, why, Vec::new()),
+        Err(r) => {
+            let mut env = r.envelope(id, as_of);
+            let action = read_review::prefix_action(call, context, world, pair.prefix());
+            for refusal in &mut env.refusals {
+                refusal.next = action.clone();
+            }
+            env.next_actions = vec![action];
+            env
+        }
     }
 }
 
@@ -1616,8 +1997,35 @@ fn claim_outcome(verb: &str, as_of: &str, res: Result<Value, ClaimCmdError>) -> 
     }
 }
 
-fn claim_read(call: &Call, globals: &Globals, mandate: Option<&Mandate>, as_of: &str) -> Envelope {
+fn claim_read(call: &Call, context: ReadContext<'_>, world: World) -> Envelope {
+    let ReadContext {
+        globals,
+        mandate,
+        as_of,
+    } = context;
     let verb = call.verb.id;
+    if verb == "claim.show" {
+        if !call.has("--monitor")
+            && ["--run", "--monitor-pin", "--ledger-root", "--widened"]
+                .iter()
+                .any(|flag| call.has(flag))
+        {
+            return usage(
+                verb,
+                as_of,
+                "Use --monitor <file> with the ledger and any wider estimate.".into(),
+                vec![],
+            );
+        }
+        if call.has("--monitor") && call.has("--read-absence") {
+            return usage(
+                verb,
+                as_of,
+                "A monitor applies to a forecast value. Inspect an absence separately.".into(),
+                vec![],
+            );
+        }
+    }
     let path = match resolve_claim_store(call, as_of) {
         Ok(s) => s,
         Err(env) => return *env,
@@ -1648,7 +2056,19 @@ fn claim_read(call: &Call, globals: &Globals, mandate: Option<&Mandate>, as_of: 
         }
     };
     let pin = store.pin.clone();
-    let mut env = claim_outcome(verb, as_of, store.query(call));
+    let mut request = call.clone();
+    let mut env = if call.has("--monitor") {
+        monitor::read_claim(&store, &mut request, world, context, cut)
+    } else {
+        claim_outcome(verb, as_of, store.query(call))
+    };
+    if globals.plan && env.ok {
+        // The next process may have a different FWASTE_CLAIM_STORE. Name the
+        // file and the digest of the very bytes checked by this query.
+        request.flags.insert("--store", Some(path));
+        request.flags.insert("--pin", Some(pin));
+        return evidence_plan(&request, globals, as_of);
+    }
     if let Some(r) = env.refusals.first_mut()
         && let Some(action) = recovery::claim_action(call, globals, mandate, as_of, &path, &pin, r)
     {

@@ -20,6 +20,23 @@ pub fn checked(
     started: Instant,
     out: &Output,
 ) -> (i32, Envelope, Value, String) {
+    let result = checked_quiet(gate, bead, step, args, run_id, started, out);
+    // Keep libtest's prefix off the first JSON line.
+    println!("\n{}", result.3);
+    result
+}
+
+/// Let tests that also check the private captures emit the log once,
+/// after the last response has been verified.
+pub fn checked_quiet(
+    gate: &str,
+    bead: &str,
+    step: &str,
+    args: &[&str],
+    run_id: &str,
+    started: Instant,
+    out: &Output,
+) -> (i32, Envelope, Value, String) {
     let exit = out.status.code().unwrap_or(-1);
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
@@ -73,7 +90,5 @@ pub fn checked(
     })
     .to_string();
     assert_eq!(check_steps(&line, run_id).unwrap(), 1, "{step}");
-    // Keep libtest's prefix off the first JSON line.
-    println!("\n{line}");
     (exit, env, value, line)
 }

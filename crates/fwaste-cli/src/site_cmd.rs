@@ -1,7 +1,8 @@
 //! Pinned, read-only federal source records. A program ID links records, never owners or units.
+use crate::examples::{SITES, STATE_CARDS, missing_release};
 use crate::grammar::Call;
-use crate::run::{ReadContext, envelope, usage};
-use crate::source_cmd::{hex, pinned};
+use crate::run::{ReadContext, envelope, push_option, usage};
+use crate::source_cmd::hex;
 use crate::twin_cmd::{self, Study};
 use fwaste_core::{RefCode, Refusal};
 use fwaste_wire::canonical::{from_canonical_json, to_canonical_bytes};
@@ -10,7 +11,6 @@ use fwaste_wire::exact::{Decimal, Exact};
 use fwaste_wire::site::{Index, Place, Point, Reporter};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
@@ -32,10 +32,11 @@ fn valid_place(p: &Place) -> bool {
 
 // Keep the reported decimal scale and multiply before dividing. The two optional
 // scenario endpoints use an extra four places so a basis point is exact.
-fn scaled(value: Decimal, scale: u8) -> Option<i128> {
+pub(crate) fn scaled(value: Decimal, scale: u8) -> Option<i128> {
+    let places = scale.checked_sub(value.scale())?;
     value
         .mantissa()
-        .checked_mul(10i128.pow((scale - value.scale()).into()))
+        .checked_mul(10i128.checked_pow(places.into())?)
 }
 
 fn valid_report(r: &Reporter) -> bool {
@@ -72,7 +73,7 @@ fn valid_report(r: &Reporter) -> bool {
 
 fn load(path: &str, pin: &str) -> Result<Index, RefCode> {
     let bad = RefCode::Ref530;
-    let bytes = pinned(Path::new(path), pin).ok_or(bad)?;
+    let bytes = SITES.required(path, pin)?;
     let index: Index = from_canonical_json(&bytes).map_err(|_| bad)?;
     if index.tier != "T1" || index.permitted_use != "internal_t1_lane" {
         return Err(RefCode::Ref250);
@@ -157,7 +158,7 @@ struct Record<'a> {
     reporter: Option<&'a str>,
 }
 
-fn search(index: &Index, call: &Call) -> Result<Value, &'static str> {
+fn search(index: &Index, call: &Call) -> Result<(Value, Vec<String>), &'static str> {
     let state = call.flag("--state").map(str::to_ascii_uppercase);
     let id = call.flag("--id").map(qualified);
     let query = call.flag("--name").map(|n| n.trim().to_lowercase());
@@ -232,16 +233,26 @@ fn search(index: &Index, call: &Call) -> Result<Value, &'static str> {
             .map(|k| format!("hh:{k}"));
         let hit = json!({"id":row.id,"place":row.place,"alias":row.alias,"meters":distance,
             "reporter":reporter,"lmop_candidates":candidates,"ambiguous":candidates.len()>1});
-        hits.push((distance, row.id, hit));
+        hits.push((distance, row.id, reporter, hit));
     }
     if in_scope == 0 {
         return Err("No records for this state. Use a two-letter US jurisdiction or omit --state.");
     }
     hits.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    Ok(
-        json!({"hits":hits.into_iter().map(|(_,_,hit)|hit).collect::<Vec<_>>(),
+    // Page the actions, never the evidence. A filing can account for several
+    // aliases. Keep the first matching listing so its exact ID opens the card.
+    let mut seen = BTreeSet::new();
+    let follow = hits
+        .iter()
+        .filter(|(_, id, reporter, _)| seen.insert(reporter.as_ref().unwrap_or(id)))
+        .take(3)
+        .map(|(_, id, _, _)| id.clone())
+        .collect();
+    Ok((
+        json!({"hits":hits.into_iter().map(|(_,_,_,hit)|hit).collect::<Vec<_>>(),
         "records_in_scope":in_scope,"skipped_missing_points":missing,"state":state}),
-    )
+        follow,
+    ))
 }
 
 pub(crate) fn valid_digest(s: &str) -> bool {
@@ -256,7 +267,7 @@ pub(crate) fn qualified(s: &str) -> String {
     }
 }
 
-fn tons(d: Decimal) -> Exact {
+pub(crate) fn tons(d: Decimal) -> Exact {
     let quantum = Decimal::new(1, d.scale()).expect("scale from validated decimal");
     Exact::new(d, quantum, "t", "as_disposed").expect("one decimal quantum")
 }
@@ -322,7 +333,13 @@ fn show(index: &Index, id: &str, call: &Call, band: Option<u16>) -> Option<Value
     let mut card = json!({"id":id,"program_match":relation,"lmop":listings,
         "reporter":hh.map(|(k,r)|json!({"id":format!("hh:{k}"),"place":r.place,"open_2023":r.open_2023,
             "frs_id":r.frs_id,"reported_parent":r.reported_parent,"dimension":r.dimension,"balance":r.balance}))});
-    if call.has("--members") || call.has("--set") || call.has("--point") || band.is_some() {
+    if call.has("--members")
+        || call.has("--set")
+        || call.has("--point")
+        || call.has("--max-age-days")
+        || call.has("--threshold-st")
+        || band.is_some()
+    {
         let Some((k, r)) = hh else {
             card["remaining"] = json!({"status":"no_hh_reporter","members":[]});
             return Some(card);
@@ -369,6 +386,7 @@ pub(crate) fn opened<'a>(
     let found = load(path, pin).map(|index| (index, path, pin));
     found.map_err(|code| {
         Box::new(match code {
+            RefCode::Ref253=>missing_release(verb,as_of,"Import the approved federal site index at --index and retry with the original --pin."),
             RefCode::Ref250 => refused(
                 verb,
                 as_of,
@@ -383,6 +401,30 @@ pub(crate) fn opened<'a>(
             ),
         })
     })
+}
+
+/// Without a comparable pair, neither a site nor its remaining set can give
+/// a point. Keep the selected listing and the caller's limits on inspection.
+pub(crate) fn no_point(
+    verb: &str,
+    as_of: &str,
+    id: &str,
+    rerun: &[String],
+    max_age: Option<i64>,
+) -> Envelope {
+    let mut env = Refusal::new(
+        RefCode::Ref230,
+        "Remaining capacity is not identified as a point.",
+    )
+    .with_arg("<id>", id)
+    .envelope(verb, as_of);
+    let next = &mut env.refusals[0].next;
+    next.argv.extend_from_slice(rerun);
+    if let Some(age) = max_age {
+        next.argv.extend(["--max-age-days".into(), age.to_string()]);
+    }
+    env.next_actions[0] = next.clone();
+    env
 }
 
 pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
@@ -414,11 +456,18 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
     let cards = match (call.flag("--cards"), call.flag("--cards-pin")) {
         (None, None) => None,
         (Some(file), Some(digest)) => {
-            let loaded = pinned(Path::new(file), digest)
-                .ok_or(RefCode::Ref530)
+            let loaded = STATE_CARDS
+                .required(file, digest)
                 .and_then(|bytes| twin_cmd::load(&bytes, &index));
             match loaded {
                 Ok(c) => Some((c, file, digest)),
+                Err(RefCode::Ref253) => {
+                    return missing_release(
+                        verb,
+                        as_of,
+                        "Import the approved state release at --cards and retry with the original --cards-pin.",
+                    );
+                }
                 Err(RefCode::Ref250) => {
                     return refuse(
                         RefCode::Ref250,
@@ -442,6 +491,19 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             _ => return bad("Use --max-age-days with a whole number of days and a state file."),
         },
     };
+    let threshold = match call.flag("--threshold-st") {
+        None => None,
+        Some(s) => match s.parse::<u64>() {
+            Ok(n) if cards.is_some() && s.len() <= 12 && !s.starts_with('0') && digits(s) => {
+                Some(n)
+            }
+            _ => {
+                return bad(
+                    "Use --threshold-st with a state file and a positive whole number of short tons (1 to 12 digits, no leading zero).",
+                );
+            }
+        },
+    };
     let cut = (&index.hh_at).max(&index.lmop_at);
     if cut.as_str() > as_of {
         return refuse(
@@ -462,24 +524,33 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             "captured_at":index.lmop_at},
         "permitted_use":index.permitted_use,"export_authorized":false,"current_control_claim":false,
         "capacity_disclosure_claim":false,"decision_grade":false});
-    let mut rerun: Vec<String> = ["--index", path, "--pin", pin].map(str::to_owned).to_vec();
+    let mut rerun = Vec::new();
+    push_option(&mut rerun, "--index", path);
+    push_option(&mut rerun, "--pin", pin);
     if let Some((c, file, digest)) = &cards {
-        rerun.extend(["--cards", file, "--cards-pin", digest].map(str::to_owned));
+        push_option(&mut rerun, "--cards", file);
+        push_option(&mut rerun, "--cards-pin", digest);
         report["state_file"] = json!({"digest":digest,"tier":c.tier,"permitted_use":c.permitted_use,
             "states":c.states});
     }
+    let sources = rerun.len();
     if let Some(bps) = band {
         rerun.extend(["--capacity-band-bps".to_owned(), bps.to_string()]);
     }
+    if let Some(st) = threshold {
+        rerun.extend(["--threshold-st".to_owned(), st.to_string()]);
+        report["threshold_st"] = json!(st.to_string());
+    }
     if verb.starts_with("twin.link.") {
         let state = cards.as_ref().map(|(c, _, _)| c);
-        return crate::link_cmd::read(call, as_of, &index, state, &rerun, report);
+        return crate::link_cmd::read(call, context, &index, state, &rerun, report);
     }
     let study = cards.as_ref().map(|(cards, _, _)| Study {
         index: &index,
         cards,
         as_of,
         band: band.unwrap_or(0),
+        threshold,
         max_age,
         rerun: &rerun,
     });
@@ -490,11 +561,11 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         };
     }
     if verb == "site.search" {
-        let hits = match search(&index, call) {
+        let (hits, follow) = match search(&index, call) {
             Ok(v) => v,
             Err(msg) => return bad(msg),
         };
-        if hits["hits"].as_array().is_some_and(Vec::is_empty) && !call.has("--near") {
+        if follow.is_empty() && !call.has("--near") {
             return missing();
         }
         if call.has("--near") {
@@ -502,6 +573,19 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
                 isa: std::env::consts::ARCH.to_owned(),
                 toolchain: format!("rust-std-{}-f64-haversine", std::env::consts::OS),
             };
+        }
+        // ReadContext binds each command to the caller and cut at dispatch.
+        for id in follow {
+            if let Some(denied) = context.denied("site.show") {
+                env.next_actions.push(denied);
+                break;
+            }
+            let mut next = NextAction::cmd(
+                &["fwaste", "site", "show", &id, "--set"],
+                "Inspect the dated source records, candidate links and any gaps in the filing.",
+            );
+            next.argv.extend_from_slice(&rerun);
+            env.next_actions.push(next);
         }
         report["search"] = hits;
     } else {
@@ -514,10 +598,16 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
             .and_then(|s| s.strip_prefix("hh:"))
             .map(str::to_owned);
         report["site"] = card;
-        let sets = ["--members", "--set", "--point", "--max-age-days"];
+        let sets = [
+            "--members",
+            "--set",
+            "--point",
+            "--max-age-days",
+            "--threshold-st",
+        ];
         let mut refused = None;
         if let (Some(s), Some(key), true) = (&study, key, sets.iter().any(|f| call.has(f))) {
-            match s.show(&key, call.has("--point")) {
+            match s.show(&key, call, &mut env.next_actions) {
                 Ok((v, r)) => {
                     report["site"]["remaining"]["state_evidence"] = v;
                     refused = r;
@@ -533,15 +623,16 @@ pub(crate) fn read(call: &Call, context: ReadContext<'_>) -> Envelope {
         if let Some(r) = refused {
             env = r;
         } else if call.has("--point") {
-            env = Refusal::new(
-                RefCode::Ref230,
-                "Remaining capacity is not identified as a point.",
-            )
-            .with_arg("<id>", id)
-            .envelope(verb, as_of);
-            let next = &mut env.refusals[0].next;
-            next.argv.extend(rerun);
-            env.next_actions[0] = next.clone();
+            env = no_point(verb, as_of, &id, &rerun, max_age);
+        } else if cards.is_some() {
+            // Look up the exact listing the caller selected. The owner
+            // reader takes the source pins, but no capacity assumptions.
+            let mut next = NextAction::cmd(
+                &["fwaste", "owner", "show", &id],
+                "See who each source names at this cut. A recorded role alone cannot establish current control.",
+            );
+            next.argv.extend_from_slice(&rerun[..sources]);
+            env.next_actions.push(next);
         }
     }
     env.result = Some(report);

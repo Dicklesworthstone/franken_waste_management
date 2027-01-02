@@ -11,50 +11,118 @@
 //!   composition closure (`Other = 2.9%`) and the `GATE-MAT-03` MRF 60% paper-removal conservation oracle.
 //! - `wastedb.upstream-diff` — check local inputs or compare emitted sources. Upstream parity needs the pinned oracle.
 
+use fwaste_core::CoreResult;
+use fwaste_core::ids::RefId;
 use fwaste_core::ratio::Ratio;
 use fwaste_core::wastedb::{
-    BUNDLE_FORMAT_TAG, DryMethaneBalance, MAX_W0_SIDECAR_SHARE_BPS, W0_GAS_STP,
-    WasteMaterialBundle, WastedbRefusal, codes, compile_bundle_once, compile_bundle_twice,
-    parse_exact_decimal_ratio,
+    BUNDLE_FORMAT_TAG, DryMethaneBalance, MAX_W0_SIDECAR_SHARE_BPS, PackClaim, W0_GAS_STP,
+    WasteMaterialBundle, WastedbRefusal, WastedbResult, codes, compile_bundle_once,
+    compile_bundle_twice, parse_exact_decimal_ratio,
 };
+use fwaste_wire::exact::{Decimal, Exact};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
-/// Resolve `(packs_dir, sidecar_path)`:
-/// 1. Explicit non-empty `FWASTE_WASTEDB_ROOT` env var if set;
-/// 2. Walk `cwd` and its ancestors for `wastedb/packs/waste-v1` + `wastedb/sidecar/wastedb-ext.json`
-///    (so `fwaste wastedb …` works from any subdirectory of a checkout, just like `git` or `cargo`);
-/// 3. Fallback to `./wastedb/…` so missing packs cleanly raise `FWASTE-REF-205`.
-pub fn wastedb_paths() -> (PathBuf, PathBuf) {
-    if let Some(root) = std::env::var_os("FWASTE_WASTEDB_ROOT")
+/// A claim ID selects a row within a bundle. The digest identifies the
+/// particular measurement and its bounds across lookups and conversions.
+pub(crate) fn source_reference(c: &PackClaim) -> CoreResult<RefId> {
+    RefId::new(&format!("wastedb:{}", c.claim_digest))
+}
+
+// W0 permits scientific notation in the source TSVs. CLI operands keep their
+// separate grammar. Pack admission has checked each stated literal for syntax.
+// A reduced ratio loses trailing zeros. Recover the written quantum directly
+// from the source, including its exponent, without rounding to a wire scale.
+fn quantity(c: &PackClaim, literal: &str, basis: &str) -> WastedbResult<Exact> {
+    let invalid = || {
+        WastedbRefusal::new(
+            codes::REF_OUTSIDE_VALIDITY,
+            format!(
+                "Cannot represent {literal:?} at its source precision for {:?}.",
+                c.claim_id
+            ),
+        )
+    };
+    let raw = literal.trim();
+    let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i32>().map_err(|_| invalid())?),
+        None => (raw, 0),
+    };
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let scale = i32::try_from(fraction.len())
+        .ok()
+        .and_then(|n| n.checked_sub(exponent))
+        .ok_or_else(invalid)?;
+    let step = if scale < 0 {
+        10_i128
+            .checked_pow(scale.unsigned_abs())
+            .ok_or_else(invalid)?
+    } else {
+        1
+    };
+    let scale = u8::try_from(scale.max(0)).map_err(|_| invalid())?;
+    let quantum = Decimal::new(step, scale).map_err(|_| invalid())?;
+    let count = format!("{integer}{fraction}")
+        .parse()
+        .map_err(|_| invalid())?;
+    Exact::from_quanta(count, quantum, &c.unit, basis).map_err(|_| invalid())
+}
+
+/// Carry the point and both bounds at their respective source precision.
+/// Volume conversions also qualify the density basis with its volume state.
+pub(crate) fn source_estimate(c: &PackClaim, basis: &str) -> WastedbResult<[Exact; 3]> {
+    Ok([
+        quantity(c, &c.value, basis)?,
+        quantity(c, &c.uncertainty_low, basis)?,
+        quantity(c, &c.uncertainty_high, basis)?,
+    ])
+}
+
+fn paths(root: &Path) -> (PathBuf, PathBuf) {
+    (
+        root.join("packs/waste-v1"),
+        root.join("sidecar/wastedb-ext.json"),
+    )
+}
+
+// Either half identifies an installation. A missing companion, a broken
+// link or a read error must be diagnosed there, never by trying a different
+// release higher up. A source directory named wastedb alone is not a pack.
+fn nearest(cwd: &Path) -> Option<PathBuf> {
+    cwd.ancestors().map(|dir| dir.join("wastedb")).find(|root| {
+        ["packs", "sidecar"].iter().any(|name| {
+            !matches!(root.join(name).symlink_metadata(),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory))
+        })
+    })
+}
+
+pub(crate) fn selected_paths() -> Option<(PathBuf, PathBuf)> {
+    std::env::var_os("FWASTE_WASTEDB_ROOT")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-    {
-        return (
-            root.join("packs/waste-v1"),
-            root.join("sidecar/wastedb-ext.json"),
-        );
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        for dir in cwd.ancestors() {
-            let packs = dir.join("wastedb/packs/waste-v1");
-            let sidecar = dir.join("wastedb/sidecar/wastedb-ext.json");
-            if packs.is_dir() && sidecar.is_file() {
-                return (packs, sidecar);
-            }
-        }
-    }
-    (
-        PathBuf::from("wastedb/packs/waste-v1"),
-        PathBuf::from("wastedb/sidecar/wastedb-ext.json"),
-    )
+        .or_else(|| nearest(&std::env::current_dir().ok()?))
+        .as_deref()
+        .map(paths)
+}
+
+/// Use the explicit root or the nearest installation. With neither, let
+/// the normal pack reader diagnose the missing local input (FWASTE-REF-205).
+pub fn wastedb_paths() -> (PathBuf, PathBuf) {
+    selected_paths().unwrap_or_else(|| paths(Path::new("wastedb")))
 }
 
 /// Compile the active W0 `WasteMaterialBundle` once from [`wastedb_paths`].
 pub fn load_bundle() -> Result<WasteMaterialBundle, WastedbRefusal> {
-    let (packs, sidecar) = wastedb_paths();
+    load_selected(wastedb_paths())
+}
+
+pub(crate) fn load_selected(
+    (packs, sidecar): (PathBuf, PathBuf),
+) -> Result<WasteMaterialBundle, WastedbRefusal> {
     checked(compile_bundle_once(&packs, &sidecar)?)
 }
 

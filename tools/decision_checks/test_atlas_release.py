@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atlas_reader as reader
 import atlas_release as release
+import capacity
 from atlas_release import assets, canonical, payload
 
 CUT = "2026-12-19T00:00:00Z"
@@ -126,6 +127,80 @@ class Editions(unittest.TestCase):
         with self.assertRaises(payload.Refusal):
             reader.reopen(workspace, revision, pin, saved)
         self.assertEqual(release.verify(root), selected)
+
+    def test_read_through_use_detects_round_trip_switch_and_receipt_replacement(self):
+        root = self.path / "data/atlas"
+        saved = self.path / "confirmed"
+        original = release.publish(root, self.inputs, CUT)
+        pin = original["release"]
+        assets.private(saved, canonical(original))
+        release.confirm(self.path, saved, pin)
+        newer = release.publish(root, dict(self.inputs, national=self.save(fixture("national", LATER))), LATER)
+        release.select_release(root, pin)
+        with self.assertRaises(payload.Refusal) as changed:
+            with reader.reading(self.path, None, current=True):
+                release.verify(root, pin)
+                release.select_release(root, newer["release"])
+                release.select_release(root, pin)
+        self.assertEqual(changed.exception.code, 530)
+        # The receipt is unchanged byte for byte. Its replacement still
+        # breaks the continuity of the reviewed installation.
+        with self.assertRaises(payload.Refusal) as changed:
+            with reader.reading(self.path, None, current=True):
+                copy = self.path / "replacement receipt"
+                assets.private(copy, saved.read_bytes())
+                copy.replace(root / "installed.receipt")
+        self.assertEqual(changed.exception.code, 530)
+        with reader.reading(self.path, saved, current=False, expected=pin):
+            release.select_release(root, newer["release"])
+        self.assertEqual(release.current(root), newer["release"])
+
+    def test_retained_question_never_falls_back_to_another_edition_or_raw_inputs(self):
+        root = self.path / "data/atlas"
+        original = release.publish(root, self.inputs, CUT)
+        saved = self.path / "confirmed"
+        assets.private(saved, canonical(original))
+        pin = original["release"]
+        release.confirm(self.path, saved, pin)
+        # A published inventory alone is a valid edition. It has no capacity
+        # studies. A module beside the data cannot supply the missing evidence.
+        assets.private(root / "capacity.py", b"raise RuntimeError('untrusted module')")
+        revision = reader.git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+        pair = ["--reader", revision, "--expect", pin]
+        for flags in ([], pair, [*pair, "--receipt", str(saved)]):
+            with self.subTest(flags=flags), self.assertRaisesRegex(payload.Refusal, "capacity studies missing") as err:
+                capacity.run(capacity.options([*flags, "check"]), self.path)
+            self.assertEqual((err.exception.code, err.exception.status), (531, 8))
+        for flags in (pair[:2], pair[2:], [*pair, "--replay"]):
+            with self.subTest(flags=flags), self.assertRaises(payload.Refusal) as err:
+                capacity.run(capacity.options([*flags, "check"]), self.path)
+            self.assertIn("--reader and --expect", err.exception.remedy)
+        with self.assertRaises(payload.Refusal) as err:
+            capacity.run(capacity.options(["--reader", revision, "--expect", "b" * 64, "check"]), self.path)
+        self.assertEqual(err.exception.code, 530)
+        self.assertEqual(release.current(root), pin)
+
+    def test_retained_question_carries_typed_arguments_and_exact_task_bytes_without_paths(self):
+        pair = ["--reader", "a" * 40, "--expect", "b" * 64, "--receipt", str(self.path / "saved")]
+        names = [self.path / name for name in ("saved queue", "unfiltered report")]
+        rows = ['["tâche"]\r\n', ' {"number":"1.00"}\n']
+        for name, text in zip(names, rows, strict=True):
+            assets.private(name, text.encode())
+        review = [*pair, "review", "1002514", "1006465"]
+        request = capacity.retained_request(capacity.options([
+            *review, "--queue", str(names[0]), "--report", str(names[1]),
+        ]))
+        self.assertEqual(request, {"options": {"action": "review", "ids": review[-2:]}, "tasks": rows})
+        for flag in ("--queue", "--report"):
+            with self.assertRaisesRegex(payload.Refusal, "supply both"):
+                capacity.retained_request(capacity.options([*review, flag, str(names[0])]))
+        shifts = capacity.options([*pair, "shifts", "1002514", "--exclude", "1006465", "--day", "2", "--ledger"])
+        request = capacity.retained_request(shifts)
+        self.assertIsNone(request["tasks"])
+        self.assertEqual(request["options"]["exclude"], ["1006465"])
+        self.assertIs(request["options"]["ledger"], True)
+        self.assertEqual(request["options"]["day"], 2)
+        self.assertFalse({"receipt", "reader", "expect", "replay"} & request["options"].keys())
 
     def test_snapshot_changed_after_inspection_detects_even_identical_replacement(self):
         info = release.publish(self.root, self.inputs, CUT)

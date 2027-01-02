@@ -76,6 +76,38 @@ impl DialectRuleId {
 
 /// Parse one RFC 4180 CSV/TSV table with configurable delimiter (`b','` or `b'\t'`).
 pub fn parse_delimited(text: &str, delim: char) -> IngestResult<Vec<Vec<String>>> {
+    parse_fields(text, delim, Layout::General)
+}
+
+/// State holdout exports use ordinary CSV quoting. A number such as
+/// `"12"34` must never be joined into a different numeric value.
+pub(crate) fn parse_holdout_csv(text: &str) -> IngestResult<Vec<Vec<String>>> {
+    parse_fields(text, ',', Layout::Holdout)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    General,
+    Holdout,
+    Swis,
+    JoinedZip(usize),
+}
+
+fn swis_error(reason: &str) -> IngestError {
+    IngestRefusal::new(codes::REF_QUARANTINED, format!("SWIS {reason}")).into()
+}
+
+fn parse_fields(text: &str, delim: char, layout: Layout) -> IngestResult<Vec<Vec<String>>> {
+    let quote_error = |reason: &str| {
+        if layout == Layout::Holdout {
+            IngestError::from(IngestRefusal::new(
+                codes::REF_QUARANTINED,
+                format!("holdout CSV {reason}"),
+            ))
+        } else {
+            swis_error(reason)
+        }
+    };
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();
@@ -90,13 +122,34 @@ pub fn parse_delimited(text: &str, delim: char) -> IngestResult<Vec<Vec<String>>
                     field.push('"');
                 } else {
                     in_quotes = false;
+                    // Only the merged header permits a dot between quoted
+                    // fields. Periods and doubled quotes inside a field are data.
+                    if layout == Layout::JoinedZip(row.len()) {
+                        if chars.next() != Some('.') || chars.peek() != Some(&'"') {
+                            return Err(swis_error(
+                                "expected a quoted ZIP/reporting agency boundary",
+                            ));
+                        }
+                        row.push(std::mem::take(&mut field));
+                    } else if layout != Layout::General
+                        && let Some(&next) = chars.peek()
+                        && next != delim
+                        && !matches!(next, '\r' | '\n')
+                    {
+                        return Err(quote_error("unexpected character after a closing quote"));
+                    }
                 }
             } else {
                 field.push(c);
             }
         } else if c == '"' && field.is_empty() {
             in_quotes = true;
+        } else if c == '"' && layout != Layout::General {
+            return Err(quote_error("quote in an unquoted field"));
         } else if c == delim {
+            if layout == Layout::JoinedZip(row.len()) {
+                return Err(swis_error("unquoted ZIP/reporting agency boundary"));
+            }
             row.push(std::mem::take(&mut field));
         } else if c == '\r' {
             if chars.peek() == Some(&'\n') {
@@ -161,7 +214,7 @@ pub fn strict_parse_swis(bytes: &[u8]) -> IngestResult<SwisTable> {
             format!("strict UTF-8 parser rejected SWIS bytes: {e}"),
         )
     })?;
-    let table = parse_delimited(text, ',')?;
+    let table = parse_fields(text, ',', Layout::Swis)?;
     if table.len() < 2 {
         return Err(IngestRefusal::new(codes::REF_QUARANTINED, "SWIS table has < 2 rows").into());
     }
@@ -222,12 +275,9 @@ pub fn decode_utf16le_no_bom(bytes: &[u8]) -> IngestResult<String> {
     })
 }
 
-/// Apply ADR-DATA-03 Rule 1: decode SWIS UTF-16LE (no BOM) and repair the 1-column header shift after `"ZIP Code"`.
-///
-/// In CalRecycle SWIS exports, data rows contain an unnamed blank/extra column immediately after `"ZIP Code"` (or
-/// headers after `"ZIP Code"` are shifted left by 1 relative to data cells), causing data rows to have
-/// `headers.len() + 1` columns. When detected after `"ZIP Code"`, this rule inserts `"ZIP Code Extra"` at
-/// `zip_idx + 1` so every subsequent column aligns with its true header.
+/// Apply ADR-DATA-03 Rule 1. The activity export joins ZIP and reporting
+/// agency with a period in both the header and every record. An older
+/// layout has a separate unlabelled field immediately after ZIP.
 pub fn parse_swis_with_dialect(bytes: &[u8]) -> IngestResult<SwisTable> {
     let text = if bytes.contains(&0) || bytes.starts_with(&[0xFF, 0xFE]) {
         decode_utf16le_no_bom(bytes)?
@@ -239,16 +289,30 @@ pub fn parse_swis_with_dialect(bytes: &[u8]) -> IngestResult<SwisTable> {
             .to_string()
     };
 
-    let table = parse_delimited(&text, ',')?;
-    if table.is_empty() {
-        return Err(IngestRefusal::new(codes::REF_QUARANTINED, "empty SWIS export").into());
+    let (heading, data) = text
+        .split_once(['\r', '\n'])
+        .ok_or_else(|| swis_error("expected a header and data rows"))?;
+    let mut headers = parse_fields(heading, ',', Layout::Swis)?
+        .pop()
+        .ok_or_else(|| swis_error("missing header"))?;
+    let layout = if let Some(index) = headers
+        .iter()
+        .position(|h| h == "ZIP Code.Reporting Agency Legal Name")
+    {
+        headers[index] = "ZIP Code".to_owned();
+        headers.insert(index + 1, "Reporting Agency Legal Name".to_owned());
+        Layout::JoinedZip(index)
+    } else {
+        Layout::Swis
+    };
+    let data = parse_fields(data, ',', layout)?;
+    if data.is_empty() {
+        return Err(swis_error("missing data rows"));
     }
 
-    let mut headers = table[0].clone();
-    let mut header_shift_repaired = false;
-
-    if let Some(first_data) = table.get(1)
-        && first_data.len() == headers.len() + 1
+    let mut header_shift_repaired = layout != Layout::Swis;
+    if !header_shift_repaired
+        && data[0].len() == headers.len() + 1
         && let Some(zip_idx) = headers
             .iter()
             .position(|h| h.trim().eq_ignore_ascii_case("ZIP Code"))
@@ -257,8 +321,22 @@ pub fn parse_swis_with_dialect(bytes: &[u8]) -> IngestResult<SwisTable> {
         header_shift_repaired = true;
     }
 
-    let mut rows = Vec::with_capacity(table.len().saturating_sub(1));
-    for (idx, r) in table.iter().skip(1).enumerate() {
+    // A repeated key would let BTreeMap silently replace the earlier
+    // value. The export's final comma is allowed only with an empty cell.
+    let mut names = std::collections::BTreeSet::new();
+    for (index, h) in headers.iter().enumerate() {
+        let name = h.trim().to_ascii_lowercase();
+        if name.starts_with("zip code.")
+            || name.contains('\0')
+            || (name.is_empty() && (index + 1 != headers.len() || !h.is_empty()))
+            || !names.insert(name)
+        {
+            return Err(swis_error("missing, repeated or unrecognized header"));
+        }
+    }
+    let trailing = headers.last().is_some_and(String::is_empty);
+    let mut rows = Vec::with_capacity(data.len());
+    for (idx, r) in data.into_iter().enumerate() {
         if r.len() != headers.len() {
             return Err(IngestRefusal::new(
                 codes::REF_QUARANTINED,
@@ -271,11 +349,10 @@ pub fn parse_swis_with_dialect(bytes: &[u8]) -> IngestResult<SwisTable> {
             )
             .into());
         }
-        let mut map = BTreeMap::new();
-        for (h, v) in headers.iter().zip(r.iter()) {
-            map.insert(h.clone(), v.clone());
+        if trailing && r.last().is_some_and(|v| !v.is_empty()) {
+            return Err(swis_error("data in an unnamed trailing field"));
         }
-        rows.push(map);
+        rows.push(headers.iter().cloned().zip(r).collect());
     }
 
     Ok(SwisTable {

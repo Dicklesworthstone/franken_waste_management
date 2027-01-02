@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import shlex
 import signal
 import subprocess
@@ -105,21 +106,70 @@ def status_error(env, code, refusals):
     return None
 
 
+def send_input(p, data, deadline, timeout, out, err):
+    """Drain both replies while feeding a pipe. A writable event can still precede a blocking write on macOS."""
+    pending = memoryview(data)
+    os.set_blocking(p.stdin.fileno(), False)
+    with selectors.DefaultSelector() as ready:
+        ready.register(p.stdin, selectors.EVENT_WRITE)
+        ready.register(p.stdout, selectors.EVENT_READ, out)
+        ready.register(p.stderr, selectors.EVENT_READ, err)
+        while pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(p.args, timeout)
+            for key, _ in ready.select(remaining):
+                if key.fileobj is p.stdin:
+                    try:
+                        sent = os.write(key.fd, pending[:65536])
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        return  # The child can refuse a prefix and close its input.
+                    pending = pending[sent:]
+                else:
+                    chunk = os.read(key.fd, 65536)
+                    if chunk:
+                        key.data.extend(chunk)
+                    else:
+                        ready.unregister(key.fd)
+
+
 def run(argv, timeout, *, input_bytes=None):
     """Give stream verifiers the same process-group deadline as other steps. Preserve inherited stdin by default."""
     stdin = subprocess.PIPE if input_bytes is not None else None
     p = subprocess.Popen(argv, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    deadline = time.monotonic() + timeout
+    out, err = bytearray(), bytearray()
     try:
-        out, err = p.communicate(input=input_bytes, timeout=timeout)
-        return p.returncode, out, err, False
+        if input_bytes:
+            send_input(p, input_bytes, deadline, timeout, out, err)
+        # communicate closes a supplied stdin (including an explicitly empty
+        # stream) and collects only the tails not already read by send_input.
+        stdout, stderr = p.communicate(timeout=max(0, deadline - time.monotonic()))
+        code, expired = p.returncode, False
     except subprocess.TimeoutExpired:
         # The child leads the group start_new_session created; signal that group and nothing else.
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        out, err = p.communicate()
-        return TIMED_OUT, out, err, True
+        except PermissionError:
+            # Darwin can report EPERM for a group whose leader just exited.
+            if p.poll() is None:
+                raise
+        # A nested step can own a separate session and still hold these
+        # descriptors. Drain the killed group's last bytes, but never wait
+        # indefinitely for another session to close its copy of the pipes.
+        try:
+            stdout, stderr = p.communicate(timeout=1)
+        except subprocess.TimeoutExpired as tail:
+            stdout, stderr = tail.stdout or b"", tail.stderr or b""
+            p.stdout.close()
+            p.stderr.close()
+            p.wait(timeout=1)
+        code, expired = TIMED_OUT, True
+    return code, bytes(out) + stdout, bytes(err) + stderr, expired
 
 
 def step(a) -> int:
@@ -155,10 +205,10 @@ def step(a) -> int:
         return 8
 
 
-def execute(a, run_id, capture) -> int:
+def execute(a, run_id, capture, *, input_bytes=None) -> int:
     started = time.monotonic()
     try:
-        code, out, err, expired = run(a.command, a.timeout)
+        code, out, err, expired = run(a.command, a.timeout, input_bytes=input_bytes)
     except OSError as e:
         print(f"harness: step {a.step}: cannot run {a.command[0]!r}: {e}", file=sys.stderr)
         return 5

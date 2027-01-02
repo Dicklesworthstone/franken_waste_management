@@ -8,6 +8,7 @@
  *   LANES=2 bun run smoke                      # two jobs at a time instead of four
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chromium, type BrowserContext, type BrowserContextOptions, type ConsoleMessage, type Page } from "playwright-core";
 import { serve } from "./serve";
@@ -454,11 +455,23 @@ const JOBS: Record<string, () => Promise<void>> = {
   async "every figure mounts and its controls work"() {
     const page = await open("/");
     const ids = await page.locator("[data-fig]").evaluateAll((all) => all.map((e) => e.id));
-    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "tickets", "units", "wall", "evidence", "session"]);
+    assert.deepEqual(ids.map((id) => id.replace("fig-", "")), ["atlas", "storm", "pack", "space", "density", "yard", "gas", "lidar", "hero", "balance", "pricemap", "levers", "paid-stop", "transfer", "tickets", "units", "wall", "evidence", "session"]);
     for (const id of ids) await show(page, id);
 
+    const lead = '#fig-density [data-range="lead"] input';
+    const margin = "#fig-density .cell-bars li:nth-child(2) strong";
+    await until(page, margin, /6\.3 h spare/);
+    await page.locator(lead).press("ArrowRight");
+    await until(page, margin, /1\.0 h short/);
+    await slide(page, lead, 10);
+    await until(page, "#fig-density [data-timing]", /All three estimates fall short/);
+    await slide(page, lead, 8);
+    await until(page, "#fig-density [data-timing]", /All three estimates leave time/);
+    await slide(page, lead, 9);
+    await until(page, "#fig-density [data-timing]", /readings disagree/);
     await slide(page, '#fig-density [data-range="cover"] input, #fig-density input[name="cover"]', 0);
     await until(page, "#fig-density [data-takeaway]", /\d+ months?/);
+    await until(page, "#fig-density [data-timing]", /All three estimates leave time/);
     await slide(page, '#fig-balance input[type="range"]', 20);
     await until(page, "#fig-balance [data-said]", /20 years.*\$6\.1M/);
     await page.locator("#fig-yard svg.yard").focus();
@@ -476,6 +489,27 @@ const JOBS: Record<string, () => Promise<void>> = {
 
     await page.locator('#fig-levers [data-side-pick="fill"]').click();
     assert.equal(await page.locator("#fig-levers .lv:not(.dim)").count(), 4);
+
+    const paid = "#fig-paid-stop [data-stop-result]";
+    const conditions = "#fig-paid-stop [data-stop-detail]";
+    const stopInput = (name: string) => `#fig-paid-stop [data-range="${name}"] input`;
+    await until(page, paid, /Gain \$19\.83/);
+    await page.locator(stopInput("mandatory")).focus();
+    await page.keyboard.press("ArrowRight");
+    await until(page, paid, /loses \$62\.67/);
+    await until(page, conditions, /50 extra paid minutes.*2 unloads/s);
+    await slide(page, stopInput("gate_closes"), 579);
+    await until(page, conditions, /FWASTE-REF-815/);
+    await until(page, "#fig-paid-stop [data-stop-timeline]", /unload finishes after closing at 09:40/);
+    assert.doesNotMatch(await text(page, paid), /\$/);
+    assert.doesNotMatch(await text(page, conditions), /extra paid minutes/);
+    await page.locator("#fig-paid-stop .stop-all summary").click();
+    assert.equal(await page.locator("#fig-paid-stop [data-stop-all] li").count(), 5);
+    assert.equal(await page.locator("#fig-paid-stop [data-stop-all] li:first-child strong").innerText(), "Chosen");
+    await page.locator("#fig-paid-stop [data-stop-reset]").click();
+    await until(page, paid, /Gain \$19\.83/);
+    await until(page, conditions, /1 unload · 18\.000 yd³/);
+    await page.locator("#fig-paid-stop .stop-all summary").click();
 
     await page.locator("#fig-wall [data-family]").nth(7).click();
     await until(page, '#fig-wall [data-r="code"]', /FWASTE-REF-6\d\d/);
@@ -511,6 +545,157 @@ const JOBS: Record<string, () => Promise<void>> = {
     );
     assert.equal(unnamed, 0, "Unnamed controls");
   },
+  async "the transfer comparison keeps the same trucks and clears both prices on refusal"() {
+    for (const width of [390, 1440]) {
+      const page = await open("/", { viewport: { width, height: 860 }, reducedMotion: "reduce" });
+      await show(page, "fig-transfer");
+      const result = "#fig-transfer [data-trip-result]";
+      const prices = "#fig-transfer [data-trip-prices]";
+      const field = (name: string) => `#fig-transfer [data-range="${name}"] input`;
+      const saved = async () => {
+        const [download] = await Promise.all([page.waitForEvent("download"), page.locator("[data-trip-save]").click()]);
+        assert.equal(download.suggestedFilename(), "transfer.json");
+        let json = "";
+        for await (const block of await download.createReadStream()) json += block;
+        return JSON.parse(json);
+      };
+      await until(page, result, /disagree/);
+      await until(page, prices, /Transfer by \$1\.71.*Direct by \$1\.02/s);
+      const first = await saved();
+      assert.equal(first.answer.result.scenario.day.ranking_changes, true);
+      assert.equal(first.answer.result.cash_saving_usd, null);
+      assert.deepEqual(first.input.queue.arrival_minutes, Array(20).fill("59"));
+      const instructions = page.locator("#fig-transfer .trip-replay");
+      await instructions.locator("summary").press("Enter");
+      assert.equal(await instructions.locator("code").innerText(),
+        "python3 -I -B tools/decision_checks/check.py transfer --report transfer.json");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await instructions.locator("summary").press("Enter");
+      await page.locator('#fig-transfer [data-v="5"]').press("Enter");
+      await until(page, result, /Direct costs less/);
+      await until(page, prices, /12\.50 min in line.*14\.25 min in line/s);
+      await page.locator(field("spread")).press("End");
+      await until(page, result, /Transfer costs less/);
+      assert.equal(await page.locator("#fig-transfer .truck-bins li").count(), 12);
+      await slide(page, field("trailer"), 200);
+      await until(page, prices, /Direct by \$0\.71/);
+      await page.locator("#fig-transfer .stop-settings summary").click();
+      await page.locator(field("intake")).press("ArrowLeft");
+      await until(page, prices, /FWASTE-REF-845/);
+      assert.doesNotMatch(await text(page, prices), /\$/);
+      assert.equal(await page.locator("#fig-transfer .truck-bins").count(), 0);
+      const blocked = await saved();
+      assert.equal(blocked.input.intake_left, "9");
+      assert.equal(blocked.answer.result, null);
+      assert.equal(blocked.answer.exit, 7);
+      await page.locator("[data-trip-reset]").click();
+      await until(page, result, /disagree/);
+      assert.deepEqual(await saved(), first);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+  },
+  async "the calculator opens the offer selected on the home page"() {
+    const page = await open("/#quote");
+    await page.locator("#fig-hero[data-ready]").waitFor();
+    await page.locator('.console [data-v="long"]').click();
+    await slide(page, '.console [data-range="auf"] input', 0.65);
+    await slide(page, ".console .dial input", 47);
+    await until(page, ".console [data-word]", /^Accept$/);
+    const href = await page.locator("#fig-hero [data-open]").getAttribute("href");
+    assert.ok(href?.startsWith("/quote/#"));
+    assert.equal(await page.locator("#fig-hero [data-share]").getAttribute("href"), href);
+    await page.locator("#fig-hero [data-open]").click();
+    await page.locator("#fig-quote[data-ready]").waitFor();
+    await until(page, "#fig-quote [data-word]", /^Accept$/);
+    for (const [key, value] of Object.entries({ price: "47.00", aufLo: "0.65", aufHi: "0.65", lifeLo: "20", lifeHi: "40" }))
+      assert.equal(await page.locator(`#fig-quote input[name="${key}"]`).inputValue(), value, key);
+  },
+  async "the calculator compares actual years and clears stale timing answers"() {
+    const page = await open("/quote/", { viewport: { width: 360, height: 820 } });
+    await page.locator("#fig-quote[data-ready]").waitFor();
+    const input = (name: string) => page.locator(`#fig-quote .bench-in input[name="${name}"]`);
+    const timing = page.locator("[data-timing]");
+    const flow = timing.locator("[data-flow]");
+    const verdict = page.locator("#fig-quote [data-word]");
+    const cases = timing.locator(".timing-case");
+    const command = timing.locator("[data-timing-command]");
+    const verify = timing.locator("[data-timing-check]");
+    const output = timing.locator("[data-timing-output]");
+    const save = timing.locator("[data-save-timing]");
+    const empty = async () => {
+      assert.equal(await cases.count(), 0);
+      assert.equal(await output.isVisible(), false);
+      assert.equal(await command.textContent(), "");
+      assert.equal(await verify.textContent(), "");
+      assert.equal(await save.isVisible(), false);
+    };
+    const download = async (selector: string, name: string) => {
+      const [file] = await Promise.all([page.waitForEvent("download"), page.locator(selector).click()]);
+      assert.equal(file.suggestedFilename(), name);
+      let data = "";
+      for await (const bytes of await file.createReadStream()) data += bytes;
+      return data;
+    };
+    await empty();
+    await input("lifeLo").fill("10");
+    await input("lifeHi").fill("10");
+    await input("rate").fill("10.58");
+    await until(page, "#fig-quote [data-word]", /^Accept$/);
+    await flow.fill("1,000,000");
+    await flow.press("Enter");
+    await until(page, "[data-timing-output]", /−\$163\.95/);
+    assert.match((await cases.textContent())!, /\$309,442\.36/);
+    assert.equal(await verdict.textContent(), "Accept");
+    assert.equal(await cases.locator("[data-sign=gain]").count(), 1, "one-date gain at 10.58%");
+    assert.equal(await cases.locator("[data-sign=loss]").count(), 1, "annual loss at 10.58%");
+    await cases.locator("summary").press("Enter");
+    assert.equal(await cases.locator("tbody tr").count(), 10);
+    assert.equal(await cases.locator("tbody tr").nth(8).locator("td").nth(3).textContent(), "250,000");
+    await cases.locator(".timing-scroll").focus();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const offer = await download("#fig-quote [data-do=profile]", "my-offer.json");
+    const timingJSON = JSON.parse(await download("[data-save-timing]", "my-timing.json"));
+    const quote = JSON.parse((await page.locator("#fig-quote [data-json]").textContent())!);
+    assert.equal(timingJSON.result.profile_sha256, `sha256:${createHash("sha256").update(offer).digest("hex")}`);
+    assert.equal(timingJSON.as_of, quote.as_of);
+    assert.equal(await command.textContent(), `fwaste quote special --profile my-offer.json --annual-cy 1000000 --as-of ${quote.as_of} --json`);
+    assert.ok((await verify.textContent())!.endsWith(`--annual-cy 1000000 --as-of ${quote.as_of}`));
+    assert.match((await verify.textContent())!, /my-timing\.json/);
+    assert.equal(timingJSON.result.action, null);
+    assert.ok(!page.url().includes("1000000"));
+    await flow.fill("10,0");
+    await empty();
+    await flow.press("Enter");
+    await until(page, "#timing-note", /positive volume/);
+    await flow.fill("100000");
+    await flow.press("Enter");
+    await until(page, "#timing-note", /FWASTE-REF-302/);
+    assert.equal(await output.isVisible(), false);
+    assert.equal(await verify.textContent(), "");
+    assert.equal(JSON.parse(await download("[data-save-timing]", "my-timing.json")).exit, 6);
+    await timing.locator("[data-try-flow]").click();
+    await until(page, "#timing-note", /changes the sign/);
+    await input("price").fill("46");
+    await empty();
+    await timing.locator("button[type=submit]").click();
+    assert.equal(await cases.locator("[data-sign=gain]").count(), 2);
+    await page.locator("#fig-quote [data-approved]").click();
+    await until(page, "#fig-quote [data-refused]", /FWASTE-REF-808/);
+    await empty();
+    assert.ok(!await flow.isVisible());
+    await page.locator("#fig-quote [data-approved]").click();
+    // The quote is recalculated on the next animation frame. A hidden
+    // input cannot receive Enter, even if it is already in the DOM.
+    await flow.waitFor({ state: "visible" });
+    await flow.press("Enter");
+    assert.equal(await cases.count(), 1, "one complete schedule after restoring approval");
+    await input("lifeHi").fill("old");
+    await empty();
+    await page.locator('#fig-quote [data-preset="1"]').click();
+    await timing.locator("[data-try-flow]").click();
+    assert.equal(await cases.count(), 4);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  },
   async "the calculator answers, refuses and names a bad field"() {
     const page = await open("/quote/");
     await page.locator("#fig-quote[data-ready]").waitFor();
@@ -526,6 +711,14 @@ const JOBS: Record<string, () => Promise<void>> = {
       const offer = JSON.parse(body);
       assert.equal(!!offer.determination, approved);
       assert.equal(Number(offer.price_per_st), Number(await page.locator('#fig-quote input[name="price"]').inputValue()));
+      const [response] = await Promise.all([page.waitForEvent("download"), page.locator("#fig-quote [data-do=answer]").click()]);
+      assert.equal(response.suggestedFilename(), "my-quote.json");
+      let wire = "";
+      for await (const bytes of await response.createReadStream()) wire += bytes;
+      assert.deepEqual(JSON.parse(wire), answer);
+      assert.equal(await page.locator("#fig-quote [data-review]").evaluate((node) => node.hasAttribute("hidden")), !approved);
+      if (approved) assert.equal(Number(answer.result.inputs.price_per_st), Number(offer.price_per_st));
+      else assert.equal(answer.refusals[0].code, "FWASTE-REF-808");
       return stamp;
     };
     await page.locator('#fig-quote [data-preset="3"]').click();
@@ -539,6 +732,17 @@ const JOBS: Record<string, () => Promise<void>> = {
     await page.locator("#fig-quote [data-approved]").click();
     await page.locator('#fig-quote input[name="tons"]').fill("lots");
     await until(page, "#fig-quote #err-tons", /plain number/);
+    for (const part of ["[data-answers]", "[data-refused]", "[data-response]", "[data-chart-table]", ".bench-tools"])
+      assert.equal(await page.locator(`#fig-quote ${part}`).isVisible(), false, part);
+    assert.equal(await page.locator("#fig-quote [data-json]").textContent(), "");
+    assert.equal(await page.locator("#fig-quote [data-command]").textContent(), "");
+    assert.ok(!page.url().includes("lots"));
+    await page.reload();
+    await until(page, "#fig-quote #err-tons", /needed/);
+    await page.locator('#fig-quote input[name="tons"]').fill("97000");
+    await until(page, "#fig-quote [data-word]", /^Decline$/);
+    await download(true);
+    assert.equal(JSON.parse((await page.locator("#fig-quote [data-json]").textContent())!).result.inputs.tons_per_year, "97000");
   },
   async "an offer survives in the address"() {
     const page = await open("/quote/");
@@ -791,11 +995,39 @@ const JOBS: Record<string, () => Promise<void>> = {
     const page = await open("/", { javaScriptEnabled: false });
     assert.equal(await text(page, ".console [data-word]"), "It depends");
     for (const id of TWINS) assert(await page.locator(`#${id} .scene img`).isVisible(), id);
+    // The diesel gauge shares the desktop row with the wheel track. Check its
+    // initial reading has room for a second digit before the engine starts.
+    const reserved = await page.locator("#pack [data-fuel]").evaluate((gauge) => {
+      const label = document.createRange();
+      label.selectNodeContents(gauge);
+      const oneDigit = label.getBoundingClientRect().width;
+      label.setEnd(gauge.firstChild!, 1);
+      return gauge.getBoundingClientRect().width >= oneDigit + label.getBoundingClientRect().width;
+    });
+    assert.ok(reserved, "the diesel gauge would resize the wheel track at 10 gal/h");
+    // Changing the readouts during a drag must not move the day slider under the pointer.
+    const positions = await page.locator("#storm .stage-strip").evaluate((strip) => {
+      const day = strip.querySelector("input")!;
+      const labels = ["[data-date]", "[data-rain]", "[data-tank]"].map((s) => strip.querySelector(s)!);
+      return [["Jan 1", "0.0 mm", "0 m³"], ["May 30", "120.0 mm", "2,000 m³"]].map((values) => {
+        labels.forEach((label, i) => { label.textContent = values[i]!; });
+        const { left, width } = day.getBoundingClientRect();
+        return [left, width];
+      });
+    });
+    assert.deepEqual(positions[0], positions[1], "storm readings moved the day slider");
     // What the build wrote is the engine's answer already.
     assert.match(await text(page, "#storm [data-word]"), /m³ short/);
     assert.match(await text(page, "#space [data-word]"), /^\+/);
+    assert.match(await text(page, "#fig-transfer [data-trip-prices]"), /Transfer by \$1\.71.*Direct by \$1\.02/s);
+    assert.ok(await page.locator("#fig-transfer [data-trip-save]").isDisabled());
     const hidden = await page.locator("main h2, main h3, main .kicker, main .fig").evaluateAll((all) => all.filter((e) => getComputedStyle(e).opacity !== "1").length);
     assert.equal(hidden, 0, "Something waits for a script to show it");
+    const quote = await open("/quote/", { javaScriptEnabled: false });
+    assert.equal(await text(quote, "#fig-quote [data-word]"), "It depends");
+    assert.match(await text(quote, "#timing-note"), /--annual-cy/);
+    assert.equal(await quote.locator("[data-timing-form]").isVisible(), false);
+    assert.equal(await quote.locator("[data-timing-files]").isVisible(), false);
   },
   async "the server answers as it should"() {
     const get = (path: string) => fetch(base + path, { redirect: "manual" });

@@ -1,9 +1,13 @@
 //! One gate inventory and one effective deadline check for both status commands.
 //! Scope is the caller's record directory. This cannot detect an omitted rerun.
 use super::history::{Attempt, Build, History, Row, latest};
+use super::selection::Selection;
 use super::{Trust, VerifyError, record_rows};
 use crate::plan::EARLY_EXITS;
+use crate::{envelope_with, refusal};
 use fwaste_core::gates::{GATES, GateDef, MILESTONES};
+use fwaste_core::{RefCode, Refusal};
+use fwaste_wire::envelope::Envelope;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -34,7 +38,7 @@ struct Evidence {
 }
 
 impl Evidence {
-    fn read(dir: &Path, trust: &Trust) -> Result<Self, VerifyError> {
+    fn read(dir: &Path, trust: &Trust, choice: Option<&Selection>) -> Result<Self, VerifyError> {
         let history = History::read(dir, trust)?;
         let mut evidence = Self::default();
         for rejected in history.rejected {
@@ -62,6 +66,10 @@ impl Evidence {
             let last = latest(group.iter().map(|a| &a.result)).expect("nonempty group");
             for a in &group {
                 if let Some(why) = a.result.withheld(last) {
+                    evidence.not_counting.push(a.rejected_row(why));
+                } else if let Some(selected) = choice
+                    && let Some(why) = selected.mismatch(&a.result)?
+                {
                     evidence.not_counting.push(a.rejected_row(why));
                 } else {
                     ids.insert(a.result.record.clone());
@@ -132,6 +140,39 @@ pub fn gates_view(
     milestone: Option<&str>,
     records: Option<(&Path, &Trust)>,
 ) -> Result<Value, VerifyError> {
+    assess(milestone, records, None).map(|(report, _)| report)
+}
+
+/// Use the same evidence, result and refusal on the agent and verifier
+/// surfaces. Retain the diagnostic view on a failed selection.
+pub fn gates_envelope(
+    verb: &str,
+    as_of: &str,
+    milestone: Option<&str>,
+    records: Option<(&Path, &Trust)>,
+    selected: Option<&Path>,
+) -> Result<Envelope, VerifyError> {
+    if selected.is_some() && (milestone.is_none() || records.is_none()) {
+        return Err(VerifyError::Usage(
+            "--selected requires --milestone, --records and --trust".into(),
+        ));
+    }
+    let selection = selected.map(Selection::read).transpose()?;
+    let (report, issue) = assess(milestone, records, selection.as_ref())?;
+    if let Some(issue) = issue {
+        let mut env = issue.envelope(verb, as_of);
+        env.result = Some(report);
+        Ok(env)
+    } else {
+        Ok(envelope_with(verb, Ok(report), as_of).0)
+    }
+}
+
+fn assess(
+    milestone: Option<&str>,
+    records: Option<(&Path, &Trust)>,
+    choice: Option<&Selection>,
+) -> Result<(Value, Option<Refusal>), VerifyError> {
     if let Some(m) = milestone
         && !MILESTONES.contains(&m)
     {
@@ -145,7 +186,7 @@ pub fn gates_view(
         Some(want) => m == want,
     };
     let evidence = match records {
-        Some((dir, trust)) => Evidence::read(dir, trust)?,
+        Some((dir, trust)) => Evidence::read(dir, trust, choice)?,
         None => Evidence::default(),
     };
     let selected = GATES.iter().filter(|g| in_view(g.milestone));
@@ -179,9 +220,57 @@ pub fn gates_view(
     } else {
         Vec::new()
     };
-    let closable = candidates
+    let mut closable = candidates
         .iter()
         .any(|c| c["missing"].as_array().is_some_and(Vec::is_empty));
+    let mut issue = None;
+    let mut selection = None;
+    if let Some(pins) = choice {
+        let due: BTreeSet<_> = exits.iter().chain(&early).map(|g| g.id).collect();
+        let Some(&first) = due.first() else {
+            return Err(VerifyError::Usage(
+                "This milestone has no exit gates to select. Omit --selected for the decision required under §55.2.".into()
+            ));
+        };
+        let missing: Vec<_> = exits
+            .iter()
+            .chain(&early)
+            .filter(|g| {
+                evidence
+                    .by_row
+                    .get(&key(g))
+                    .is_none_or(|builds| builds.values().all(BTreeSet::is_empty))
+            })
+            .map(|g| g.id)
+            .collect();
+        let outside = pins.outside(&due);
+        let mut findings = Vec::new();
+        if !missing.is_empty() {
+            findings.push(format!(
+                "no matching current pass for {}",
+                missing.join(", ")
+            ));
+        } else if !closable {
+            findings.push(
+                "the selected passes span different checkouts, dependency locks or toolchains"
+                    .into(),
+            );
+        }
+        if !outside.is_empty() {
+            findings.push(format!("not due at this milestone: {}", outside.join(", ")));
+        }
+        if !evidence.rejected.is_empty() {
+            findings.push("the supplied history contains records that failed verification".into());
+        }
+        if !findings.is_empty() {
+            closable = false;
+            issue = Some(refusal(RefCode::Ref536,
+                "The selected evidence does not establish every due exit on one build. Check the missing gates, rejected records and superseding runs.".into(),
+                findings,
+            ).with_arg("<id>", missing.first().copied().unwrap_or(first)));
+        }
+        selection = Some(json!({"requested":pins.summary(),"missing":missing,"outside":outside}));
+    }
     let decision = milestone.filter(|_| exits.is_empty() && early.is_empty());
     let assessment = if milestone.is_none() || records.is_none() {
         "inventory"
@@ -197,7 +286,7 @@ pub fn gates_view(
     } else {
         Vec::new()
     };
-    Ok(json!({
+    let mut report = json!({
         "kind": "report",
         "report": "gates",
         "milestone": milestone,
@@ -217,5 +306,9 @@ pub fn gates_view(
         "not_counting": evidence.not_counting,
         "rejected": evidence.rejected,
         "gates": rows,
-    }))
+    });
+    if let Some(selection) = selection {
+        report["selection"] = selection;
+    }
+    Ok((report, issue))
 }

@@ -2581,6 +2581,11 @@ button.tag[aria-pressed="true"] {
   line-height: 1.4;
   color: var(--muted);
 }
+.bench-in .cost-note {
+  margin-top: 0.6rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
 .bench-in > .toggle {
   margin-top: 1.4rem;
 }
@@ -2777,10 +2782,14 @@ button.tag[aria-pressed="true"] {
 .raw summary:hover {
   color: #fff;
 }
-.raw > p {
+.raw > p,
+.raw [data-review] > p {
   margin-bottom: 0.8rem;
   font-size: 0.88rem;
   color: var(--muted);
+}
+.raw [data-review] {
+  margin-bottom: 1rem;
 }
 .code pre {
   max-height: 22rem;
@@ -2819,10 +2828,6 @@ button.tag[aria-pressed="true"] {
 .numbers thead th {
   border: 0;
   color: var(--muted);
-}
-.stale .bench-out {
-  opacity: 0.4;
-  transition: opacity 0.2s;
 }
 .refused {
   margin-top: 1.4rem;
@@ -2958,14 +2963,14 @@ button.tag[aria-pressed="true"] {
 .bar-out {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 1.2rem;
+  gap: 0 0.9rem;
   font-size: 0.88rem;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
-.bar-out br {
-  display: none;
+.bar-out span {
+  white-space: nowrap;
 }
 .bar-out b {
   font-size: 1.02rem;
@@ -2996,8 +3001,317 @@ button.tag[aria-pressed="true"] {
   .bar-out {
     display: block;
   }
-  .bar-out br {
-    display: inline;
+  .bar-out span {
+    display: block;
+  }
+}
+
+#fig-density fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#fig-density input:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+#fig-density:has(fieldset:disabled) .todo {
+  visibility: hidden;
+}
+.cell-timing {
+  border-top: 1px solid var(--line-2);
+  padding-top: 1.4rem;
+}
+.cell-head {
+  display: grid;
+  align-items: center;
+  gap: 1rem 2rem;
+}
+.cell-head h4 {
+  font-size: clamp(1.15rem, 2vw, 1.4rem);
+  letter-spacing: -0.03em;
+  color: #fff;
+}
+.cell-head p, .cell-note {
+  color: var(--soft);
+  font-size: 0.91rem;
+  line-height: 1.5;
+}
+.cell-head p {
+  margin-top: 0.3rem;
+  max-width: 37rem;
+}
+.cell-bars {
+  display: grid;
+  gap: 1rem;
+  margin: 1.4rem 0;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+.cell-bars li {
+  --signal: #d4f53c;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.6rem 0.8rem;
+  align-items: center;
+}
+.cell-bars [data-margin="short"] {
+  --signal: #efba68;
+}
+.cell-bars [data-margin="none"] {
+  --signal: #fff;
+}
+.cell-bars span {
+  position: relative;
+  background: rgb(255 255 255 / 0.1);
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.cell-bars i {
+  display: block;
+  height: 0.45rem;
+  background: var(--signal);
+}
+.cell-bars span::after {
+  content: "";
+  position: absolute;
+  inset: -0.28rem auto -0.28rem var(--lead);
+  width: 2px;
+  translate: -50% 0;
+  box-shadow: 0 0 0 1px #12150b;
+  background: white;
+}
+.cell-bars strong, .cell-bars em {
+  color: var(--signal);
+  text-align: right;
+}
+.cell-bars em {
+  color: var(--soft);
+  font-style: normal;
+}
+.cell-note b {
+  color: #fff;
+}
+@media (max-width: 380px) {
+  .cell-bars {
+    font-size: 0.8rem;
+  }
+  .cell-bars li {
+    column-gap: 0.35rem;
+  }
+}
+@media (min-width: 800px) {
+  .cell-head {
+    grid-template-columns: 2fr minmax(15rem, 1fr);
+  }
+  .cell-bars li {
+    grid-template-columns: 13rem 1fr 5.2rem 7rem;
+    column-gap: 1.6rem;
+  }
+  .cell-bars span {
+    grid-area: auto;
+  }
+}
+
+/* Show the trucks counted in each five-minute band on the same scale. */
+#fig-transfer {
+  font-variant-numeric: tabular-nums;
+}
+#fig-transfer .range output {
+  white-space: nowrap;
+}
+.truck-bins ol {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: clamp(3px, 0.8vw, 10px);
+  padding: 0;
+  margin-top: 1.2rem;
+}
+.truck-bins li {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 5rem;
+  background: var(--line);
+  text-align: center;
+}
+.truck-bins b {
+  font: 600 0.82rem/1.4 var(--mono);
+}
+.truck-bins i {
+  min-height: 1px;
+  background: var(--chapter);
+}
+.truck-bins > div, .trip-split, .trip-options li > div, .trip-options p, .trip-direct {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.18rem 0.7rem;
+  justify-content: space-between;
+}
+.truck-bins > div {
+  font: 0.78rem/1.8 var(--mono);
+  color: var(--muted);
+}
+.trip-split legend {
+  float: left;
+  padding-block: 0.5rem;
+  margin-right: auto;
+}
+.trip-split, [data-trip-prices] {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--soft);
+}
+.trip-options {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+  margin-block: 0.6rem 1rem;
+}
+.trip-options li {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line-2);
+  border-radius: 0.65rem;
+}
+.trip-options strong {
+  font-size: 1.08rem;
+  color: var(--chapter);
+}
+.trip-options p {
+  padding-block: 0.45rem;
+}
+[data-trip-prices] b {
+  color: white;
+}
+.trip-block {
+  border-left: 3px solid var(--chapter);
+  padding-inline-start: 1rem;
+}
+
+/* The paid stop. Compare both days on the same clock. */
+#fig-paid-stop {
+  font-variant-numeric: tabular-nums;
+}
+#fig-paid-stop .range output {
+  white-space: nowrap;
+}
+.stop-settings, .stop-track p:first-child, .stop-axis, .stop-key {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+}
+.stop-settings, .stop-all, [data-stop-detail], .stop-tracks {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--soft);
+}
+.stop-settings details {
+  flex: 1 1 14rem;
+}
+.trip-replay .code pre {
+  margin-block: 0.7rem;
+  padding-right: 4.5rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.stop-settings fieldset, .stop-all ul {
+  margin-top: 1rem;
+}
+.stop-all summary, .stop-settings summary, .stop-settings button {
+  color: var(--chapter);
+  cursor: pointer;
+  font-weight: 600;
+}
+.stop-settings summary, .stop-all summary {
+  padding-block: 0.6rem;
+}
+.stop-settings button {
+  border: 1px solid var(--line-2);
+  border-radius: 2rem;
+  padding: 0.6rem 1.1rem;
+}
+.stop-settings button:hover {
+  border-color: currentColor;
+}
+[data-stop-detail] b, .stop-track b, .stop-all b {
+  color: white;
+}
+[data-stop-detail] p + p {
+  margin-top: 0.3rem;
+}
+.stop-track + .stop-track {
+  margin-top: 1.15rem;
+}
+.stop-strip {
+  position: relative;
+  display: flex;
+  height: 1.4rem;
+  margin-block: 0.5rem;
+  border-radius: 0.25rem;
+  background: var(--line);
+}
+.stop-strip em {
+  position: absolute;
+  top: -0.26rem;
+  bottom: -0.26rem;
+  border-left: 2px dashed white;
+  filter: drop-shadow(0 0 2px #000);
+}
+.stop-strip i {
+  background: var(--phase);
+  box-shadow: inset 1px 0 0 #0006;
+}
+.stop-strip i:first-child {
+  border-radius: 0.25rem 0 0 0.25rem;
+}
+.stop-drive { --phase: #729ce6; }
+.stop-service { --phase: var(--chapter); }
+.stop-tip { --phase: #d4f53c; }
+.stop-wait { --phase: #efba68; }
+.stop-axis, .stop-sequence, .stop-key {
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+.stop-axis {
+  margin-top: 1rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+.stop-key {
+  justify-content: start;
+  gap: 0.4rem 1.25rem;
+}
+.stop-key li::before {
+  display: inline-block;
+  content: "";
+  background: var(--phase);
+  width: 0.68rem;
+  height: 0.68rem;
+  margin-right: 0.4rem;
+  border-radius: 0.12rem;
+}
+.stop-all, .stop-all li {
+  border-top: 1px solid var(--line);
+}
+.stop-all li {
+  display: grid;
+  gap: 0.25rem 0.8rem;
+  padding-block: 0.7rem;
+  font-size: 0.86rem;
+}
+.stop-all strong {
+  color: var(--chapter);
+}
+@media (min-width: 900px) {
+  .stop-all li {
+    grid-template-columns: 1fr 1fr 5rem;
   }
 }
 
@@ -3685,6 +3999,116 @@ button.load[aria-pressed="true"] {
   padding-top: 0;
   border-top: 0;
   background: none;
+}
+/* Annual timing is a separate comparison below the full decision card. */
+.timing {
+  grid-column: 1 / -1;
+  min-width: 0;
+  order: 6;
+  padding-top: 2rem;
+  border-top: 1px solid var(--line-2);
+  overflow-wrap: anywhere;
+}
+.timing h3 {
+  margin: 0.45rem 0 1rem;
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  line-height: 1.14;
+  letter-spacing: -0.03em;
+}
+.timing p:not(.eyebrow) {
+  max-width: 80ch;
+  margin: 0.7rem 0;
+  font-size: 0.94rem;
+  color: var(--soft);
+}
+.timing form:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+  margin: 1.25rem 0;
+}
+.timing .field {
+  flex: 1 1 17rem;
+  max-width: 23rem;
+}
+.timing button {
+  min-height: 2.9rem;
+  max-width: 100%;
+  white-space: normal;
+}
+.timing [data-timing-files] button.copy {
+  min-height: 2rem;
+}
+.timing #timing-note,
+.timing .timing-change {
+  color: var(--amber);
+}
+.timing-case {
+  margin: 1rem 0;
+  padding: clamp(0.9rem, 2vw, 1.4rem);
+  border: 1px solid var(--line-2);
+  border-radius: 1rem;
+  background: var(--raise);
+}
+.timing-case h4 {
+  font-size: 1rem;
+  font-weight: 550;
+}
+.timing-case dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.timing-case dt {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.timing-case dd {
+  margin: 0.2rem 0 0;
+  font: 550 clamp(1rem, 2.2vw, 1.45rem)/1.25 var(--mono);
+  color: var(--amber);
+}
+.timing-case [data-sign="gain"] {
+  color: var(--yes-ink);
+}
+.timing-case [data-sign="loss"] {
+  color: var(--no-ink);
+}
+.timing-case small {
+  font: 500 0.85rem/1.4 var(--sans);
+}
+.timing-case .raw {
+  margin-top: 1rem;
+}
+.timing-scroll {
+  max-height: 24rem;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+}
+.timing-scroll .numbers {
+  white-space: nowrap;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.timing-scroll th {
+  position: sticky;
+  background: var(--raise);
+}
+.timing-scroll thead th {
+  top: 0;
+  z-index: 1;
+}
+.timing-scroll th:first-child {
+  left: 0;
+  padding-left: 0.35rem;
+}
+.timing-scroll thead th:first-child {
+  z-index: 2;
+}
+.timing [data-timing-files] .code {
+  margin-bottom: 1rem;
 }
 .steps,
 .limits {

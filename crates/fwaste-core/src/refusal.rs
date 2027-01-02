@@ -46,6 +46,10 @@ pub enum RefCode {
     Ref126,
     /// λ per ton without a measured density (ADR-AIR-05's per-ton form; BD-027).
     Ref170,
+    /// A book or depletion average offered as a scarcity price (KA-WST-45).
+    Ref171,
+    /// The new delivery does not fit the remaining or period capacity.
+    Ref302,
     /// A point decision asked for while the λ interval flips it: the answer is `Indeterminate` plus the
     /// discriminating test (ADR-AIR-05; BD-027).
     Ref400,
@@ -55,6 +59,18 @@ pub enum RefCode {
     Ref185,
     /// Unprofiled special waste: a profile with no determination (§4.3; raised by the E124 card, BD-084a).
     Ref808,
+    /// An unload would finish after the gate closes (BD-239).
+    Ref815,
+    /// The body is full or the crew would miss its return window (BD-239).
+    Ref840,
+    /// A pickup would exceed the truck's legal payload (BD-239).
+    Ref841,
+    /// A stationary wait at or beyond either support boundary (INV-XFER-1).
+    Ref152,
+    /// Long-haul terms or a graded assumption are missing.
+    Ref154,
+    /// A transfer intake would exceed the remaining daily limit (INV-XFER-2).
+    Ref845,
     /// tons ↔ yd³ via a density with no named state.
     Ref141,
     /// Transfer price used as a decision input.
@@ -113,6 +129,8 @@ pub enum RefCode {
     Ref541,
     /// An `Estimated` value used where the consumer's ceiling requires a `Known` one (BD-013).
     Ref201,
+    /// Unstated uncertainty, including missing justified bounds after a monitor breach (ADR-FCST-03).
+    Ref202,
     /// A claim without an evidence class or basis (INV-P2, INV-CLAIM-1; BD-013).
     Ref210,
     /// Statistical or structural set members intersected without a jointly valid basis or a named fusion rule (ADR-CLAIM-05; BD-013).
@@ -180,7 +198,7 @@ pub enum RefCode {
 }
 
 impl RefCode {
-    pub const ALL: [RefCode; 81] = [
+    pub const ALL: [RefCode; 90] = [
         RefCode::Ref100,
         RefCode::Ref101,
         RefCode::Ref103,
@@ -195,11 +213,19 @@ impl RefCode {
         RefCode::Ref124,
         RefCode::Ref126,
         RefCode::Ref170,
+        RefCode::Ref171,
+        RefCode::Ref302,
         RefCode::Ref400,
         RefCode::Ref122,
         RefCode::Ref174,
         RefCode::Ref185,
         RefCode::Ref808,
+        RefCode::Ref815,
+        RefCode::Ref840,
+        RefCode::Ref841,
+        RefCode::Ref152,
+        RefCode::Ref154,
+        RefCode::Ref845,
         RefCode::Ref141,
         RefCode::Ref173,
         RefCode::Ref179,
@@ -228,6 +254,7 @@ impl RefCode {
         RefCode::Ref540,
         RefCode::Ref541,
         RefCode::Ref201,
+        RefCode::Ref202,
         RefCode::Ref210,
         RefCode::Ref213,
         RefCode::Ref214,
@@ -295,8 +322,16 @@ impl RefCode {
             RefCode::Ref174 => 174,
             RefCode::Ref185 => 185,
             RefCode::Ref808 => 808,
+            RefCode::Ref815 => 815,
+            RefCode::Ref840 => 840,
+            RefCode::Ref841 => 841,
+            RefCode::Ref152 => 152,
+            RefCode::Ref154 => 154,
+            RefCode::Ref845 => 845,
             RefCode::Ref126 => 126,
             RefCode::Ref170 => 170,
+            RefCode::Ref171 => 171,
+            RefCode::Ref302 => 302,
             RefCode::Ref400 => 400,
             RefCode::Ref141 => 141,
             RefCode::Ref173 => 173,
@@ -326,6 +361,7 @@ impl RefCode {
             RefCode::Ref540 => 540,
             RefCode::Ref541 => 541,
             RefCode::Ref201 => 201,
+            RefCode::Ref202 => 202,
             RefCode::Ref210 => 210,
             RefCode::Ref213 => 213,
             RefCode::Ref214 => 214,
@@ -386,8 +422,16 @@ impl RefCode {
             RefCode::Ref174 => "FWASTE-REF-174",
             RefCode::Ref185 => "FWASTE-REF-185",
             RefCode::Ref808 => "FWASTE-REF-808",
+            RefCode::Ref815 => "FWASTE-REF-815",
+            RefCode::Ref840 => "FWASTE-REF-840",
+            RefCode::Ref841 => "FWASTE-REF-841",
+            RefCode::Ref152 => "FWASTE-REF-152",
+            RefCode::Ref154 => "FWASTE-REF-154",
+            RefCode::Ref845 => "FWASTE-REF-845",
             RefCode::Ref126 => "FWASTE-REF-126",
             RefCode::Ref170 => "FWASTE-REF-170",
+            RefCode::Ref171 => "FWASTE-REF-171",
+            RefCode::Ref302 => "FWASTE-REF-302",
             RefCode::Ref400 => "FWASTE-REF-400",
             RefCode::Ref141 => "FWASTE-REF-141",
             RefCode::Ref173 => "FWASTE-REF-173",
@@ -417,6 +461,7 @@ impl RefCode {
             RefCode::Ref540 => "FWASTE-REF-540",
             RefCode::Ref541 => "FWASTE-REF-541",
             RefCode::Ref201 => "FWASTE-REF-201",
+            RefCode::Ref202 => "FWASTE-REF-202",
             RefCode::Ref210 => "FWASTE-REF-210",
             RefCode::Ref213 => "FWASTE-REF-213",
             RefCode::Ref214 => "FWASTE-REF-214",
@@ -458,9 +503,9 @@ impl RefCode {
     /// codes keep hand-written human steps that spell out the registry's terse text (a test holds them to it).
     pub fn next(self) -> NextAction {
         match self {
-            RefCode::Ref100 => {
-                NextAction::human("name the basis: st or t for mass, HHV or LHV for energy")
-            }
+            RefCode::Ref100 => NextAction::human(
+                "Name the basis, st or t for mass, HHV or LHV for energy. For kt, confirm the basis and multiply the quantity by 1000 before entering st or t.",
+            ),
             RefCode::Ref101 => {
                 NextAction::human("restate the volume with its VolumeState, or use mass")
             }
@@ -523,6 +568,7 @@ impl RefCode {
             | RefCode::Ref541
             // The claim codes (BD-013).
             | RefCode::Ref201
+            | RefCode::Ref202
             | RefCode::Ref210
             | RefCode::Ref213
             | RefCode::Ref214
@@ -545,12 +591,20 @@ impl RefCode {
             // The thin trace's airspace codes (BD-027), owned by the M1 airspace beads (BD-083, BD-083b).
             | RefCode::Ref124
             | RefCode::Ref170
+            | RefCode::Ref171
+            | RefCode::Ref302
             | RefCode::Ref400
             // The E124 card's codes (BD-084a): 185 is its own; 122, 174 and 808 are raised at its boundary.
             | RefCode::Ref122
             | RefCode::Ref174
             | RefCode::Ref185
             | RefCode::Ref808
+            | RefCode::Ref815
+            | RefCode::Ref840
+            | RefCode::Ref841
+            | RefCode::Ref152
+            | RefCode::Ref154
+            | RefCode::Ref845
             // WP-06 stream, custody, transformation, composition, and profile codes (BD-060..BD-064).
             | RefCode::Ref105
             | RefCode::Ref108

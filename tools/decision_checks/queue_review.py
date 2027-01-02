@@ -14,7 +14,7 @@ from ghgrp import Refusal, verified
 from site_index import write_new
 
 
-def lifetime_measurement(profile, quote, task_id, error_years, *, queue=None, scenario=None):
+def lifetime_measurement(profile, quote, task_id, error_years, *, queue=None, scenario=None, cut=None):
     """Price one prospective observation from the same profile and checked simulation quote."""
     if (
         type(error_years) is not int
@@ -31,6 +31,9 @@ def lifetime_measurement(profile, quote, task_id, error_years, *, queue=None, sc
     as_of = e124.document(quote)["as_of"]
     if as_of[:10] > audit.MIRROR_DATE:
         raise e124.QuoteMismatch("quote postdates the mirror simulation cut")
+    if cut is not None and as_of > cut:
+        raise Refusal(253, 5, "the lifetime quote was not yet available at this cut",
+                      f"Supply an earlier quote or use --as-of {as_of} or later.")
     observation = table["bounded_error"][str(error_years)]
     lo, hi = observation["reduction_cents"]
     result = {
@@ -277,7 +280,7 @@ def marginal_reach(detail):
     return result
 
 
-def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=None, milliseconds=100):
+def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=None, milliseconds=100, proposed=()):
     """The queue is already verified. A failed search withdraws the entire optional choice."""
     raw = verified(texas.SOURCE, texas.DIGEST, 2 << 20)
     joined = {}
@@ -309,6 +312,8 @@ def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=No
         "cost_basis": "equal_units",
         "linked_tasks": links(ranked, {"site:ghgrp-" + k for k in mandatory}),
     }
+    if proposed:
+        view["request"]["compare_sites"] = sorted(proposed)
     if costs is not None:
         amounts = audit.parse(costs)
         if len(costs) > reader.REPORT_LIMIT or not isinstance(amounts, dict):
@@ -342,7 +347,8 @@ def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=No
                 + b"\n"
             )
         checked = reader.verify(
-            saved, raw, texas.DIGEST, reviews=reviews, stress_pct=stress_pct, method=method, seconds=seconds
+            saved, raw, texas.DIGEST, reviews=reviews, stress_pct=stress_pct, method=method,
+            seconds=seconds, proposed=proposed
         )
     except TimeoutError as exc:
         view.setdefault("unavailable", str(exc))
@@ -357,6 +363,8 @@ def annotate(sites, ranked, *, reviews, stress_pct, method, costs=None, saved=No
     detail = checked.pop("review")
     reader.require(detail.pop("sites"), joined, "Texas site details")
     detail["new_pairs_by_site"] = marginal_reach(detail)
+    if proposed:
+        detail["proposal"]["linked_tasks"] = links(ranked, {"site:ghgrp-" + k for k in [*mandatory, *proposed]})
     keys = mandatory + detail["selected"]
     view.update(
         checked,

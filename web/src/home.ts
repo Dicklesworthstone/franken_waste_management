@@ -25,7 +25,7 @@ import {
   type Side,
 } from "./art";
 import { balance, LIFE, verdict } from "./balance";
-import { density, densityBars } from "./density";
+import { cellBars, density, densityBars, takeaway } from "./density";
 import type { Engine } from "./engine";
 import { attempt, HONEST, STEPS } from "./evidence";
 import { areas, counts as n, EXITS, refusals, verbs } from "./facts";
@@ -35,6 +35,8 @@ import { escape } from "./html";
 import { repo } from "./layout";
 import { big, E124, mid, profile, usd } from "./model";
 import { APRIL_1, APRIL_2, balance as reconcile, FLAGS, month } from "./month";
+import { knobs, morning, stopView } from "./paid-stop";
+import { controls as stationControls, station, transferInput, transferView } from "./transfer";
 import { chapterClose, chapterOpen, figure, icon, range, read, section, seg, title, toggle, type Chapter, type Refs, type Tile } from "./parts";
 import { entries, groups, words } from "./plan";
 import { edges, priceMap, sweepPack } from "./pricemap";
@@ -223,6 +225,7 @@ function ask(no: number, yes: number, ref: Refs) {
 
 /* ---------- Space, under the twin ---------- */
 function room(ref: Refs) {
+  const readings = density(0.65, 120, 90);
   const near = worth(32, 7, 5);
   const far = worth(32, 7, 40);
   return `${section({
@@ -234,12 +237,19 @@ function room(ref: Refs) {
   ref,
   body: figure({
     name: "density",
-    live: `<p class="finding" data-takeaway>Same site, same trash: closing day moves by <b>21 months</b>.</p>`,
-    todo: "Move the soil and the settlement. The tonnage stays the same.",
+    live: `<p class="finding" data-takeaway>${takeaway(readings)}</p>`,
+    todo: "Change the cover or settlement, then check whether the next cell opens in time.",
     kind: "example",
-    how: "KA-WST-05, one of the project’s fixed worked examples: 500,000 short tons a year going into 10 million cubic yards of room.",
+    how: "KA-WST-05 and 06 assume 500,000 short tons each year. Divide the room by the annual volume under each definition. The whole site has 10 million yd³ left. The built cell has 600,000 yd³. Compare the time to fill that cell with the build time, using unrounded volumes and no safety buffer. Small margins use hours on a 365-day year. These comparisons grant no permission to take waste.",
     ref,
-    body: `<div class="controls">${range("rho", "Compacted waste", 0.5, 0.9, 0.01, 0.65, "0.65 tons/yd³")}${range("cover", "Cover soil", 0, 300, 10, 120, "120,000 yd³")}${range("settle", "Settlement", 0, 200, 10, 90, "90,000 yd³")}</div><div data-bars>${densityBars(density(0.65, 120, 90))}</div>`,
+    body: `<fieldset disabled class="controls" aria-label="Annual placements and settlement">${range("rho", "Compacted waste", 0.5, 0.9, 0.01, 0.65, "0.65 tons/yd³")}${range("cover", "Cover soil", 0, 300, 10, 120, "120,000 yd³")}${range("settle", "Settlement", 0, 200, 10, 90, "90,000 yd³")}</fieldset>
+<div data-bars>${densityBars(readings)}</div>
+<div class="cell-timing">
+<div class="cell-head"><div><h4>Will the next cell open in time?</h4>
+<p>The current cell has 600,000 yd³ left. Each bar ends when it fills. The white mark shows when construction finishes.</p></div>
+<fieldset disabled aria-label="Next cell">${range("lead", "Build time", 4, 16, 0.01, 9, "9.00 months")}</fieldset></div>
+<div data-window>${cellBars(readings, 9)}</div>
+</div>`,
   }),
 })}
 ${section({
@@ -282,7 +292,7 @@ function offer(engine: Engine) {
 <div class="wrap hero-copy" id="quote"><p class="kick"><span class="joint on" aria-hidden="true"></span><span class="num">${c.number}</span>${escape(c.label)}</p>
 <h2 class="d2" id="quote-title">${title(c.title)}</h2>
 <p class="lede">${escape(c.thesis)}</p>
-<div class="cta"><a class="btn go" href="/quote/">Open the calculator${icon("right")}</a><a class="sharer" href="${c.share}" data-share>${icon("link")}<span>Share this chapter</span></a></div></div>
+<div class="cta"><a class="btn go" href="/quote/" data-open>Open the calculator${icon("right")}</a><a class="sharer" href="${c.share}" data-share>${icon("link")}<span>Share this offer</span></a></div></div>
 <div class="wrap console-wrap"><div class="console" data-tone="${a.tone}">
 <div class="console-deal"><p class="micro">The offer</p><p class="deal"><b>500,000 tons</b> over five years</p></div>
 <div class="console-dials"><div class="hero-price"><p class="dial-head"><b>Gate price</b><output data-price>${usd(45)}/ton</output></p><div data-dial>${dial(E124, e.result!)}</div></div>
@@ -385,10 +395,79 @@ const WRONG: [name: string, art: string, text: string, id: string][] = [
     "44",
   ],
 ];
-function moneyChapter(ref: Refs) {
+function paidStop(engine: Engine, ref: Refs) {
+  const view = stopView(morning, engine.paidStop(morning));
+  const controls = knobs.map(([id, label, min, max, show]) =>
+    range(id, label, min, max, 1, morning[id], show(morning[id])),
+  );
+  return section({
+    id: "paid-stop",
+    eyebrow: "The last pickup",
+    title: "Two pounds can *cost a trip*.",
+    kicker: "A second customer at the same address offers $38 to lift 300 lb. Can the truck fit both pickups and still unload on time?",
+    more: ["The two-account day", "§57.65"],
+    ref,
+    body: figure({
+      name: "paid-stop",
+      kind: "engine",
+      live: `<p class="finding" data-stop-result role="status">${view.headline}</p>`,
+      todo: "Move the original pickup one step right, then close the gate a minute earlier.",
+      body: `<fieldset disabled class="controls" aria-label="Two pickups at one address">${controls.slice(0, 3).join("")}</fieldset>
+<div class="stop-settings"><details><summary>Travel, opening time, crew and body</summary>
+<fieldset disabled class="controls" aria-label="Truck and hours">${controls.slice(3).join("")}</fieldset></details>
+<button type="button" data-stop-reset disabled>Reset day</button></div>
+<div data-stop-detail>${view.detail}</div>
+<div data-stop-timeline>${view.timeline}</div>
+<ul class="stop-key"><li class="stop-drive">Driving</li><li class="stop-service">Pickup</li><li class="stop-wait">Waiting</li><li class="stop-tip">Unloading</li></ul>
+<details class="stop-all"><summary>See all five schedules</summary><ul data-stop-all>${view.all}</ul></details>`,
+      how: "This synthetic day starts empty at 08:00. The regular stop takes 15 minutes, the extra lift five. A second dump adds 20 minutes each way and five to unload. The truck holds up to 9 short tons (st) at 0.30 st/yd³, subject to body space. The cell takes 0.50 st/yd³. Compare both pickup orders with and without an intervening dump. Charge $60/st and $110 per extra paid hour. A tie keeps the original route. All money is compared before rounding. The calculation grants no permission to dispatch or bill.",
+      ref,
+    }),
+  });
+}
+
+function transfer(engine: Engine, ref: Refs) {
+  const initial = transferInput(station, 60);
+  const view = transferView(station, 60, engine.transfer(initial));
+  const sliders = stationControls.map(([key, name, min, max, format]) =>
+    range(key, name, min, max, 1, station[key], format(station[key])),
+  );
+  return section({
+    id: "transfer",
+    eyebrow: "The transfer station",
+    title: "Would you take the *shorter trip*?",
+    kicker: "Twenty trucks arrive between eight and nine. One bay can empty forty in an hour. Send all twenty at 08:59 and a line forms anyway.",
+    more: ["Transfer and long haul", "§20"],
+    ref,
+    body: figure({
+      name: "transfer",
+      kind: "engine",
+      live: `<p class="finding" data-trip-result role="status">${view.headline}</p>`,
+      todo: "Spread arrivals over the full hour. Then take four tons off the trailer.",
+      body: `<fieldset disabled class="controls" aria-label="Trips to the station">${sliders.slice(0, 3).join("")}</fieldset>
+<div data-trip-chart>${view.chart}</div>
+<fieldset disabled class="trip-split"><legend>Group arrivals for the average</legend>
+${seg("count", "Time per group", [["60", "One hour"], ["5", "Five minutes"]], "60")}</fieldset>
+<div data-trip-prices>${view.body}</div>
+<div class="stop-settings"><details><summary>Bays and remaining intake</summary>
+<fieldset disabled class="controls" aria-label="Station capacity">${sliders.slice(3).join("")}</fieldset></details>
+<button type="button" data-trip-reset disabled>Reset station</button>
+<button type="button" data-trip-save disabled>Save inputs and answer</button></div>
+<details class="stop-all trip-replay"><summary>Replay the 20 truck times offline</summary>
+<p>Save <b>transfer.json</b> and run this from the project folder. Use the path to your saved file.</p>
+<div class="code"><button type="button" class="copy" aria-label="Copy the truck replay command">Copy</button><pre tabindex="0"><code>python3 -I -B tools/decision_checks/check.py transfer --report transfer.json</code></pre></div>
+<p>See when each truck starts and finishes, in seconds after 08:00. Compare the same arrivals with one, two or three bays, then try a truck every three minutes. If the load exceeds remaining intake, the replay stops.</p></details>`,
+      note: "All costs are per short ton (st). The bars show trucks per five minutes. Grouped counts spread each batch evenly. Truck times keep the actual order, with 90 seconds per unload at the first open bay.",
+      how: "This example prices one 10-ton truck at $115 an hour. Direct haul pays $55 a ton at the gate. Transfer takes 20 minutes plus the average wait, $8 a ton for handling and $38 at the destination. A trailer costs $145 an hour for two hours with no minimum. The break-even trip is the direct round trip that costs the same. Compare before rounding. The intake limit applies after other loads. The example assumes clear floors and available trailers. Less truck time only frees cash if it cuts paid hours or removes a truck or route.",
+      ref,
+    }),
+  });
+}
+
+function moneyChapter(engine: Engine, ref: Refs) {
   const tiles: Tile[] = [
     { to: "levers", label: "Top of the list", value: "$1.2M", text: "a year from pricing by which customers might leave" },
-    { to: "levers", label: "Ranked", value: `${LEVERS.length} levers`, text: "from pricing and routes to gas, water and scrap" },
+    { to: "paid-stop", label: "Last pickup", value: "2 lb", text: "can turn a gain into a loss on a $38 lift" },
     { to: "wrong", label: "Sounds wrong", value: `${WRONG.length} results`, text: "worked out in full, with their inputs" },
   ];
   const axis = [0, 0.5, 1, 1.5, 2].map((v) => `<i style="left:${((v / LEVER_TOP) * 100).toFixed(2)}%">${v ? `$${v}M` : "$0"}</i>`).join("");
@@ -410,6 +489,8 @@ ${section({
     body: `<div class="sides" role="group" aria-label="Side of the business">${(Object.keys(SIDES) as Side[]).map((s) => `<button type="button" class="tag ${s}" data-side-pick="${s}" aria-pressed="false"><i></i>${escape(SIDES[s])}</button>`).join("")}</div><ol class="levers some">${LEVERS.map((l) => leverRow(l, ref)).join("")}</ol><button type="button" class="btn sm lv-more" data-more>Show all ${LEVERS.length}</button><p class="lv-axis" aria-hidden="true"><span>${axis}</span></p>`,
   }),
 })}
+${paidStop(engine, ref)}
+${transfer(engine, ref)}
 ${section({
   id: "wrong",
   eyebrow: "Sounds wrong",
@@ -673,7 +754,7 @@ export async function home(engine: Engine, ref: Refs, book: string, lane?: Run) 
     twin(chapter("gas"), gasStage(engine, chapter("gas"))),
     twin(chapter("lidar"), flownStage(engine, chapter("lidar"))),
     quote(engine, ref),
-    moneyChapter(ref),
+    moneyChapter(engine, ref),
     tickets(engine, ref),
     refusalChapter(engine, ref, book),
     await evidence(engine, ref),

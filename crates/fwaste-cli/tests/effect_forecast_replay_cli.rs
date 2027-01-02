@@ -7,8 +7,14 @@
 //! Every invocation verifies `FMT-ENV-1`, `envelope_schema()`, `GATE-CLAIM-01` (`claimcheck`), and emits a
 //! canonical `ADR-VER-04` line validated by `fwaste_verify::e2e::check_steps`.
 
+#[path = "cli/calibration.rs"]
+mod calibration;
+#[path = "support/capture.rs"]
+mod capture;
 #[path = "support/cli_step.rs"]
 mod cli_step;
+#[path = "cli/monitored.rs"]
+mod monitored;
 
 use fwaste_core::time::{Date, TimeInterval, TxTime};
 use fwaste_ledger::journal::{Intent, Writer};
@@ -192,6 +198,12 @@ fn effect_status_and_replay_diff_end_to_end() {
     assert_eq!(v["result"]["status"], "committed");
     assert_eq!(v["result"]["committed"], true);
     assert_eq!(v["result"]["seq"], r1.seq);
+    assert_eq!(v["result"]["root"], r1.root.0.to_string());
+    let row = &v["result"]["record"];
+    assert_eq!(row["seq"], r1.seq);
+    assert_eq!(row["occurrence"], occ1.hex());
+    assert_eq!(row["payload_digest"], r1.key.payload.0.to_string());
+    assert_eq!(row["tx_time"], t1.to_rfc3339().unwrap());
     assert_eq!(env.receipts, vec![format!("cas:{key1_s}")]);
 
     // 2. effect status on uncommitted key -> exit 0, not_committed
@@ -211,6 +223,8 @@ fn effect_status_and_replay_diff_end_to_end() {
     assert_eq!(exit, 0);
     assert_eq!(v["result"]["status"], "not_committed");
     assert_eq!(v["result"]["committed"], false);
+    assert!(v["result"]["record"].is_null());
+    assert!(v["result"]["root"].is_null());
     assert!(env.receipts.is_empty());
 
     // 3. effect status with same occurrence but changed payload -> FWASTE-REF-532 (exit 6)
@@ -1022,6 +1036,13 @@ fn forecast_paired_readers_use_the_same_observations() {
         let obs = row["comparison"]["observations"].as_array().unwrap();
         assert_eq!(obs.len(), values.iter().filter(|r| r.0 == "test").count());
         assert!(obs.iter().all(|o| o["excluded"] == json!(reason)));
+        for o in obs {
+            assert_eq!(o["subject"], "test-only");
+            assert_eq!(o["horizon_start"], "2027-02-01");
+            assert_eq!(o["horizon_end"], "2027-03-01");
+            assert_eq!(o["publication_by"], "2027-05-01");
+            assert_eq!(o["cut"], format!("sha256:{}", "0".repeat(64)));
+        }
         let status = &m["result"]["status"];
         assert_eq!(
             m["result"]["claim_policy"],
@@ -1036,7 +1057,17 @@ fn forecast_paired_readers_use_the_same_observations() {
             assert_eq!(status, &json!({"state":"insufficient","pairs":0}));
             assert_eq!(row["mean_excess_over_baseline"], Value::Null);
             assert!(obs.iter().all(|o| o["excess"].is_null()));
+            assert!(obs.iter().all(|o| o["paired_loss"].is_null()));
         } else {
+            assert_eq!(
+                obs[0]["paired_loss"],
+                json!({
+                    "published":published,
+                    "outcome":{"kind":"value","value":"100"},
+                    "model":{"num":if name == "match" {"10"} else {"0"}, "den":"1"},
+                    "baseline":{"num":"0","den":"1"}
+                })
+            );
             let mean = if name == "match" {
                 "10.000000000000000000"
             } else {

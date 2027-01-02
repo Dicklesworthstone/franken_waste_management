@@ -115,7 +115,9 @@ def prepare(work, name, result):
         save(work / "bad-cover.json", json.dumps(forged).encode())
     if name == "quote":
         wrong = load(work / "quote.json")
-        wrong["result"]["robust_accept_price_per_st"] = "61.77"
+        # The bad-price step challenges the strictly profitable counter.
+        # Break-even happens to be the same cent for this particular quote.
+        wrong["result"]["first_profitable_price_per_st"] = "61.77"
         save(work / "bad-quote.json", json.dumps(wrong).encode())
         draft = load(SCENARIO)
         for row in draft["other_tasks"]:
@@ -158,7 +160,9 @@ def expected_step(bead, run_id, name, args, code, raw):
             not refusals
             and len(actions) == 2
             and reply["result"]["verdict"] == "indeterminate"
-            and reply["result"]["robust_accept_price_per_st"] == "61.78",
+            and reply["result"]["robust_accept_price_per_st"] == "61.78"
+            and reply["result"]["first_profitable_price_per_st"] == "61.78"
+            and reply["result"]["never_accept_at_or_below_per_st"] == "30.21",
             "wrong simulation quote",
         )
     else:
@@ -242,6 +246,10 @@ def check_queue(work):
         "lost raw-score ties",
     )
     e124 = result("measurement")
+    price_challenge = load(work / "quote.json")
+    price_challenge["result"]["first_profitable_price_per_st"] = "61.77"
+    require(raw("bad-quote.json") == json.dumps(price_challenge).encode(),
+            "the changed counter must differ from the original only at the profitable price")
     value = rows[4]["item"]["task"]["value"]
     require(
         not (work / "wrong").exists()

@@ -82,6 +82,57 @@ def recount(index, state=None):
         reporters=dict(total=len(known), without_a_listing=sum(k not in claims for k in known)), distance=spread)
 
 
+def reported_mass(index, rows, state):
+    """Sum the annual filings once. An unresolved reporter can match one listing or none."""
+    selected = {key: v for key, v in index["hh"].items() if state is None or v["place"]["state"] == state}
+    pending = {}
+    linked = set()
+    for edge, (_, reasons, _) in rows.items():
+        key = edge.split("/hh:")[1]
+        if key in selected:
+            linked.add(key)
+            if reasons:
+                pending.setdefault(key, []).append(edge)
+    filed = {k: Decimal(v["annual_t"]) for k, v in selected.items() if v["annual_t"] is not None}
+    missing = sorted("hh:" + k for k in selected.keys() - filed.keys())
+
+    def tons(value):
+        if value is None:
+            return None
+        places = -value.as_tuple().exponent
+        return dict(amount=format(value, "f"), quantum=format(Decimal(1).scaleb(-places), "f"),
+                    unit="t", basis="as_disposed")
+
+    bounds, total, held, unmatched = None, None, None, None
+    if filed:
+        scale = min(x.as_tuple().exponent for x in filed.values())
+        zero = Decimal(0).scaleb(scale)
+        everything = sum(filed.values(), zero)
+        outside = sum((filed[k] for k in filed.keys() - linked), zero)
+        disputed = sum((filed[k] for k in filed.keys() & pending.keys()), zero)
+        assert 0 <= outside + disputed <= everything
+        total, held, unmatched = map(tons, (everything, disputed, outside))
+        bounds = dict(lo=tons(everything - outside - disputed), hi=tons(everything - outside))
+    return dict(
+        basis=dict(mass="as_disposed", year="RY2023", geography="reporter_state",
+                   assignment="at_most_one_listing_per_reporter"),
+        evidence=dict(**{"class": "derived"}, hh_release=index["hh_sha256"], lmop_release=index["lmop_sha256"]),
+        knowledge=dict(availability="incomplete" if missing or not filed else "reported_inputs",
+                       freshness="historical", consistency="needs_review" if pending else "no_link_conflict",
+                       visibility="internal_t1_lane", estimation="conditional"),
+        with_annual=len(filed), missing_annual=missing, reported=total, without_listing=unmatched,
+        awaiting_review=held, linked=bounds,
+        pending=[dict(reporter="hh:" + k, annual_2023=tons(filed.get(k)), edges=sorted(pending[k]))
+                 for k in sorted(pending)])
+
+
+def check_mass(index, rows, state, got):
+    expected = reported_mass(index, rows, state)
+    # bool is an int in Python. Compare JSON to keep counts and flags distinct.
+    if json.dumps(got, sort_keys=True) != json.dumps(expected, sort_keys=True):
+        raise ValueError(f"wrong annual disposal by reporter for {state or 'all'}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default="fwaste")
@@ -111,6 +162,7 @@ def main():
         got = run(f"stats-{state or 'all'}", ["stats", *(["--state", state] if state else [])])["link_stats"]
         for field, value in want.items():
             assert got[field] == value, (state, field, got[field], value)
+        check_mass(index, rows, state, got.get("annual_disposal"))
         alone = sum(single for _, _, single in rows.values())
         assert (got["links"]["total"], got["links"]["one_to_one"]) == (len(rows), alone)
         review = {r["edge"]: r for r in got["needs_review"]}

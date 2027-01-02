@@ -120,6 +120,11 @@ class Measurements(unittest.TestCase):
         self.assertEqual(reading["sign"], "positive")
         self.assertEqual(reading["minimax_regret_cents"], [0, 0])
         self.assertEqual(reading["selected_for_budgets"], [2])
+        self.assertEqual(reading["last_strictly_negative_price_cents_per_st"], 4283)
+        self.assertEqual(reading["first_nonnegative_price_cents_per_st"], 4284)
+        self.assertEqual(reading["first_strictly_positive_price_cents_per_st"], 4284)
+        self.assertFalse(reading["tie_possible_at_first_nonnegative_price"])
+        self.assertEqual(result["first_strictly_positive_price_cents_per_st"], 6178)
 
     def test_shift_preserves_disjoint_lifetimes_and_open_density_boundary(self):
         profile = changed(auf_st_per_cy={"lo": "0.35", "hi": "0.45"})
@@ -139,6 +144,21 @@ class Measurements(unittest.TestCase):
         self.assertEqual(cell["sign"], "unresolved")
         self.assertEqual(cell["accept_regret_cents"], [floor(-min(net)), ceil(-min(net))])
         self.assertEqual(cell["reject_regret_cents"], [floor(max(net)), ceil(max(net))])
+        # Reprice the actual joint corners. There is no 11-year, 0.35 st/cy case.
+        tons = 100_000 * sum(discount**t for t in range(1, 6))
+
+        def at(cents):
+            return [amount + (cents - 4500) * tons for amount in net]
+
+        loss = cell["last_strictly_negative_price_cents_per_st"]
+        even = cell["first_nonnegative_price_cents_per_st"]
+        profitable = cell["first_strictly_positive_price_cents_per_st"]
+        self.assertLess(max(at(loss)), 0)
+        self.assertGreaterEqual(max(at(loss + 1)), 0)
+        self.assertLess(min(at(even - 1)), 0)
+        self.assertGreaterEqual(min(at(even)), 0)
+        self.assertLessEqual(min(at(profitable - 1)), 0)
+        self.assertGreater(min(at(profitable)), 0)
 
     def test_conflicting_readings_do_not_disclose_a_spurious_result(self):
         raw = SCENARIO.read_bytes()
@@ -163,6 +183,32 @@ class Measurements(unittest.TestCase):
             self.assertEqual(cell["infimum_attained"], attained)
             self.assertIn(0, cell["net_pv_cents"])
             self.assertEqual(cell["minimax_regret_cents"], [0, 0])
+        # At $85 every state above 0.40 earns something, but there is no
+        # strictly positive lower bound on earnings until $85.01.
+        upper = review.verify(profile, raw, report, observed=["audit=1"])["measurement_review"]["conditional"]
+        self.assertEqual(upper["first_nonnegative_price_cents_per_st"], 8500)
+        self.assertEqual(upper["first_strictly_positive_price_cents_per_st"], 8501)
+        self.assertFalse(upper["tie_possible_at_first_nonnegative_price"])
+        self.assertEqual(upper["last_strictly_negative_price_cents_per_st"], 7611)
+
+    def test_single_cent_and_subcent_break_even_prices_survive_outward_rounding(self):
+        # The three costs straddle a one-cent break-even price. At the
+        # offered cent their displayed net intervals all contain zero.
+        for cost, even, profit, last, tie in (
+                ("0.003999999999999999", 1, 1, None, False),
+                ("0.004", 1, 2, None, True),
+                ("0.004000000000000001", 2, 2, 1, False)):
+            profile = changed(price_per_st="0.01", variable_cost_per_st="0", rate="0",
+                              displaced_contribution_per_cy=cost)
+            raw = encode(scenario(profile))
+            report = saved(profile, raw)
+            result = review.verify(profile, raw, report, observed=["scale=0", "survey=9"])
+            cell = result["measurement_review"]["conditional"]
+            self.assertIn(0, cell["net_pv_cents"])
+            self.assertEqual(cell["first_nonnegative_price_cents_per_st"], even)
+            self.assertEqual(cell["first_strictly_positive_price_cents_per_st"], profit)
+            self.assertEqual(cell["last_strictly_negative_price_cents_per_st"], last)
+            self.assertIs(cell["tie_possible_at_first_nonnegative_price"], tie)
 
     def test_identical_surveys_share_a_bias_and_never_create_a_second_fact(self):
         spec = scenario()
@@ -260,6 +306,8 @@ class Command(unittest.TestCase):
         self.assertEqual(detail["report_sha256"], sha256(report).hexdigest())
         self.assertEqual(detail["budgets"], first["result"]["measurements"]["budgets"])
         self.assertEqual(detail["conditional"]["ranges"][0]["life_years"], [14, 14])
+        self.assertEqual(detail["conditional"]["first_strictly_positive_price_cents_per_st"], 4284)
+        self.assertEqual(checked["result"]["first_strictly_positive_price_cents_per_st"], 6178)
         self.assertEqual(checked["result"]["worst_cents"], first["result"]["worst_cents"])
         _, conflict = self.run_check(4, *replay, "--observed", "scale=9", data=report)
         self.assertEqual(conflict["refusals"][0]["code"], "FWASTE-REF-904")
@@ -273,6 +321,7 @@ class Command(unittest.TestCase):
         _, late = self.run_check(8, *words, "--measurement-ms", "0", data=report)
         self.assertEqual(late["refusals"][0]["code"], "FWASTE-REF-531")
         self.assertNotIn("budgets", late["result"]["measurement_review"])
+        self.assertNotIn("conditional", late["result"]["measurement_review"])
         self.assertTrue(late["next_actions"])
         _, wrong = self.run_check(8, *words, "--expected-sha256", "0"*64, data=report)
         self.assertEqual(wrong["refusals"][0]["code"], "FWASTE-REF-530")

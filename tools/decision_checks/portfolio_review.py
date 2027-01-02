@@ -5,6 +5,7 @@ reports, loss table and budget winners without the forward search or its ranks.
 """
 import json
 import re
+from fractions import Fraction
 from hashlib import sha256
 from itertools import combinations, pairwise
 from math import isfinite, lcm
@@ -126,21 +127,31 @@ def bounds(x, scale):
     return [x // scale, -(-x // scale)]
 
 
-def conditional(readings, ranges, net, attained, scale):
+def conditional(readings, ranges, net, attained, scale, q, pv_tons):
     lo, hi = net
     accept, reject = max(0, -lo), max(0, hi)
+    # Repricing shifts every feasible payoff by the same discounted tonnage.
+    # The joint endpoints already include the correlation between year and
+    # AUF. Combining the shortest year with the lowest AUF can invent a state.
+    prices = e124.price_bounds(q, Fraction(lo, scale * 100), pv_tons)
+    best = e124.price_bounds(q, Fraction(hi, scale * 100), pv_tons)
+    last_loss = best["first_nonnegative_price_cents_per_st"] - 1
     # At an open AUF cut every feasible net can be positive even though
     # the infimum is zero. The supremum always has a feasible endpoint.
     positive = lo > 0 or (lo == 0 and not attained)
+    tie_possible = attained and (prices["first_nonnegative_price_cents_per_st"] !=
+                                 prices["first_strictly_positive_price_cents_per_st"])
     return {"readings": readings, "states": sum(r["states"] for r in ranges), "ranges": ranges,
             "net_pv_cents": [lo // scale, -(-hi // scale)], "infimum_attained": attained,
+            **prices, "last_strictly_negative_price_cents_per_st": last_loss if last_loss > 0 else None,
+            "tie_possible_at_first_nonnegative_price": tie_possible,
             "accept_regret_cents": bounds(accept, scale),
             "reject_regret_cents": bounds(reject, scale),
             "minimax_regret_cents": bounds(min(accept, reject), scale),
             "sign": "positive" if positive else "negative" if hi < 0 else "unresolved"}
 
 
-def reports(names, spec, lives, amounts, scale, endpoints, readings, limit, deadline):
+def reports(names, spec, lives, amounts, endpoints, readings, limit, deadline):
     instruments = [spec.models[n] for n in names]
     target = tuple(readings[n] for n in names) if readings and readings.keys() == set(names) else None
     cells, ranges, closed_minimum = {}, [], None
@@ -167,10 +178,10 @@ def reports(names, spec, lives, amounts, scale, endpoints, readings, limit, dead
         return cells, None
     if target not in cells:
         return cells, Conflict(readings, [dict(zip(names, key, strict=True)) for key in sorted(cells)])
-    return cells, conditional(readings, ranges, cells[target], closed_minimum == cells[target][0], scale)
+    return cells, (ranges, cells[target], closed_minimum == cells[target][0])
 
 
-def comparison(q, lives, auf, spec, endpoints, readings, deadline):
+def comparison(q, lives, auf, spec, endpoints, readings, deadline, pv_tons):
     densities = [auf[0], spec.boundary, auf[1]] if spec.boundary is not None else list(auf)
     states = len(lives) * (2*spec.radius+1) * (len(densities)-1)
     if states > 1024:
@@ -181,7 +192,7 @@ def comparison(q, lives, auf, spec, endpoints, readings, deadline):
     rows, score, used, detail = [], [], 0, None
     for size in range(3):
         for names in combinations(sorted(spec.models), size):
-            cells, selected = reports(names, spec, lives, amounts, scale, endpoints, readings, 1024-used, deadline)
+            cells, selected = reports(names, spec, lives, amounts, endpoints, readings, 1024-used, deadline)
             used += len(cells)
             if selected is not None:
                 detail = selected
@@ -201,11 +212,13 @@ def comparison(q, lives, auf, spec, endpoints, readings, deadline):
     for budget in range(3):
         index = min((s, i) for i, s in enumerate(score) if s[1] <= budget)[1]
         winners.append({"budget": budget, **rows[index]})
+    if detail is not None and not isinstance(detail, Conflict):
+        detail = conditional(readings, *detail, scale, q, pv_tons)
     return {**spec.metadata, "states": states, "budgets": winners, "alternatives": rows}, used, detail
 
 
 def verify(profile, raw, report, quote=None, *, observed=(), seconds=0.1):
-    card, q, auf, lives, *_ = e124.valuation(profile, quote)
+    card, q, auf, lives, _, _, pv_tons = e124.valuation(profile, quote)
     spec = portfolio.scenario(profile, raw, quote, auf)
     readings = observations(observed, spec.models)
     doc = document(report)
@@ -225,7 +238,7 @@ def verify(profile, raw, report, quote=None, *, observed=(), seconds=0.1):
         endpoints.insert(1, spec.metadata["auf_band"]["cut_st_per_cy"])
     deadline = monotonic() + min(seconds, 0.1)
     try:
-        expected, used, detail = comparison(q, lives, auf, spec, endpoints, readings, deadline)
+        expected, used, detail = comparison(q, lives, auf, spec, endpoints, readings, deadline, pv_tons)
         require(given, expected, "result.measurements")
         if monotonic() >= deadline:
             raise TimeoutError("measurement review exceeded its time budget")

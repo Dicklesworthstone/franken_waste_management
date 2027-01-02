@@ -84,14 +84,19 @@ fn check_destination(ledger: &Path, dest: &Path) -> Result<(), LedgerError> {
 
 /// Write the bundle for the ledger at `ledger` into `dest` (absent or empty), then verify it.
 pub fn export(ledger: &Path, dest: &Path) -> Result<Report, ExportError> {
+    export_pinned(ledger, dest).map(|(report, _)| report)
+}
+
+/// Return the pin of the bytes written here, after checking that the
+/// recipient can use that pin independently of the sender's directory.
+pub(crate) fn export_pinned(ledger: &Path, dest: &Path) -> Result<(Report, String), ExportError> {
     // Even after a successful preview the authority, source and destination may have changed.
     preview(ledger, dest).map_err(ExportError::Ledger)?;
     let copied = journal::export_committed(ledger, dest).map_err(ExportError::Ledger)?;
     // A writer may have committed since the backup; the bundle holds exactly the prefix the backup copied.
-    let records = journal::records(ledger).map_err(ExportError::Ledger)?;
-    let n = usize::try_from(copied.entries).map_err(|e| ExportError::Io(e.to_string()))?;
+    let records = journal::records(dest).map_err(ExportError::Ledger)?;
     let mut lines = Vec::new();
-    for (body, root) in records.iter().take(n) {
+    for (body, root) in &records {
         let line =
             json!({"key": body.key().to_string(), "root": root.0.to_string(), "seq": body.seq});
         lines.extend(to_canonical_bytes(&line).map_err(|e| ExportError::Io(format!("{e:?}")))?);
@@ -105,7 +110,17 @@ pub fn export(ledger: &Path, dest: &Path) -> Result<Report, ExportError> {
         manifest.push_str(&format!("{:x}  {rel}\n", Sha256::digest(&bytes)));
     }
     write(&dest.join(MANIFEST), manifest.as_bytes())?;
-    fwaste_verify::verify_bundle(dest).map_err(ExportError::Verify)
+    let pin = format!("sha256:{:x}", Sha256::digest(manifest.as_bytes()));
+    let report = fwaste_verify::verify_receipt_bundle(dest, &pin).map_err(ExportError::Verify)?;
+    if report.head != Some(copied.head.0.to_string())
+        || report.journal_entries != Some(copied.entries)
+    {
+        return Err(ExportError::Ledger(LedgerError::refused(
+            fwaste_core::RefCode::Ref531,
+            "the exported receipts differ from the copied journal prefix",
+        )));
+    }
+    Ok((report, pin))
 }
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), ExportError> {

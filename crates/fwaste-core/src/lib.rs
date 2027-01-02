@@ -3,6 +3,8 @@
 //! - [`airspace`]: the volume identity between two surveys, its three utilization factors and the zones that can
 //!   take waste (BD-039).
 //! - [`geo`]: recorded haul paths over one travel snapshot, what they cost and what stops them (BD-039).
+//! - [`route`]: commercial payload and the two-account schedule behind the BD-239 replay.
+//! - [`transfer`]: haul-cost screens and the queue controls behind KA-WST-26..29 and 49.
 //! - [`claim`]: claims with evidence classes, orthogonal knowledge status, quantity sets with fusion rules,
 //!   observation lineage and verification levels (BD-013).
 //! - [`ids`]: typed identifiers.
@@ -28,8 +30,11 @@ pub mod money;
 pub mod ratio;
 pub mod refusal;
 pub mod registry;
+pub mod rights;
+pub mod route;
 pub mod stream;
 pub mod time;
+pub mod transfer;
 pub mod units;
 pub mod wastedb;
 pub mod wording;

@@ -22,7 +22,7 @@ use fwaste_core::registry::REFUSALS;
 use fwaste_core::time::TxTime;
 use fwaste_core::wastedb::MAX_W0_SIDECAR_SHARE_BPS;
 use fwaste_ledger::LedgerError;
-use fwaste_ledger::forecast_registry::{Outcome, Purpose, known_at};
+use fwaste_ledger::forecast_registry::{Purpose, known_at};
 use fwaste_runtime::lab::{check_lab_detects_planted_obligation_leak, run_lab_protocol};
 use fwaste_wire::envelope::{Determinism, Envelope, ExitCode, FmtEnv1, NextAction, World};
 use fwaste_wire::noclaim::NoClaimFlags;
@@ -130,26 +130,21 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
         };
         match known_at(Path::new(ledger_str), cut) {
             Ok(views) => {
+                let mut past_due = 0_usize;
                 for v in &views {
                     if v.record.purpose == Purpose::Prospective {
-                        let target = v.record.target_vintage.declared();
-                        let mut matches =
-                            v.resolutions.iter().filter(|r| r.record.vintage == target);
-                        let reason = match (matches.next(), matches.next()) {
-                            (None, _) if v.resolutions.is_empty() => "no_resolution",
-                            (None, _) => "other_vintage_only",
-                            (Some(_), Some(_)) => "ambiguous_resolutions",
-                            (Some(r), None)
-                                if matches!(r.record.outcome, Outcome::Unresolved { .. }) =>
-                            {
-                                "unresolved"
-                            }
-                            (Some(_), None) => continue,
-                        };
+                        let target = forecast::target_review(v, cut);
+                        if target.state == forecast::TargetState::Resolved {
+                            continue;
+                        }
+                        if target.deadline_passed == Some(true) {
+                            past_due += 1;
+                        }
                         forecasts_awaiting.push(json!({
                             "forecast": v.forecast.to_string(),
-                            "target_vintage": target,
-                            "reason": reason,
+                            "target_vintage": target.vintage,
+                            "reason": target.state,
+                            "target": target,
                             "world": v.world,
                             "estimand": v.record.estimand,
                             "subject": v.record.subject,
@@ -166,6 +161,7 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
                     "as_of_cut": globals.as_of.as_deref().unwrap_or("head"),
                     "forecasts_total": views.len(),
                     "forecasts_awaiting_resolution": forecasts_awaiting.len(),
+                    "awaiting_past_publication_day": (cut != forecast::HEAD).then_some(past_due),
                 });
             }
             Err(LedgerError::Refused(r)) => {
@@ -186,42 +182,38 @@ pub fn triage(world: World, mandate: Option<&Mandate>, globals: &Globals, as_of:
     let explicit_wastedb = std::env::var_os("FWASTE_WASTEDB_ROOT").is_some_and(|v| !v.is_empty())
         || std::env::var_os("FWASTE_WASTEDB_EXPECTED_BUNDLE").is_some()
         || std::env::var_os("FWASTE_WASTEDB_EXPECTED_SIDECAR").is_some();
-    let (packs_path, sidecar_path) = wastedb_cmd::wastedb_paths();
+    let selected = if explicit_wastedb {
+        Some(wastedb_cmd::wastedb_paths())
+    } else {
+        wastedb_cmd::selected_paths()
+    };
     let mut holds: Vec<Value> = Vec::new();
-    let wastedb_status = if !explicit_wastedb && (!packs_path.is_dir() || !sidecar_path.is_file()) {
-        json!({
+    let wastedb_status = match selected.map(wastedb_cmd::load_selected) {
+        None => json!({
             "status": "unavailable_outside_workspace",
             "note": "set FWASTE_WASTEDB_ROOT or run from a FrankenWaste checkout to verify W0 packs",
-        })
-    } else {
-        match wastedb_cmd::load_bundle() {
-            Ok(bundle) => {
-                json!({
-                    "status": "ok",
-                    "bundle_digest": bundle.bundle_digest,
-                    "total_claims": bundle.total_claims,
-                    "sidecar_share_bps": bundle.sidecar_share_bps,
-                    "max_w0_sidecar_share_bps": MAX_W0_SIDECAR_SHARE_BPS,
-                    "within_sidecar_cap": bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS,
-                })
-            }
-            Err(refusal) => {
-                if explicit_wastedb {
-                    // An explicit request for a root or pins must fail closed.
-                    return refusal.envelope("triage", as_of);
-                }
-                let code_str = format!("FWASTE-REF-{:03}", refusal.code);
-                holds.push(json!({
-                    "kind": "wastedb_error",
-                    "code": code_str,
-                    "detail": refusal.cause,
-                }));
-                json!({
-                    "status": "error",
-                    "refusal_code": code_str,
-                    "cause": refusal.cause,
-                })
-            }
+        }),
+        Some(Ok(bundle)) => json!({
+            "status": "ok",
+            "bundle_digest": bundle.bundle_digest,
+            "total_claims": bundle.total_claims,
+            "sidecar_share_bps": bundle.sidecar_share_bps,
+            "max_w0_sidecar_share_bps": MAX_W0_SIDECAR_SHARE_BPS,
+            "within_sidecar_cap": bundle.sidecar_share_bps <= MAX_W0_SIDECAR_SHARE_BPS,
+        }),
+        Some(Err(refusal)) if explicit_wastedb => return refusal.envelope("triage", as_of),
+        Some(Err(refusal)) => {
+            let code_str = format!("FWASTE-REF-{:03}", refusal.code);
+            holds.push(json!({
+                "kind": "wastedb_error",
+                "code": code_str,
+                "detail": refusal.cause,
+            }));
+            json!({
+                "status": "error",
+                "refusal_code": code_str,
+                "cause": refusal.cause,
+            })
         }
     };
 

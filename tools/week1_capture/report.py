@@ -49,7 +49,7 @@ def checked_responses(path):
         raise InvalidArchive(os.path.basename(path))
 
 
-def load_run(run_dir):
+def load_run(run_dir, capture_root=ROOT):
     """url -> last response (wget retries append; the last attempt is the capture), plus attempt counts."""
     by_url, attempts, warcs = {}, collections.Counter(), []
     for sub in ('warc', 'warc-t3-isolated'):
@@ -62,7 +62,7 @@ def load_run(run_dir):
             path = os.path.join(d, name)
             warcs.append(path)
             for r in checked_responses(path):
-                r['warc'] = os.path.relpath(path, ROOT)
+                r['warc'] = os.path.relpath(path, capture_root)
                 attempts[r['url']] += 1
                 by_url[r['url']] = r
     if not warcs:
@@ -243,12 +243,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('run_id')
     ap.add_argument('--bundle', default=os.path.join(ROOT, 'evidence', 'bootstrap', 'BD-000'))
+    ap.add_argument('--capture-root', default=ROOT,
+                    help='root containing retained data/week1 (read only, never written into the report)')
     a = ap.parse_args()
-    run_dir = os.path.join(ROOT, 'data', 'week1', a.run_id)
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', a.run_id):
+        ap.error('run_id must name one capture directory under data/week1')
+    run_dir = os.path.join(a.capture_root, 'data', 'week1', a.run_id)
     with open(os.path.join(HERE, 'inventory.toml'), 'rb') as f:
         inv = tomllib.load(f)
     try:
-        by_url, attempts, warcs = load_run(run_dir)
+        by_url, attempts, warcs = load_run(run_dir, a.capture_root)
     except InvalidArchive as exc:
         print(json.dumps({
             'refusals': [{'code': 'FWASTE-REF-531', 'why': f'Incomplete or invalid capture in {exc}'}],
@@ -282,7 +286,7 @@ def main():
     report = {
         'report': 'GATE-DATA-01 capture report (BD-000)', 'run_id': a.run_id,
         'verified_from': 'WARC bytes only; no re-fetch',
-        'warcs': [os.path.relpath(w, ROOT) for w in warcs], 'responses': len(by_url),
+        'warcs': [os.path.relpath(w, a.capture_root) for w in warcs], 'responses': len(by_url),
         'first_capture': dates[0] if dates else None, 'last_capture': dates[-1] if dates else None,
         'deadline': inv['deadline'],
         'within_deadline': bool(dates) and dates[-1][:10] <= inv['deadline'],

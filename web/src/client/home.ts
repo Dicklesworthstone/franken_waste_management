@@ -19,6 +19,8 @@ mountAll({
   yard: () => import("../figures/yard"),
   pricemap: () => import("../figures/pricemap"),
   levers: () => import("../figures/chips"),
+  "paid-stop": () => import("../figures/paid-stop"),
+  transfer: () => import("../figures/transfer"),
   tickets: () => import("../figures/tickets"),
   units: () => import("../figures/units"),
   wall: () => import("../figures/wall"),

@@ -281,7 +281,7 @@ words = ["claim", "show"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--store <file>", "--pin <digest>", "--require-known", "--cite-as-measured", "--read-absence <reading>"]
+flags = ["--store <file>", "--pin <digest>", "--require-known", "--cite-as-measured", "--read-absence <reading>", "--run <dir>", "--monitor <file>", "--monitor-pin <digest>", "--ledger-root <digest>", "--widened <id>"]
 
 [[verb]]
 id = "claim.why"
@@ -448,7 +448,7 @@ words = ["effect", "status"]
 milestone = "M0"
 section = "13.4"
 args = ["key"]
-flags = ["--run <dir>"]
+flags = ["--run <dir>", "--read-pin <digest>"]
 
 [[verb]]
 id = "evidence.price"
@@ -535,7 +535,7 @@ id = "forecast.leaderboard"
 words = ["forecast", "leaderboard"]
 milestone = "M0"
 section = "11.3"
-flags = ["--model <id>", "--run <dir>", "--vintage <v>", "--as-known-at <t>"]
+flags = ["--model <id>", "--run <dir>", "--vintage <v>", "--as-known-at <t>", "--read-pin <digest>"]
 
 [[verb]]
 id = "forecast.monitor"
@@ -543,7 +543,7 @@ words = ["forecast", "monitor"]
 milestone = "M0"
 section = "11.3"
 args = ["run"]
-flags = ["--monitor <file>", "--as-known-at <t>"]
+flags = ["--monitor <file>", "--forecast <key>", "--as-known-at <t>", "--monitor-pin <digest>", "--ledger-root <digest>"]
 required = ["--monitor"]
 
 [[verb]]
@@ -566,14 +566,14 @@ words = ["forecast", "show"]
 milestone = "M0"
 section = "11.3"
 args = ["run"]
-flags = ["--forecast <key>", "--as-known-at <t>"]
+flags = ["--forecast <key>", "--as-known-at <t>", "--read-pin <digest>"]
 
 [[verb]]
 id = "gate.status"
 words = ["gate", "status"]
 milestone = "M0"
 section = "50.4"
-flags = ["--milestone <m>", "--records <dir>", "--trust <file>"]
+flags = ["--milestone <m>", "--records <dir>", "--trust <file>", "--selected <jsonl>", "--read-pin <digest>"]
 
 [[verb]]
 id = "geo.snapshot.list"
@@ -1159,7 +1159,7 @@ id = "quote.special"
 words = ["quote", "special"]
 milestone = "M0"
 section = "4.3"
-flags = ["--profile <profile>", "--site <site>"]
+flags = ["--annual-cy <cy>", "--profile <profile>", "--site <site>", "--portable", "--read-pin <digest>"]
 required = ["--profile"]
 
 [[verb]]
@@ -1212,14 +1212,14 @@ words = ["replay"]
 milestone = "M0"
 section = "13.4"
 args = ["run"]
-flags = ["--as-known-at <t>"]
+flags = ["--as-known-at <t>", "--calibrate <file>", "--calibration-pin <digest>", "--ledger-root <digest>"]
 
 [[verb]]
 id = "replay.diff"
 words = ["replay", "diff"]
 milestone = "M0"
 section = "13.4"
-flags = ["--a <dir>", "--b <dir>", "--as-known-at <t>"]
+flags = ["--a <dir>", "--b <dir>", "--as-known-at <t>", "--read-pin <digest>", "--common-prefix"]
 
 [[verb]]
 id = "robot-docs"
@@ -1382,7 +1382,7 @@ words = ["set", "show"]
 milestone = "M0"
 section = "8.6"
 args = ["id"]
-flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--members", "--capacity-band-bps <bps>", "--max-age-days <days>", "--point"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--members", "--capacity-band-bps <bps>", "--max-age-days <days>", "--threshold-st <st>", "--point"]
 required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
@@ -1415,7 +1415,7 @@ id = "site.search"
 words = ["site", "search"]
 milestone = "M0"
 section = "36.5"
-flags = ["--index <file>", "--pin <digest>", "--id <id>", "--name <text>", "--near <lat,lon,meters>", "--state <state>"]
+flags = ["--index <file>", "--pin <digest>", "--id <id>", "--name <text>", "--near <lat,lon,meters>", "--state <state>", "--cards <file>", "--cards-pin <digest>"]
 required = ["--index", "--pin"]
 
 [[verb]]
@@ -1424,7 +1424,7 @@ words = ["site", "show"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--index <file>", "--pin <digest>", "--country <country>", "--members", "--set", "--capacity-band-bps <bps>", "--point", "--cards <file>", "--cards-pin <digest>", "--max-age-days <days>"]
+flags = ["--index <file>", "--pin <digest>", "--country <country>", "--members", "--set", "--capacity-band-bps <bps>", "--point", "--cards <file>", "--cards-pin <digest>", "--max-age-days <days>", "--threshold-st <st>"]
 required = ["--index", "--pin"]
 
 [[verb]]
@@ -1520,7 +1520,7 @@ words = ["twin", "card", "export"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--out <file>", "--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>"]
+flags = ["--out <file>", "--out-pin <digest-or-absent>", "--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>"]
 required = ["--out", "--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
@@ -1529,7 +1529,7 @@ words = ["twin", "conflict", "show"]
 milestone = "M0"
 section = "37.5"
 args = ["id"]
-flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--max-age-days <days>"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--capacity-band-bps <bps>", "--max-age-days <days>", "--threshold-st <st>"]
 required = ["--index", "--pin", "--cards", "--cards-pin"]
 
 [[verb]]
@@ -1554,7 +1554,7 @@ words = ["twin", "link", "review"]
 milestone = "M0"
 section = "36.5"
 args = ["edge"]
-flags = ["--index <file>", "--pin <digest>", "--relation"]
+flags = ["--index <file>", "--pin <digest>", "--relation", "--disposition <assign|withhold>", "--out <file>", "--review-pin <digest>"]
 required = ["--index", "--pin"]
 
 [[verb]]
@@ -1562,7 +1562,7 @@ id = "twin.link.stats"
 words = ["twin", "link", "stats"]
 milestone = "M0"
 section = "36.5"
-flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--state <state>"]
+flags = ["--index <file>", "--pin <digest>", "--cards <file>", "--cards-pin <digest>", "--state <state>", "--review <file>", "--review-pin <digest>"]
 required = ["--index", "--pin"]
 
 [[verb]]
@@ -1599,7 +1599,7 @@ id = "units.convert"
 words = ["units", "convert"]
 milestone = "M0"
 section = "9.6"
-flags = ["--density <claim>", "--from <q>", "--to <basis>"]
+flags = ["--density <claim>", "--from <q>", "--pin <digest>", "--to <basis>"]
 required = ["--from", "--to"]
 
 [[verb]]
@@ -1651,7 +1651,7 @@ id = "wastedb.query"
 words = ["wastedb", "query"]
 milestone = "M0"
 section = "47.6"
-flags = ["--closure", "--validity", "--list-states", "--material <id>", "--property <name>", "--basis <basis>", "--axes <conditions>", "--require-sidecar <kind>", "--require-validated"]
+flags = ["--closure", "--validity", "--list-states", "--material <id>", "--property <name>", "--basis <basis>", "--axes <conditions>", "--require-sidecar <kind>", "--require-validated", "--pin <digest>"]
 
 [[verb]]
 id = "wastedb.sidecar-share"

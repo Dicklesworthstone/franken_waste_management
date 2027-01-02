@@ -32,6 +32,7 @@ pub mod gate_cmd;
 mod geo_cmd;
 pub mod grammar;
 mod link_cmd;
+mod local_file;
 pub mod run;
 pub mod schema;
 mod site_cmd;

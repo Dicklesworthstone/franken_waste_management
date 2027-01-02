@@ -55,7 +55,8 @@ impl Register {
                 CoreError::Refused(r) => r,
                 other => inconsistent(format!("{id} cannot evaluate its fixture: {other:?}")),
             })?;
-            compare(fixture, &inputs, &actual)?;
+            fixture.check_values("input", fixture.inputs, &inputs)?;
+            fixture.check_values("answer", fixture.expected, &actual)?;
             Ok(
                 json!({"id":id, "revision":fixture.revision, "inputs":inputs, "actual":actual,
                       "synthetic":true, "signed":false, "no_claim":NoClaimFlags::NONE}),
@@ -66,27 +67,6 @@ impl Register {
             None => STREAM_IDS.iter().map(|id| run(id, None)).collect(),
         }
     }
-}
-
-fn compare(f: Fixture<'_>, inputs: &Value, answer: &Value) -> Result<(), Refusal> {
-    for (label, declared, measured) in [("input", f.inputs, inputs), ("answer", f.expected, answer)]
-    {
-        for (key, value) in declared {
-            if measured[key].as_str() != Some(value) {
-                return Err(inconsistent(format!(
-                    "{} rev {} {label} {key}: expected {value:?}, obtained {}",
-                    f.id, f.revision, measured[key]
-                )));
-            }
-        }
-        if measured.as_object().map(|o| o.len()) != Some(declared.len()) {
-            return Err(inconsistent(format!(
-                "{} has an incomplete {label} set",
-                f.id
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn rejected<T>(outcome: CoreResult<T>) -> CoreResult<String> {

@@ -4,7 +4,7 @@ use super::source_fixture::digest;
 use super::{argv_of, cmd_argvs, fresh, fwaste, why};
 use fwaste_wire::canonical::to_canonical_bytes;
 use fwaste_wire::claimcheck::check_result;
-use fwaste_wire::envelope::Envelope;
+use fwaste_wire::envelope::{Envelope, NextAction};
 use serde_json::{Value, json};
 
 const INDEX: &str = concat!(
@@ -86,6 +86,12 @@ fn each_amount_traces_to_its_release_row_unit_date_and_class() {
     assert_eq!(texas["grade"], "A");
     let inputs = texas["inputs"].as_array().unwrap();
     assert_eq!(inputs.len(), 3, "the row of another permit type stays out");
+    let cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    assert_eq!(
+        texas["excluded_records"],
+        json!([cards["sites"]["2000001"][0]["records"][1]])
+    );
+    assert_eq!(texas["excluded_records"][0]["excluded_for"], "permit_type");
     assert_eq!(inputs[0]["value"]["amount"], "1000");
     assert_eq!(inputs[0]["value"]["unit"], "t");
     assert_eq!(inputs[0]["source"]["citation"]["row"], 7);
@@ -105,11 +111,30 @@ fn each_amount_traces_to_its_release_row_unit_date_and_class() {
     // Without --members the set still names its members. site show returns the same evidence.
     let plain = evidence("texas-plain", TEXAS, &[], FIRST);
     assert!(plain.get("inputs").is_none());
+    assert!(plain.get("excluded_records").is_none());
     assert_eq!(plain["set"], texas["set"]);
     let shown = report("site", &["site", "show", "2000001", "--set"], FIRST);
     let remaining = &shown["site"]["remaining"];
     assert_eq!(remaining["state_evidence"], plain);
     assert_eq!(remaining["members"][0]["method"], "hh_hist_union_annual");
+}
+
+#[test]
+fn omitted_activities_follow_the_selected_edition_and_never_contribute_to_the_set() {
+    let cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    for (i, cut) in [FIRST, LATER].into_iter().enumerate() {
+        let site = report("omissions", &["site", "show", "2000004", "--members"], cut);
+        let detail = evidence("omitted-set", REVISED, &["--members"], cut);
+        assert_eq!(site["site"]["remaining"]["state_evidence"], detail);
+        let records = &cards["sites"]["2000004"][i]["records"];
+        assert_eq!(detail["excluded_records"], json!([records[1]]));
+        assert_eq!(detail["excluded_records"][0]["excluded_for"], "status");
+        assert_eq!(detail["inputs"].as_array().unwrap().len(), 3);
+        assert_eq!(detail["inputs"][2]["source"]["row"], records[0]["row"]);
+        assert_eq!(detail["inputs"][2]["value"]["amount"], records[0]["amount"]);
+        let source = records[1]["source"].as_str().unwrap();
+        assert_eq!(detail["sources"][source], cards["sources"][source]);
+    }
 }
 
 #[test]
@@ -168,6 +193,9 @@ fn a_later_capture_changes_later_reads_and_never_the_earlier_cut() {
         &["twin", "conflict", "show", REVISED],
         &["owner", "show", "2000004"],
         &["site", "show", "2000004", "--set"],
+        &["twin", "bench", "plan"],
+        &["twin", "bench"],
+        &["twin", "contradictions"],
     ] {
         assert_eq!(
             at_first(file.to_str().unwrap(), args),
@@ -219,6 +247,168 @@ fn a_figure_past_the_callers_age_limit_is_refused_and_still_shown() {
     let (exit, again) = fwaste("age-recover", &argv_of(&last.argv));
     assert_eq!(exit, 0);
     assert_eq!(again.result, old.result);
+}
+
+#[test]
+fn inspecting_a_refused_point_keeps_the_age_limit_until_the_dated_read() {
+    let point = read(
+        "old-point",
+        &["set", "show", TEXAS, "--point", "--max-age-days", "821"],
+        FIRST,
+        4,
+    );
+    assert_eq!(point.refusals[0].code, "FWASTE-REF-904");
+    let action = &point.next_actions[0];
+    assert_eq!(action, &point.refusals[0].next);
+    assert!(
+        action
+            .argv
+            .windows(2)
+            .any(|w| w == ["--max-age-days", "821"])
+    );
+    let (exit, conflict) = fwaste("old-inspect", &argv_of(&action.argv));
+    assert_eq!(exit, 4);
+    assert_eq!(conflict.refusals[0].code, "FWASTE-REF-231");
+    let report = conflict.result.as_ref().unwrap();
+    let task = &report["task"]["next"];
+    let next: NextAction = serde_json::from_value(task.clone()).unwrap();
+    assert!(next.why.contains("without an age limit"));
+    let (exit, opened) = fwaste("old-task", &argv_of(&next.argv));
+    assert_eq!(exit, 0);
+    assert_eq!(opened.result, conflict.result);
+}
+
+#[test]
+fn whole_ton_tests_use_both_sources_before_display_rounding() {
+    // Federal room is 661.38... st. Its display ceiling of 662 cannot clear 662.
+    let ask = |st| {
+        evidence("whole", TEXAS, &["--threshold-st", st], FIRST)["comparison"]["threshold"].take()
+    };
+    assert_eq!(
+        ask("661"),
+        json!({"minimum_st":"661","federal":"at_least","state":"at_least"})
+    );
+    assert_eq!(
+        ask("662"),
+        json!({"minimum_st":"662","federal":"below","state":"at_least",
+        "review":"source_disagreement"})
+    );
+    assert_eq!(ask("1000")["state"], "at_least");
+    assert_eq!(ask("1001")["state"], "below");
+    let band = evidence(
+        "within-band",
+        TEXAS,
+        &["--threshold-st", "662", "--capacity-band-bps", "1"],
+        FIRST,
+    );
+    assert_eq!(band["comparison"]["threshold"]["federal"], "below");
+    let wider = evidence(
+        "between",
+        TEXAS,
+        &["--threshold-st", "662", "--capacity-band-bps", "10"],
+        FIRST,
+    );
+    assert_eq!(wider["comparison"]["threshold"]["federal"], "depends");
+    assert_eq!(wider["comparison"]["threshold"]["review"], "federal_range");
+    let negative = evidence("negative", OVERFULL, &["--threshold-st", "1"], FIRST);
+    assert_eq!(
+        negative["comparison"]["threshold"],
+        json!({"minimum_st":"1","review":"negative_remaining"})
+    );
+    // At a 507 st requirement, the first reading clears only on the federal side.
+    // After the revision even the federal ceiling of 507 is too high.
+    let now = evidence(
+        "threshold-later",
+        REVISED,
+        &["--members", "--threshold-st", "507"],
+        LATER,
+    );
+    assert_eq!(
+        now["earlier"][0]["comparison"]["threshold"],
+        json!({
+            "minimum_st":"507","federal":"at_least","state":"below","review":"source_disagreement"
+        })
+    );
+    assert_eq!(
+        now["comparison"]["threshold"],
+        json!({
+            "minimum_st":"507","federal":"below","state":"depends","review":"density_sensitive"
+        })
+    );
+    let plain = evidence("no-screen", REVISED, &["--members"], LATER);
+    assert!(plain["comparison"].get("threshold").is_none());
+    assert_eq!(now["set"], plain["set"]);
+    assert_eq!(now["combined"], plain["combined"]);
+}
+
+#[test]
+fn the_requirement_travels_with_a_dispute_and_never_with_a_role_query() {
+    let site = read(
+        "requested",
+        &["site", "show", "2000001", "--threshold-st", "662"],
+        FIRST,
+        0,
+    );
+    let steps = cmd_argvs(&site);
+    let reopen = steps.iter().find(|a| a[1] == "set").unwrap();
+    let owner = steps.iter().find(|a| a[1] == "owner").unwrap();
+    assert!(!owner.iter().any(|s| s == "--threshold-st"));
+    assert!(reopen.windows(2).any(|p| p == ["--threshold-st", "662"]));
+    let (code, set) = fwaste("requested-set", &argv_of(reopen));
+    assert_eq!(code, 0);
+    let result = set.result.unwrap();
+    let threshold = &site.result.as_ref().unwrap()["site"]["remaining"]["state_evidence"]["comparison"]
+        ["threshold"];
+    assert_eq!(
+        threshold,
+        &result["state_evidence"]["comparison"]["threshold"]
+    );
+    let next: NextAction = serde_json::from_value(result["task"]["next"].clone()).unwrap();
+    let (code, conflict) = fwaste("requested-conflict", &argv_of(&next.argv));
+    assert_eq!(code, 0);
+    assert_eq!(
+        conflict.result.unwrap()["state_evidence"],
+        result["state_evidence"]
+    );
+    let refused = read(
+        "over-age",
+        &[
+            "set",
+            "show",
+            TEXAS,
+            "--threshold-st",
+            "662",
+            "--max-age-days",
+            "821",
+        ],
+        FIRST,
+        4,
+    );
+    let (code, later) = fwaste(
+        "explicit-age",
+        &argv_of(&refused.next_actions.last().unwrap().argv),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(later.result, refused.result);
+    let shared = evidence(
+        "shared-threshold",
+        "remaining:hh:2000002",
+        &["--threshold-st", "500"],
+        FIRST,
+    );
+    let assignments = shared["permit_cases"]["assignments"].as_array().unwrap();
+    assert_eq!(assignments.len(), 3);
+    assert_eq!(assignments[0]["at_least"], json!([]));
+    assert_eq!(assignments[1]["at_least"], json!(["2000002"]));
+    assert_eq!(assignments[2]["at_least"], json!(["2000003"]));
+    for value in ["0", "-1", "+1", "01", "1.0", "1000000000000"] {
+        let args = ["set", "show", TEXAS, "--threshold-st", value];
+        assert!(read("invalid-threshold", &args, FIRST, 2).result.is_none());
+    }
+    let mut args = vec!["site", "show", "2000001", "--threshold-st", "1"];
+    let opts = flags();
+    args.extend(opts[..4].iter().map(String::as_str));
+    assert_eq!(fwaste("absent-state-threshold", &args).0, 2);
 }
 
 #[test]
@@ -295,15 +485,43 @@ fn owners_are_what_each_source_printed_at_the_cut() {
     let first = site(FIRST);
     assert_eq!(swis_owner(&first).unwrap()["name"], "Example County");
     assert_eq!(swis_owner(&first).unwrap()["timing"], "start_unknown");
+    assert_eq!(first["earlier"], json!([]));
+    let county = swis_owner(&first).unwrap();
+    assert_eq!(county["row"], 8);
+    assert_eq!(county["sha256"], "e".repeat(64));
+    assert_eq!(county["captured_at"], FIRST);
+    assert_eq!(county["release"], "ca.swis.owner@2026-12-01");
+    assert_eq!(county["grade"], "A");
+    assert_eq!(
+        county["parent_comparison"],
+        json!({"name":"EXAMPLE COUNTY","brand":null,"signal":"normalized_name"})
+    );
+    assert_eq!(
+        first["parent_statements"]["names"]["EXAMPLE COUNTY"],
+        json!([0])
+    );
+    assert_eq!(first["statements"][0]["role"], "parent");
+    assert_eq!(first["statements"][0]["share"], "100");
     // Three sources print the county's name. That is agreement on a name, not three owners.
     assert_eq!(
         first["distinct_names"]["EXAMPLE COUNTY"],
         json!(["ca.swis", "epa.ghgrp_hh_tt", "epa.lmop"])
     );
-    let later = swis_owner(&site(LATER)).unwrap();
+    let latest = site(LATER);
+    let previous = &latest["earlier"][0];
+    assert_eq!(latest["earlier"].as_array().unwrap().len(), 1);
+    assert_eq!(previous["known_from"], FIRST);
+    assert_eq!(previous["next_known_from"], LATER);
+    assert_eq!(previous["changed_roles"], json!(["owner"]));
+    assert_eq!(swis_owner(previous).unwrap(), county);
+    let later = swis_owner(&latest).unwrap();
     assert_eq!(later["name"], "Example Waste Inc");
     assert_eq!(later["started_on"], "2026-12-10");
     assert_eq!(later["timing"], "started");
+    assert_eq!(later["parent_comparison"]["signal"], "unresolved");
+    let listing = report("same-site", &["owner", "show", "lmop:24"], LATER);
+    assert_eq!(listing["owner"]["earlier"], latest["earlier"]);
+    assert_eq!(swis_owner(&listing["owner"]).unwrap(), later);
 
     // By name: one exact organization, whatever its case or commas. Likeness never merges.
     let named =
@@ -326,6 +544,22 @@ fn owners_are_what_each_source_printed_at_the_cut() {
     );
     let said = sites[0]["statements"].as_array().unwrap();
     assert_eq!((said.len(), &said[0]["share"]), (2, &json!("100")));
+    let mut expected = later.clone();
+    let fields = expected.as_object_mut().unwrap();
+    assert!(fields.remove("parent_comparison").is_some());
+    assert_eq!(swis_owner(&sites[2]).unwrap(), expected);
+    assert_eq!(named("fractional", "Example Waste Inc (66.7%)"), owner);
+    for (step, name) in [
+        ("bad-share", "Example Waste Inc (6.6.7%)"),
+        ("empty-share", "Example Waste Inc (.%)"),
+        ("other-company", "Ｅxample Waste Inc"),
+    ] {
+        let none = read(step, &["owner", "show", name], LATER, 5);
+        assert!(none.result.is_none());
+        assert_eq!(none.refusals[0].code, "FWASTE-REF-253");
+        assert!(!none.next_actions.is_empty());
+    }
+    assert_eq!(named("recover-owner", "Example Waste Inc"), owner);
     // A joint owner keeps its own share.
     let county = named("half", "Example County");
     assert_eq!(county["sites"][0]["statements"][0]["share"], "50");
@@ -348,6 +582,185 @@ fn owners_are_what_each_source_printed_at_the_cut() {
 }
 
 #[test]
+fn publication_and_start_are_independent_and_both_inclusive() {
+    let mut body: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    let roles = body["sites"]["2000004"][1]["roles"].as_array_mut().unwrap();
+    let owner = roles.iter_mut().find(|r| r["role"] == "owner").unwrap();
+    owner["started_on"] = json!("2026-12-21");
+    let mut later = owner.clone();
+    later["row"] = json!(12);
+    later["started_on"] = json!("2026-12-22");
+    later["name"] = json!("Another Company");
+    roles.push(later);
+    let dir = fresh("transfer");
+    let file = dir.0.join("state");
+    std::fs::write(&file, to_canonical_bytes(&body).unwrap()).unwrap();
+    let look = |cut: &str| {
+        let opts = files(file.to_str().unwrap(), cut);
+        let mut argv = vec!["owner", "show", "2000004"];
+        argv.extend(opts.iter().map(String::as_str));
+        let (exit, env) = fwaste("owners-at-cut", &argv);
+        assert_eq!(exit, 0, "{}", why(&env));
+        let report = env.result.unwrap();
+        assert_eq!(report["current_control_claim"], false);
+        let mut seen = Vec::new();
+        for r in report["owner"]["statements"].as_array().unwrap() {
+            if r["source"] == "ca.swis" && r["role"] == "owner" {
+                seen.push(json!([r["name"], r["timing"]]));
+            }
+        }
+        json!(seen)
+    };
+    let before = look("2026-12-20T20:36:24Z");
+    assert_eq!(before, json!([["Example County", "start_unknown"]]));
+    let pending = json!([
+        ["Example Waste Inc", "starts_later"],
+        ["Another Company", "starts_later"]
+    ]);
+    assert_eq!(look(LATER), pending);
+    assert_eq!(look("2026-12-20T23:59:59Z"), pending);
+    assert_eq!(
+        look("2026-12-21T00:00:00Z"),
+        json!([
+            ["Example Waste Inc", "started"],
+            ["Another Company", "starts_later"]
+        ])
+    );
+    assert_eq!(
+        look("2026-12-22T00:00:00Z"),
+        json!([
+            ["Example Waste Inc", "started"],
+            ["Another Company", "started"]
+        ])
+    );
+    assert_eq!(look("2026-12-20T20:36:24Z"), before);
+}
+
+#[test]
+fn a_shared_permit_has_three_alternatives_and_no_joint_double_credit() {
+    let summary = read(
+        "shared-summary",
+        &["site", "show", "hh:2000002", "--set"],
+        FIRST,
+        0,
+    );
+    let action = summary
+        .next_actions
+        .iter()
+        .find(|a| a.argv.get(1).is_some_and(|v| v == "set"))
+        .unwrap();
+    let (exit, env) = fwaste("shared-members", &argv_of(&action.argv));
+    assert_eq!(exit, 0);
+    let report = env.result.unwrap();
+    assert!(check_result(&report).is_empty());
+    let shared = &report["state_evidence"];
+    assert_eq!(shared["status"], "not_comparable");
+    assert!(shared.get("set").is_none());
+    let cases = &shared["permit_cases"];
+    assert_eq!(
+        cases["permits"],
+        json!({
+        "permit 20":{"row":4,"amount_st":"500","candidates":["2000002","2000003"]}})
+    );
+    assert_eq!(cases["fixed_st"], json!({"2000002":"0","2000003":"0"}));
+    assert_eq!(
+        cases["attributed_bounds_st"],
+        json!({"2000002":["0","500"],"2000003":["0","500"]})
+    );
+    assert_eq!(
+        cases["assignments"],
+        json!([
+            {"assigned_to":{"permit 20":null},"attributed_st":{"2000002":"0","2000003":"0"}},
+            {"assigned_to":{"permit 20":"2000002"},"attributed_st":{"2000002":"500","2000003":"0"}},
+            {"assigned_to":{"permit 20":"2000003"},"attributed_st":{"2000002":"0","2000003":"500"}}
+        ])
+    );
+    let peer = evidence(
+        "other-reporter",
+        "remaining:hh:2000003",
+        &["--members"],
+        FIRST,
+    );
+    assert_eq!(cases, &peer["permit_cases"]);
+    assert!(
+        summary.result.unwrap()["site"]["remaining"]["state_evidence"]
+            .get("permit_cases")
+            .is_none()
+    );
+}
+
+#[test]
+fn permit_membership_uses_the_current_rows_across_the_entire_component() {
+    let dir = fresh("permit-history");
+    let mut cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    // A second dispute links the pair to a third reporter at LATER. Only
+    // the third reporter has a fixed contribution. Permit 12 stays excluded.
+    let mut addition = cards["sites"]["2000002"][0]["records"][0].clone();
+    addition["row"] = json!(5);
+    addition["record"] = json!("permit 21");
+    addition["amount"] = json!("500.25");
+    let mut left = cards["sites"]["2000001"][0].clone();
+    left["known_from"] = json!(LATER);
+    left["disposed"] = Value::Null;
+    left["excluded_for"] = json!(["shared_permit"]);
+    left["records"]
+        .as_array_mut()
+        .unwrap()
+        .push(addition.clone());
+    cards["sites"]["2000001"].as_array_mut().unwrap().push(left);
+    let mut middle = cards["sites"]["2000002"][0].clone();
+    middle["known_from"] = json!(LATER);
+    middle["records"].as_array_mut().unwrap().push(addition);
+    cards["sites"]["2000002"]
+        .as_array_mut()
+        .unwrap()
+        .push(middle);
+    let file = dir.0.join("chain.json");
+    std::fs::write(&file, to_canonical_bytes(&cards).unwrap()).unwrap();
+    let read_cases = |cut: &str| {
+        let opts = files(file.to_str().unwrap(), cut);
+        let mut args = vec!["set", "show", "remaining:hh:2000003", "--members"];
+        args.extend(opts.iter().map(String::as_str));
+        let (code, env) = fwaste("chain", &args);
+        assert_eq!(code, 0, "{}", why(&env));
+        env.result.unwrap()["state_evidence"]["permit_cases"].take()
+    };
+    let before = read_cases("2026-12-20T20:36:24Z");
+    assert_eq!(before["assignments"].as_array().unwrap().len(), 3);
+    assert!(!before.to_string().contains("2000001"));
+    let at = read_cases(LATER);
+    assert_eq!(at["source"], "tx.as187@fy2024");
+    assert_eq!(at["measured_on"], "2024-08-31");
+    assert_eq!(
+        at["attributed_bounds_st"],
+        json!({
+        "2000001":["1000","1500.25"],"2000002":["0","1000.25"],"2000003":["0","500"]})
+    );
+    assert!(!at.to_string().contains("permit 12"));
+    let rows = at["assignments"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    let ids = ["2000001", "2000002", "2000003"];
+    let mut found = std::collections::BTreeSet::new();
+    for choice in rows {
+        let a = choice["assigned_to"]["permit 20"].as_str();
+        let b = choice["assigned_to"]["permit 21"].as_str();
+        assert!(a.is_none_or(|s| ids[1..].contains(&s)));
+        assert!(b.is_none_or(|s| ids[..2].contains(&s)));
+        assert!(found.insert((a, b)));
+        for id in ids {
+            let whole = if id == ids[0] { 1000 } else { 0 } + if a == Some(id) { 500 } else { 0 };
+            let expected = if b == Some(id) {
+                format!("{}.25", whole + 500)
+            } else {
+                whole.to_string()
+            };
+            assert_eq!(choice["attributed_st"][id], expected);
+        }
+    }
+    assert_eq!(read_cases("2026-12-20T20:36:24Z"), before);
+}
+
+#[test]
 fn sites_without_a_comparable_figure_say_why() {
     let shared = evidence("shared", "remaining:hh:2000002", &["--members"], FIRST);
     assert_eq!(shared["status"], "not_comparable");
@@ -367,6 +780,61 @@ fn sites_without_a_comparable_figure_say_why() {
         ("bad-owner", ["owner", "show", "9999999"]),
     ] {
         assert!(read(step, &args, FIRST, 5).result.is_none());
+    }
+}
+
+#[test]
+fn an_absent_comparison_cannot_answer_a_point_or_strip_the_reread_limits() {
+    for (key, cut, status) in [
+        ("2000002", FIRST, "not_comparable"),
+        ("2000004", LISTED, "not_yet_known"),
+        ("2000006", LATER, "unmatched"),
+        ("2000007", FIRST, "state_not_covered"),
+    ] {
+        let site = format!("hh:{key}");
+        let set = format!("remaining:{site}");
+        for (verb, id) in [("site", &site), ("set", &set)] {
+            let args = [
+                verb,
+                "show",
+                id,
+                "--point",
+                "--max-age-days",
+                "1",
+                "--capacity-band-bps",
+                "100",
+            ];
+            let answer = read("unavailable-point", &args, cut, 3);
+            let refusal = &answer.refusals[0];
+            assert_eq!(refusal.code, "FWASTE-REF-230");
+            assert_eq!(answer.next_actions[0], refusal.next);
+            let next = &refusal.next.argv;
+            assert_eq!(
+                &next[..5],
+                ["fwaste", "site", "show", site.as_str(), "--set"]
+            );
+            for pair in [
+                ["--as-of", cut],
+                ["--max-age-days", "1"],
+                ["--capacity-band-bps", "100"],
+            ] {
+                assert!(next.windows(2).any(|w| w == pair));
+            }
+            let (exit, reopened) = fwaste("unavailable-inspect", &argv_of(next));
+            assert_eq!(exit, 0, "{}", why(&reopened));
+            let result = answer.result.unwrap();
+            let original = if verb == "site" {
+                &result["site"]["remaining"]
+            } else {
+                &result
+            };
+            let shown = reopened.result.unwrap();
+            let after = &shown["site"]["remaining"]["state_evidence"];
+            assert_eq!(original["state_evidence"], *after);
+            assert_eq!(after["status"], status);
+            assert_eq!(shown["index_digest"], result["index_digest"]);
+            assert_eq!(shown["state_file"], result["state_file"]);
+        }
     }
 }
 
@@ -406,6 +874,97 @@ fn a_changed_incomplete_or_disallowed_state_file_is_never_read() {
         ("scope", "/scope", json!("bd-000"), corrupt),
         ("release", "/hh_sha256", json!("9".repeat(64)), corrupt),
         ("empty", "/sites/2000001", json!([]), corrupt),
+        (
+            "permit-header",
+            "/sites/2000001/0/records/1/row",
+            json!(1),
+            corrupt,
+        ),
+        (
+            "same-row",
+            "/sites/2000001/0/records/1/row",
+            json!(2),
+            corrupt,
+        ),
+        (
+            "same-permit",
+            "/sites/2000001/0/records/1/record",
+            json!("permit 11"),
+            corrupt,
+        ),
+        (
+            "split-amount",
+            "/sites/2000002/0/records/0/amount",
+            json!("499"),
+            corrupt,
+        ),
+        (
+            "split-date",
+            "/sites/2000002/0/records/0/measured_on",
+            json!("2024-08-30"),
+            corrupt,
+        ),
+        (
+            "split-permit",
+            "/sites/2000002/0/records/0/record",
+            json!("permit 21"),
+            corrupt,
+        ),
+        (
+            "split-unit",
+            "/sites/2000002/0/records/0/unit",
+            json!("cy"),
+            corrupt,
+        ),
+        (
+            "hidden-shared",
+            "/sites/2000003/0/excluded_for",
+            json!(["closed"]),
+            corrupt,
+        ),
+        (
+            "activity-reuse",
+            &format!("{last}/records/1/row"),
+            json!(3),
+            corrupt,
+        ),
+        (
+            "no-role-row",
+            &format!("{last}/roles/0/row"),
+            json!(0),
+            corrupt,
+        ),
+        (
+            "role-header",
+            &format!("{last}/roles/1/row"),
+            json!(1),
+            corrupt,
+        ),
+        (
+            "role-channel",
+            &format!("{last}/roles/0/role"),
+            json!("owner"),
+            corrupt,
+        ),
+        (
+            "reused-role",
+            &format!("{last}/roles/1/source"),
+            json!("ca.swis.owner@2026-12-01"),
+            corrupt,
+        ),
+        ("role-grade", &format!("{last}/grade"), json!("C"), corrupt),
+        (
+            "role-name",
+            &format!("{last}/roles/0/name"),
+            json!("., "),
+            corrupt,
+        ),
+        (
+            "bad-start",
+            &format!("{last}/roles/0/started_on"),
+            json!("2026-02-29"),
+            corrupt,
+        ),
         (
             "density",
             "/auf_st_per_cy",
@@ -530,6 +1089,8 @@ fn the_bench_covers_its_cohort_and_keeps_every_quartile_a_range() {
     let early = report("bench-early", &["twin", "bench"], "2026-12-01T05:46:54Z");
     let ca = &early["bench"][0];
     assert_eq!(ca["observed"]["left_out"], json!({"not_yet_known":3}));
+    assert_eq!(ca.get("unit"), Some(&Value::Null));
+    assert_eq!(ca.get("measure"), Some(&Value::Null));
     assert!(ca.get("p50").is_none());
 
     read(
@@ -544,6 +1105,111 @@ fn the_bench_covers_its_cohort_and_keeps_every_quartile_a_range() {
         LATER,
         2,
     );
+}
+
+#[test]
+fn benchmark_units_must_agree_within_each_state_at_the_selected_cut() {
+    let mut cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    let dir = fresh("bench-basis");
+    let run = |step: &str, path: &std::path::Path, cut: &str, words: &[&str]| {
+        let opts = files(path.to_str().unwrap(), cut);
+        let mut args = words.to_vec();
+        args.extend(opts.iter().map(String::as_str));
+        fwaste(step, &args)
+    };
+    // Only one of the two comparable reporters in CA switches from cy to st.
+    // Each record is valid. Combining their normalized values would mix dimensions.
+    cards["sites"]["2000005"][1]["records"][0]["unit"] = json!("st");
+    let mixed = dir.0.join("mixed.json");
+    std::fs::write(&mixed, to_canonical_bytes(&cards).unwrap()).unwrap();
+    for (label, words) in [
+        ("plan", &["twin", "bench", "plan"][..]),
+        ("read", &["twin", "bench"]),
+    ] {
+        let (exit, before) = run(
+            &format!("before-{label}"),
+            &mixed,
+            "2026-12-20T20:36:24Z",
+            words,
+        );
+        assert_eq!(exit, 0);
+        assert_eq!(before.result.unwrap()["bench"][0]["unit"], "st/cy");
+        let (exit, blocked) = run(&format!("mixed-{label}"), &mixed, LATER, words);
+        assert_eq!(exit, 3);
+        assert_eq!(blocked.refusals[0].code, "FWASTE-REF-100");
+        assert!(blocked.refusals[0].cause.contains("cubic yards"));
+        assert!(blocked.result.is_none() && !blocked.next_actions.is_empty());
+    }
+    let tx = ["twin", "bench", "--state", "TX"];
+    let (exit, other) = run("other-state", &mixed, LATER, &tx);
+    assert_eq!(exit, 0);
+    assert_eq!(
+        other.result.unwrap()["bench"],
+        report("original-tx", &tx, LATER)["bench"]
+    );
+
+    // The previous edition and excluded records do not set the unit of the new sample.
+    cards["sites"]["2000004"][1]["records"][0]["unit"] = json!("st");
+    let changed = dir.0.join("uniform.json");
+    std::fs::write(&changed, to_canonical_bytes(&cards).unwrap()).unwrap();
+    let (exit, env) = run("both-changed", &changed, LATER, &["twin", "bench"]);
+    assert_eq!(exit, 0);
+    let rows = env.result.unwrap()["bench"].take();
+    assert_eq!(rows[0]["unit"], "ratio");
+    assert_eq!(rows[0]["measure"], "federal_room_over_state_room");
+    assert_eq!(rows[0]["observed"]["compared"], 2);
+    assert!(rows[0].get("outside_declared_density").is_none());
+    // Mean of 459.92/900 and -59.28/100, divided by 0.90718474 t/st.
+    assert_eq!(rows[0]["p50"], json!({"lo":"-0.0451","hi":"-0.0450"}));
+}
+
+#[test]
+fn state_reports_cite_only_the_selected_releases_in_force_at_the_cut() {
+    let mut cards: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    let sources = cards["sources"].as_object_mut().unwrap();
+    // The partial download predates the cut. The completed edition does not.
+    for (id, source) in sources.iter_mut() {
+        if id.ends_with("@2026-12-20") {
+            source["captured_at"] = json!("2026-12-20T20:36:21Z");
+        }
+    }
+    let notices = |suffix: &str| {
+        let mut selected = sources.clone();
+        selected.retain(|id, _| id.ends_with(suffix));
+        Value::Object(selected)
+    };
+    let initial = notices("@2026-12-01");
+    let revision = notices("@2026-12-20");
+    let texas = notices("@fy2024");
+    assert_eq!(initial.as_object().unwrap().len(), 3);
+    assert_eq!(revision.as_object().unwrap().len(), 3);
+    assert_eq!(texas.as_object().unwrap().len(), 1);
+    let dir = fresh("citations");
+    let path = dir.0.join("editions.json");
+    std::fs::write(&path, to_canonical_bytes(&cards).unwrap()).unwrap();
+    for (verb, words) in [
+        ("plan", &["twin", "bench", "plan"][..]),
+        ("bench", &["twin", "bench"]),
+        ("tasks", &["twin", "tasks"]),
+        ("gaps", &["twin", "contradictions"]),
+    ] {
+        for (label, state, cut, expected) in [
+            ("none", "CA", LISTED, &json!({})),
+            ("first", "ca", FIRST, &initial),
+            ("early", "CA", "2026-12-20T20:36:24Z", &initial),
+            ("later", "CA", LATER, &revision),
+            ("texas", "TX", LATER, &texas),
+        ] {
+            let flags = files(path.to_str().unwrap(), cut);
+            let mut args = words.to_vec();
+            args.extend(["--state", state]);
+            args.extend(flags.iter().map(String::as_str));
+            let step = format!("notices-{verb}-{label}");
+            let (exit, env) = fwaste(&step, &args);
+            assert_eq!(exit, 0, "{step}: {}", why(&env));
+            assert_eq!(&env.result.unwrap()["sources"], expected, "{step}");
+        }
+    }
 }
 
 fn export(step: &str, id: &str, out: &std::path::Path, cards: &str, cut: &str) -> (i32, Envelope) {
@@ -591,12 +1257,13 @@ fn an_export_holds_the_federal_filing_and_nothing_of_the_states() {
     let latest = latest.last_mut().unwrap();
     latest["disposed"]["on"] = json!("2025-10-01");
     latest["disposed"]["lo_t"] = json!("530.000000");
-    for r in latest["records"].as_array_mut().unwrap() {
+    let records = latest["records"].as_array_mut().unwrap();
+    for (i, r) in records.iter_mut().enumerate() {
         r["amount"] = json!("12345");
         r["limit"] = json!("67890");
         r["record"] = json!("99-ZZ-9999 Another name");
         r["measured_on"] = json!("2025-10-01");
-        r["row"] = json!(77);
+        r["row"] = json!(77 + i);
     }
     for r in latest["roles"].as_array_mut().unwrap() {
         r["name"] = json!("Somebody Else Inc");
@@ -626,6 +1293,187 @@ fn an_export_holds_the_federal_filing_and_nothing_of_the_states() {
         seen(changed.to_str().unwrap()),
         "the facts did change"
     );
+
+    // Even an excluded activity row must be distinct. A fresh pin cannot authorize its reuse.
+    let versions = other["sites"]["2000004"].as_array_mut().unwrap();
+    let rows = &mut versions.last_mut().unwrap()["records"];
+    assert_ne!(rows[0]["row"], rows[1]["row"]);
+    rows[1]["row"] = rows[0]["row"].clone();
+    std::fs::write(&changed, to_canonical_bytes(&other).unwrap()).unwrap();
+    let bad = dir.0.join("duplicate.json");
+    let (exit, env) = export(
+        "export-reused-row",
+        "hh:2000004",
+        &bad,
+        changed.to_str().unwrap(),
+        LATER,
+    );
+    assert_eq!(exit, 8, "{}", why(&env));
+    assert_eq!(env.refusals[0].code, "FWASTE-REF-530");
+    assert!(env.result.is_none() && env.receipts.is_empty());
+    assert!(!bad.exists());
+    assert_eq!(std::fs::read(&again).unwrap(), bytes);
+}
+
+#[test]
+fn concurrent_writers_cannot_both_publish_at_the_reviewed_empty_path() {
+    let dir = fresh("empty-path");
+    let out = dir.0.join("both chose this card.json");
+    let path = out.to_str().unwrap();
+    let mut words = vec!["twin", "card", "export", "2000004", "--out", path, "--plan"];
+    let opts = flags();
+    words.extend(opts.iter().map(String::as_str));
+    let (exit, plan) = fwaste("race-preview", &words);
+    assert_eq!(exit, 0);
+    assert!(!out.exists());
+    let next = argv_of(&plan.next_actions[0].argv);
+    let start = std::sync::Barrier::new(2);
+    let attempt = |name| {
+        start.wait();
+        fwaste(name, &next)
+    };
+    let (left, right) = std::thread::scope(|s| {
+        let worker = s.spawn(|| attempt("race-first"));
+        let other = attempt("race-second");
+        (worker.join().unwrap(), other)
+    });
+    let (winner, refused) = if left.0 == 0 {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    assert_eq!((winner.0, refused.0), (0, 8));
+    assert_eq!(refused.1.refusals[0].code, "FWASTE-REF-530");
+    let written = winner.1.result.unwrap()["export"].take();
+    assert_eq!(written, plan.result.unwrap()["plan"]["export"]);
+    assert_eq!(written["digest"], digest(&std::fs::read(&out).unwrap()));
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_card_too_large_to_reopen_is_never_offered_or_written() {
+    let dir = fresh("too-large");
+    let mut input: Value = serde_json::from_slice(&std::fs::read(CARDS).unwrap()).unwrap();
+    input["sources"]["ca.swis.owner@2026-12-01"]["attribution"] = json!("x".repeat(1 << 20));
+    let path = dir.0.join("cards");
+    std::fs::write(&path, to_canonical_bytes(&input).unwrap()).unwrap();
+    let flags = files(path.to_str().unwrap(), FIRST);
+    let target = dir.0.join("withheld-marker");
+    let mut args = vec![
+        "twin",
+        "card",
+        "export",
+        "2000004",
+        "--out",
+        target.to_str().unwrap(),
+    ];
+    args.extend(flags.iter().map(String::as_str));
+    for step in ["oversize-write", "oversize-plan"] {
+        let (code, answer) = fwaste(step, &args);
+        assert_eq!(code, 8);
+        assert_eq!(answer.refusals[0].code, "FWASTE-REF-530");
+        assert!(answer.result.is_none() && !answer.next_actions.is_empty());
+        assert!(why(&answer).contains("1 MiB"));
+        assert!(!target.exists());
+        args.push("--plan");
+    }
+}
+
+#[test]
+fn an_export_leaves_unrecognized_or_newer_bytes_intact_even_with_the_right_site_id() {
+    let dir = fresh("keep-card");
+    let original = dir.0.join("original.json");
+    let id = "hh:2000004";
+    assert_eq!(export("kept", id, &original, CARDS, FIRST).0, 0);
+    let raw = std::fs::read(&original).unwrap();
+    let card: Value = serde_json::from_slice(&raw).unwrap();
+    let mut annotated = card.clone();
+    annotated["note"] = json!("private annotation");
+    let mut edited = card.clone();
+    edited["federal"]["annual_2023"]["amount"] = json!("999");
+    let mut altered = card.clone();
+    altered["state"]["withheld"][0]["release"]["attribution"] = json!("private annotation");
+    let mut early = card.clone();
+    early["known_at"] = json!("2026-11-30T23:59:59Z");
+    let tag = json!({"format":card["format"],"site":{"id":id}});
+    let mut duplicate = raw.clone();
+    assert_eq!(duplicate.pop(), Some(b'}'));
+    duplicate.extend_from_slice(format!(",\"site\":{}}}", card["site"]).as_bytes());
+    let newer = dir.0.join("later.json");
+    assert_eq!(export("kept-later", id, &newer, CARDS, LATER).0, 0);
+    for (case, bytes) in [
+        ("tag", to_canonical_bytes(&tag).unwrap()),
+        ("note", to_canonical_bytes(&annotated).unwrap()),
+        ("change", to_canonical_bytes(&edited).unwrap()),
+        ("source", to_canonical_bytes(&altered).unwrap()),
+        ("early", to_canonical_bytes(&early).unwrap()),
+        ("duplicate", duplicate),
+        ("trailing", [raw.as_slice(), b"\n"].concat()),
+        ("later", std::fs::read(&newer).unwrap()),
+    ] {
+        let file = dir.0.join(format!("keep-{case}.json"));
+        std::fs::write(&file, &bytes).unwrap();
+        let opts = files(CARDS, FIRST);
+        let name = file.to_str().unwrap();
+        let mut argv = vec!["twin", "card", "export", id, "--out", name];
+        argv.extend(opts.iter().map(String::as_str));
+        for action in ["write", "preview"] {
+            if action == "preview" {
+                argv.push("--plan");
+            }
+            let (exit, env) = fwaste(&format!("keep-{case}-{action}"), &argv);
+            assert_eq!(exit, 2, "{case} {action}");
+            assert!(env.result.is_none() && cmd_argvs(&env).is_empty());
+            assert!(why(&env).contains("Nothing was written"));
+            let encoded = serde_json::to_string(&env).unwrap();
+            assert!(!encoded.contains("private annotation"));
+            assert!(!encoded.contains(file.file_name().unwrap().to_str().unwrap()));
+            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        }
+    }
+}
+
+#[test]
+fn an_unrecognized_destination_does_not_identify_the_reporter() {
+    let dir = fresh("private-note");
+    let note = dir.0.join("inspector's private file");
+    let written = b"local annotation to keep";
+    std::fs::write(&note, written).unwrap();
+    let mut first = None;
+    for (i, site) in ["hh:2000001", "hh:2000004"].into_iter().enumerate() {
+        let mut args = vec![
+            "twin",
+            "card",
+            "export",
+            site,
+            "--out",
+            note.to_str().unwrap(),
+        ];
+        for phase in ["write", "preview"] {
+            if phase == "preview" {
+                args.push("--plan");
+            }
+            let reply = read(&format!("unrecognized-{i}-{phase}"), &args, LATER, 2);
+            let text = serde_json::to_string(&reply).unwrap();
+            for private in [
+                "2000001",
+                "2000004",
+                "inspector's private file",
+                "local annotation",
+            ] {
+                assert!(!text.contains(private));
+            }
+            assert!(why(&reply).contains("Nothing was written"));
+            assert!(why(&reply).contains("--out"));
+            assert!(reply.result.is_none() && cmd_argvs(&reply).is_empty());
+            assert_eq!(std::fs::read(&note).unwrap(), written);
+            if let Some(expected) = &first {
+                assert_eq!(&reply, expected);
+            } else {
+                first = Some(reply);
+            }
+        }
+    }
 }
 
 #[test]
@@ -722,6 +1570,13 @@ fn an_export_killed_mid_record_leaves_the_last_one_whole() {
         .expect("the record it was writing");
     let half = std::fs::read(&part).unwrap();
     assert!(!half.is_empty() && serde_json::from_slice::<Value>(&half).is_err());
+    use std::os::unix::fs::PermissionsExt as _;
+    for path in [&out, &part] {
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
     // The reviewer's queue and the contradictions behind it still agree, and the next export completes.
     assert_eq!(ids("queue-after", "tasks", "tasks"), queue);
     assert_eq!(
@@ -732,5 +1587,9 @@ fn an_export_killed_mid_record_leaves_the_last_one_whole() {
     assert_eq!(exit, 0, "{}", why(&env));
     assert_eq!(env.result.unwrap()["export"]["replaced"], digest(&first));
     let whole = std::fs::read(&out).unwrap();
+    assert_eq!(
+        std::fs::metadata(&out).unwrap().permissions().mode() & 0o077,
+        0
+    );
     assert!(whole.starts_with(&half) && whole.len() > half.len());
 }

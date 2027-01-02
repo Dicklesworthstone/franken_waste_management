@@ -124,7 +124,10 @@ gaps and how to build and verify the current edition.
 >   timestamps ([`evidence/bootstrap/BD-000/`](evidence/bootstrap/BD-000/)).
 > - The ask set for franken_accounting (**BD-152**) is filed as
 >   [franken_accounting#19](https://github.com/Dicklesworthstone/franken_accounting/issues/19).
->   Its offline check still refuses the missing cross-reference on UA-FA-WM-03.
+>   Run `python3 -I tests/e2e/bd-152/check.py` offline. It checks the full dated
+>   record against the archived copy before reading the references. The original
+>   still exits 8 for the missing UA-FA-WM-03 cross-reference. Preserve it as filed.
+>   Keep any verified upstream reference or explicit §0.5 disposition separate.
 > - The Rust workspace has `xtask check-allowlist` (**BD-010**), `xtask check-agents-md` (**BD-010a**),
 >   `fwaste-wire` (**BD-011**: the `FMT-ENV-1` envelope, false-only no-claim flags, exact decimal strings and the
 >   canonical JSON codec) and `fwaste-core` (**BD-012**: exact custody mass in micrograms over the admitted input
@@ -161,10 +164,10 @@ gaps and how to build and verify the current edition.
 >   creates a private runner home (0700) holding an Ed25519 key (0600) and the registered commands; `key` prints the
 >   trust-file row. `fwaste-gaterun gate <id>` clones the repository at a pinned commit into a fresh checkout, so
 >   uncommitted edits never reach it. It runs only the command the home registers for that gate, with a timeout. It
->   then signs a `GateRecord` over the result, log digest, `Cargo.lock` digest and toolchain, and
+>   then signs a `GateRecord` over the result, log digest, [dependency locks](#select-a-gate-run-in-advance) and toolchain, and
 >   `fwaste-verify record` accepts that record. `ka run <id>`, `ka run --matrix <milestone>`, `e2e <name>` and
 >   `monitor <name>` run their own registered kinds the same way. A record binds its registered inputs, hashed
->   from the clean checkout. Before signing it rechecks the checkout, lockfile, input paths and digests,
+>   from the clean checkout. Before signing it rechecks tracked files, the index, dependency locks, input paths and digests,
 >   and the runner's command file. A change leaves a log without a record. Rerun into a new output.
 >   An `e2e` script must supply the [complete registered sequence](#check-a-registered-step-sequence).
 >   For an individual run, [select the checkout, command and inputs in advance](#select-a-gate-run-in-advance).
@@ -191,9 +194,16 @@ gaps and how to build and verify the current edition.
 >   tools and their prerequisites from §57, adds the day-one capture and checks these 11 tasks against
 >   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. The checker pairs
 >   all 46 integration rows in §57.21 with their scenario sections and required commands.
->   `result.scenario_commands` lists the assignments. BD-238 through BD-241 have compiled
+>   `result.scenario_commands` lists the assignments.
+>   [BD-037](#inspect-a-mirror-publication-offline), [BD-038](docs/state-records.md#replay-the-installed-twin),
+>   [BD-039](docs/haul-paths.md#check-it), [BD-200](#verify-the-december-outage-drill), BD-202,
+>   BD-203, [BD-227](#replay-the-installed-f3-mirror), [BD-228](#check-the-installed-regional-review),
+>   [BD-229](#replay-the-installed-market-comparison),
+>   [BD-230](#replay-the-exact-bootstrap-diagnostic), [BD-231 and BD-232](#replay-the-texas-review)
+>   and BD-238 through BD-241 have compiled
 >   step inventories. Run `fwaste-verify plan check | jq '.result.scenarios_without_steps'`
->   to see which scenarios still need one (currently 42). `fwaste-gaterun`
+>   to see the 30 remaining scenarios.
+>   `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
@@ -234,8 +244,8 @@ gaps and how to build and verify the current edition.
 >   November 30 B4 source bytes still need authentication.
 > - **BD-025** (the KA-to-module matrix, half of GATE-SCOPE-02) is in progress. Each row's module and milestone in
 >   `registries/ka.toml` must equal Appendix K.5's assignment for its base number. The 87 assigned base numbers
->   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 19 have a
->   runner declaration, including the unresolved case 76. The other 61 still need one.
+>   split into 76 at M1 and 11 at M2. Four lettered variants bring M1 to 80 cases. Now 38 have a
+>   runner declaration, including the unresolved case 76. The other 42 still need one.
 >   `bash tests/e2e/gate-scope-02/bd-025.sh` runs the matrix check and BD-027's trace under one
 >   run id.
 > - **BD-084a** (the first decision card, GATE-DECIDE-01's M0 arm) is in progress.
@@ -247,6 +257,8 @@ gaps and how to build and verify the current edition.
 >   register. A profile with no determination (REF-808), mixed bases (REF-122) or a local-KPI objective (REF-174,
 >   REF-185) is refused. The λ-certified card and `--site` are BD-084's, at M1.
 >   With `--plan`, the command reads the same profile and returns the same decision and uncertainties.
+>   With `--annual-cy`, [compare the years of lost contribution](#compare-the-years-of-lost-contribution)
+>   at a stated incumbent volume.
 >   Direct and prepared quotes carry [the same quantity claims](#check-the-amounts-on-a-quote).
 >   Check `result.plan.profile_sha256` against the file you reviewed. Preparing this quote creates
 >   no admission or commit token. REF-808 directs you to the authorized waste acceptance reviewer.
@@ -283,11 +295,15 @@ gaps and how to build and verify the current edition.
 >   vintages never reach an earlier cut. Each resolution is scored by its registered rule (CRPS, Brier, interval
 >   or log score). The leaderboard and monitor compare unique pairs on the same published outcome.
 >   A breach requires downgrading the model's known claims to `Estimated` and widening intervals until
->   recalibration. The read-only monitor reports that requirement. Applying it to claims remains open.
+>   recalibration. The [claim check](#check-a-forecast-backed-claim-after-a-breach) can inspect a
+>   superseding estimate. Reading the monitor leaves the original claim untouched.
 >   [A sample forecast](#register-and-check-a-sample-forecast) stores its draws before registration.
 >   The score is the exact CRPS of its empirical distribution. Historical follow-up commands keep the
 >   observation cut. The triage list keeps a forecast pending until its declared vintage has one
 >   unambiguous observation.
+> - **BD-018** exposes [historical calibration](#replay-a-calibration-at-a-historical-cut) through
+>   `fwaste replay <run> --as-known-at <t> --calibrate <file>`. The M0 exercise checks the
+>   earlier cut after a correction. The M1 exit gate remains open.
 > - **BD-013** (claim model) is in progress. A claim cannot exist without an evidence class and a basis (REF-210),
 >   and its value is read only together with them and its five-dimension knowledge state. Quantity sets intersect
 >   only jointly valid members, return the set when asked for a point (REF-230), and show contradictions rather
@@ -348,7 +364,7 @@ gaps and how to build and verify the current edition.
 >     a certified enclosure when the decimal does not terminate). A bare ton, a stateless volume, a change of mass
 >     basis or a mass ↔ volume conversion without a density is refused. `fwaste robot-docs units` lists the units,
 >     qualifiers and examples;
->   - `fwaste replay <run> [--as-known-at <t>]`;
+>   - `fwaste replay <run> [--as-known-at <t>] [--calibrate <file>]`;
 >   - `fwaste receipt export <run> --out <dir> --plan` checks the committed journal and payloads, then shows the
 >     destination, head, receipt count, expired payloads and any torn tail without creating a directory. Choose an
 >     absent or empty directory outside the run. Drop `--plan` to export the current committed prefix and have it
@@ -488,7 +504,7 @@ bead polishing; they have been applied and do not run again.
 
 ### Try the installed CLI from any directory
 
-Run `fwaste robot-docs tour` from any directory. Its `examples` contain three synthetic input files with
+Run `fwaste robot-docs tour` from any directory. Its `examples` contain five synthetic input files with
 their SHA-256 digests. The tour's commands use the same readers and calculations as local files. The
 examples are separate scenarios. The quote uses the density and remaining life in its own profile.
 
@@ -505,15 +521,71 @@ fwaste airspace status --survey fwaste:example/loads --pin "$pin" \
 The quote changes sign at about 13.18 years. The [three-load survey](docs/airspace.md#follow-placed-loads-back-to-the-scale)
 shows 40 to 60 short tons of remaining capacity. Run it one second earlier to see how a late approval changes that range.
 
+With local inputs, a missing `--network` or `--survey` file gives exit 5 when
+the supplied digest is well formed. Import the approved file and keep the
+original `--pin` on the retry. A mismatched file fails verification with exit 8.
+
 The [haul example](docs/haul-paths.md) follows one origin to two landfills. The roads are dated June 30.
 The prices and the recorded paths first appear on July 1. The direct trip north costs $52.80 to $61.07
 per short ton delivered. Flow control rules out the transfer to the same landfill.
+If the direct route has a daily limit of zero, the northern landfill is unreachable on these terms.
+Allowing the transfer would bring it back at $60.24 to $69.14, above the southern route's $45.88 to $57.39.
 
 ```bash
 pin="$(fwaste robot-docs tour | jq -er '.result.examples.network.sha256')"
 fwaste market paths --origin cell-17 --network fwaste:example/network --pin "$pin" \
   --as-of 2026-07-01T00:00:00Z |
   jq '.result | {priced_on, roads: .snapshot.as_of, paths: [.paths[] | {path, usd_per_st, stopped_by}]}'
+```
+
+The last two files pair a federal index with dated state records. Find a program listing and inspect
+the same filing on either side of a correction. These commands need no network or local data files.
+
+```bash
+tour="$(fwaste robot-docs tour)"
+sites="$(printf '%s' "$tour" | jq -er '.result.examples.sites.sha256')"
+cards="$(printf '%s' "$tour" | jq -er '.result.examples.state_cards.sha256')"
+fwaste site search --name 'Listed four' --index fwaste:example/sites --pin "$sites" \
+  --cards fwaste:example/state-cards --cards-pin "$cards" \
+  --as-of 2026-12-20T20:36:24Z | jq '{hits: .result.search.hits, next: .next_actions}'
+for cut in 2026-12-20T20:36:24Z 2026-12-20T20:36:25Z; do
+  fwaste site show lmop:24 --set --index fwaste:example/sites --pin "$sites" \
+    --cards fwaste:example/state-cards --cards-pin "$cards" --as-of "$cut" |
+    jq '{reading: (.result.site.remaining.state_evidence | {status, comparison}), next: .next_actions}'
+done
+```
+
+The first state range is 40 to 90 short tons, leaving a gap of 856 short tons. One second later
+the revised range of 360 to 810 short tons overlaps the federal estimate. Use `--members` in
+place of `--set` to see the source rows and earlier comparison. Neither reading identifies
+a single physical capacity. The [state records guide](docs/state-records.md) follows the
+filings through to the named parties and the evidence needed to resolve a disagreement.
+
+When reading local files, keep both pins from the reviewed release. A missing
+index or state file with a valid pin gives exit 5 and `FWASTE-REF-253`. Import
+that file and retry the same command. Links and changed bytes give exit 8
+and `FWASTE-REF-530`. Check the source before replacing a pin.
+
+Try adding [`--threshold-st 507`](docs/state-records.md#test-a-capacity-requirement)
+to both reads. Look at `state_evidence.comparison.threshold`. In the second
+reading the federal upper bound displays as 507 short tons, yet the unrounded
+balance falls short. Whether the state figure clears 507 depends on density.
+
+The [ownership replay](docs/state-records.md#check-the-57-california-ownership-comparisons)
+checks the original 57 California sites. A public-sector label explained
+32 of the historical agreements. Only 15 sites have a direct name or brand clue.
+
+To find the reporters that need a fresh look after a SWIS update, use
+[`state_cards.py --changes`](docs/state-records.md#find-what-changed-at-each-release).
+It compares each release to its predecessor and separates new disagreements,
+ranges that now overlap and sites that can no longer be compared.
+
+To understand a term, look it up in the domain list. Each entry explains the units, what the
+observation covers and which commands this build implements. The separate `nouns` list groups
+all registered commands by their first word.
+
+```bash
+fwaste robot-docs nouns | jq '.result.domain_nouns[] | select(.name == "AUF")'
 ```
 
 To review or vary the quote, save the exact bytes to a new file. The example approval covers only this synthetic
@@ -532,6 +604,11 @@ Pass every argument as UTF-8. An undecodable argument stops the command with exi
 before it can create files. If you supply `--principal`, use the exact caller name in
 Unicode NFC. If a recovery command cannot reproduce a mandate path exactly,
 follow the printed instructions with the same caller, mandate and observation time.
+
+For a portable quote, supply the profile and any mandate as regular files in
+the working directory. A symbolic link cannot stand in for either import.
+A receipt check with `--receipt-pin` also rejects a linked destination. Use
+a private directory you control and keep it unchanged during verification.
 
 ### Follow a milestone refusal
 
@@ -555,11 +632,38 @@ a density claim returns `FWASTE-REF-906`. A grant limited to `units.convert` get
 action. If it also permits `robot-docs.units`, the command opens the units guide with the
 original caller, grant and cutoff. The CLI checks the grant again when you run the command.
 
+Append `--plan` to `gate status`, `effect status`, `replay diff`, `forecast show`
+or `forecast leaderboard`. A successful preview includes `result.plan.read_pin`.
+Run `next_actions[0].argv` as individual arguments after checking the inputs.
+
+```bash
+fwaste gate status --milestone M0 --plan |
+  jq '{review: .result.plan, retry: .next_actions[0].argv}'
+```
+
+The command carries `--read-pin` and checks current access. If the result changes,
+review the new preview before adopting another pin. A successful review of a gate
+inventory can still say `closable: false`. No review grants write access.
+
 After a successful receipt export, `result.bundle` names the copy that was verified. The
 check command prefixes a leading dash with `./` so the verifier reads a path. For a name
 such as `record <batch1>`, the response gives a human action because the wire format
 reserves angle brackets for placeholders. Pass the path as one argument to
 `fwaste-verify bundle`. The copy already exists.
+
+To hand off that export, send the verified directory and give the recipient
+`result.manifest_digest` through a separate trusted channel. The printed
+`result.portable_check.argv` runs from inside the received copy. It has no sender
+paths. With the original `sha256:` value in `pin`, run
+
+```bash
+fwaste-verify bundle . --receipt-pin "$pin"
+```
+
+The digest covers the exact bytes of `MANIFEST.sha256`. The verifier requires
+the full receipt sequence, the journal and the listed files. An empty destination
+gives exit 5 before import. A different valid export, an unlisted file or a missing
+receipt fails verification with exit 8. Keep the original pin when retrying.
 
 To check this against a matching M0 binary on your path, run from the repository root with Python 3.11 or newer.
 
@@ -602,6 +706,13 @@ rewrite. Review the draft again after each edit. A clean scan confers no authori
 
 ### Restore the W0 material tables
 
+Set `FWASTE_WASTEDB_ROOT` to choose the installation explicitly. Otherwise the CLI
+walks up from the current directory and stops at the first `wastedb` with a
+`packs` or `sidecar` entry. If either half is missing, repair that installation
+or select another one explicitly. A complete copy higher up the tree cannot
+supply a missing measurement. A source directory named `wastedb` with neither
+entry leaves discovery unchanged.
+
 If a material query, density conversion or doctor check reports FWASTE-REF-105, 205 or 513,
 run the printed reference check. It compiles the five tables and extension sidecar packaged
 with this binary twice. It leaves the selected installation alone.
@@ -642,11 +753,52 @@ prior gives 720 kg for one cubic meter of loose material.
 fwaste units convert --from "1 m3 loose" --to "kg as_received" --density ferrous.hms1.density
 ```
 
-The result is an estimate. Inspect `result.density_claim` for the source,
-uncertainty interval and bundle digest. The W0 qualifiers `as_received_wet`
+The result is an estimate. Inspect `result.density_claim` for the claim ID,
+source, uncertainty interval, claim digest and bundle digest. To compare
+the conversion with a lookup, match `result.evidence.from` in both replies.
+It identifies the exact claim, so revising a bound changes the reference
+even when the claim ID and point estimate stay the same.
+
+To review the conversion first, add `--plan`. The preview checks the evidence
+and gives you a command pinned to that release. It withholds the converted value.
+
+```bash
+fwaste --plan units convert --from "133.5 kg" --to "m3 loose" --density bd.msw.loose |
+  jq '{pin: .result.plan.pin, command: .next_actions[0].argv}'
+```
+
+Pass the printed `argv` as separate arguments. The command carries the bundle digest
+in `--pin`. If any part of the release changes, even an unrelated prior, the request
+stops with FWASTE-REF-513. Restore the reviewed release or inspect the replacement
+before preparing another conversion. A pin requires `--density`.
+
+For a quantity reported as “500 kt”, establish which ton the source used before
+converting. Enter `500000 t` for metric tons or `500000 st` for short tons. The
+ambiguous abbreviation yields FWASTE-REF-100 even in a preview.
+
+For a load of 10 metric tons of loose municipal waste, inspect the numerical
+precision of the volume and the uncertainty of the density separately.
+
+```bash
+fwaste units convert --from "10 t" --to "m3 loose" --density bd.msw.loose |
+  jq '.result | {volume: .representation, density: .density_claim.uncertainty}'
+```
+
+At the estimated 133.5 kg/m³, the exact quotient is 20,000/267 m³. The
+`certified_enclosure` from 74.906367041198 to 74.906367041199 m³ accounts
+only for writing that quotient as a decimal. The density estimate itself
+has bounds of 89.0 and 178.0 kg/m³. Substituting those densities gives
+about 112.36 and 56.18 m³ respectively for the same load.
+
+The W0 qualifiers `as_received_wet`
 and `as_received_dry` both describe material as received. The density keeps
 the original qualifier. Converting to dry solids would require a moisture
 measurement.
+
+Lookup and conversion preserve the precision of each source measurement.
+For example, a density entered as `1.3350e2` in a W0 table carries a value
+of `133.50` and a quantum of `0.01` kg/m³. Each bound keeps its own quantum.
+On the command line use ordinary decimals, as in `--from "133.5 kg"`.
 
 Use the claim ID for the material and its state. Loose, cart, compacted in
 truck and baled volumes have different densities. The CLI spells the truck
@@ -664,6 +816,27 @@ fields. Use `--list-states` for bulk densities. Either list accepts optional
 fwaste wastedb query --list-states --material occ_11
 fwaste wastedb query --validity --material msw_paper --property bmp_per_dry_mass
 ```
+
+An unfiltered list offers one command per property. A filtered list offers
+one action per row, in the same order. For example, inspect the two baled
+cardboard sources and the exact command for each.
+
+```bash
+fwaste wastedb query --validity --material occ_11 --property bulk_density_baled |
+  jq '. as $list | .result.claims | to_entries[] |
+      {id: .value.claim_id, source: .value.source_ref, action: $list.next_actions[.key]}'
+```
+
+Run a command action as an argument array. It carries the material, property,
+basis, conditions, caller, date and `--pin` for this bundle. If the selectors
+cannot reopen that row unambiguously, the action asks for a review. An empty
+list offers no commands. A changed table or sidecar invalidates the pin
+even when the reported value stays the same. The installation's bundle
+and sidecar pins still apply.
+
+Add `--plan` to a pinned lookup to check the installed release and selection
+without returning a measurement. Follow its command to recheck and read.
+Without `--pin`, a plan checks the request syntax before installation.
 
 For example, two estimates of baled OCC-11 have the same value, 593.3 kg/m³.
 The EPA prior and the paper grade specification have different sources.
@@ -858,7 +1031,7 @@ timeout -k 10 120 python3 -I -B tests/e2e/bd-050/test_installed.py \
 Replay hashes the copy you supply without executing it. That copy may
 live elsewhere. The recorded commands must still use the proposed path,
 even if someone changed the log and every capture header together. Replay
-checks the original responses and challenges 50 altered copies in memory.
+checks the original responses and challenges 53 altered copies in memory.
 For older runs, omit both replay options to check the responses without
 verifying the executable. A proposal alone cannot prove which process ran
 or serve as a signed gate record.
@@ -1016,6 +1189,13 @@ reuse rights. Upstream qualification remains open.
 
 ### Follow a claim refusal
 
+To preview any claim read, add `--plan`. The CLI checks the requested operation
+at the selected cut, including the evidence and fusion rules. A successful
+preview returns `.result.plan.pin` for the bytes it read. The command in
+`.next_actions[0].argv` carries that pin and the file path even when the store
+came from `FWASTE_CLAIM_STORE`. A pin keeps the two reads on the same bytes.
+Review the source separately before relying on its claims.
+
 Keep the store and any mandate private. The response can contain paths to both. For example,
 when two methods disagree, inspect the set and both methods before using a single value.
 
@@ -1078,6 +1258,221 @@ Keep the receipt bundle private. It includes the actual draws for committed fore
 Cleanup follows those references, and replay and offline verification check the bytes and
 count. A missing or altered sample fails verification (FWASTE-REF-530). An authorized expiry
 retains the commitment and prevents scoring from those draws (FWASTE-REF-511).
+
+If the reply goes missing, repeat the original authorized commit with the same
+occurrence and reviewed plan. For both registrations and resolutions the CLI checks
+the journal first. A matching commit returns its original sequence, root and receipt
+without taking the active writer’s lease. If the occurrence has a different intent,
+FWASTE-REF-532 calls for reconciliation. The refusal withholds the stored digest.
+A new occurrence represents a new effect, so check the original before issuing one.
+
+Recovering an acknowledgement does not restore expired data. An unexpired
+payload or sample must still match its stored digest. The caller’s copy cannot
+silently replace a damaged object.
+
+### Compare forecasts across releases
+
+Use the same observation cut when checking a monitor against the leaderboard.
+For example, to look at a final release for one model in a private run:
+
+```bash
+cut=2027-05-06T00:00:02Z
+fwaste forecast leaderboard --run "$run" --model "$model" --as-known-at "$cut" |
+  jq '.result.rows[] | select(.vintage == "final") | .comparison.observations[] |
+      {subject, horizon_start, horizon_end, paired_loss, excess, excluded}'
+fwaste forecast monitor "$run" --monitor "$monitor" --as-known-at "$cut" |
+  jq '.result | {status, comparisons}'
+```
+
+The monitor file selects the model, its declared baseline and the final vintage.
+The leaderboard includes a revision once either side of a matching target has
+received it. If February has a final value but March and April do not, all three
+months remain visible. Only eligible pairs contribute to the mean difference.
+An explicit `--vintage final` also lets you inspect the waiting list before the
+first final release arrives.
+
+For each pair, `paired_loss` shows the common outcome, its publication time in
+Unix seconds and the two losses used in the subtraction. With a single median
+of 110, an observation of 100 and a baseline of 100, the losses are 10 and 0.
+The excess is +10, so the model did worse. An ambiguous baseline or a different
+observation leaves both `paired_loss` and `excess` empty and supplies `excluded`.
+
+To follow an outstanding forecast, use its registration key from the row:
+
+```bash
+fwaste forecast show "$run" --forecast "$key" --as-known-at "$cut" |
+  jq '.result.forecasts[] | {target, resolutions, may_back}'
+```
+
+The target is the release declared at registration. A correction cannot satisfy
+a missing first release. The publication day runs through 23:59:59 UTC. A release
+published at that second and retrieved after midnight was published on time.
+The target reports publication, retrieval and ledger admission separately once
+the observation is visible. An explicit unresolved entry retains its reason.
+Bare triage with `FWASTE_TRIAGE_LEDGER` and `--as-of` uses the same target and
+counts outstanding forecasts past their publication day. At the ledger head
+`deadline_passed` is null because a simulation can hold future releases.
+A local sequence witness alone cannot support a public prospective claim.
+
+To run the synthetic comparison and lost-reply exercises from the repository root, use
+
+```bash
+bash tests/e2e/bd-016/run.sh --registration
+bash tests/e2e/bd-016/run.sh --registered
+bash tests/e2e/bd-202/run.sh --registration
+bash tests/e2e/bd-202/run.sh
+```
+
+The 19-step registry check compares a forecast of 110 and a baseline of 100
+against an observation of 100. The excess loss is 10. A second eligible baseline
+of 130 makes the pairing ambiguous even before its score arrives. Using a
+different observation for the baseline also withholds the comparison. Reversing
+the order of registration must leave these conclusions unchanged.
+
+The 32-step recovery check closes the output pipe before the CLI can deliver
+its receipt. After restarting the writer it races two retries with a status read,
+then checks the single durable effect. An expired mandate gets the same refusal
+for an existing and a missing occurrence, even with an earlier query date.
+A later correction changes the available scores. The original dated response and
+the earlier claim’s evidence must remain reproducible.
+
+For the closure audit keep both GATE-LEDGER-01 scenarios, `e2e:bd-016` and
+`e2e:bd-202`, and each prerequisite’s own evidence. A local run exercises the
+commands and offline checks. Only an authorized runner can sign the record.
+
+### Find where two journals first disagree
+
+Run a strict comparison on two ledgers or receipt exports. Add the same
+`--as-known-at` cutoff to either command to limit the histories under review.
+
+```bash
+fwaste replay diff --a "$left" --b "$right"
+fwaste replay diff --a "$left" --b "$right" --common-prefix
+```
+
+The strict comparison exits 8 with `FWASTE-REF-531` when verified histories
+differ. Follow its printed arguments to inspect that exact difference. They
+include `--common-prefix` and a read pin covering both histories. If either
+history changes within the cut, review the new comparison.
+
+The second command asks where agreement ends. A successful inspection can
+report `match: false`. Compare `common.head` and `common.entries` with each
+side’s `first_unmatched`. A null entry means that side ended at the common
+root. Sequence numbers distinguish entries committed in the same second.
+A damaged input still blocks inspection. Reconcile the source records and
+repeat the strict comparison before relying on the disputed entries.
+
+### Replay a calibration at a historical cut
+
+Use a local Sim ledger with read access to both replay and forecast show.
+The [monthly example](tests/e2e/gate-data-02/monthly.json) supplies synthetic
+observations in the order the operator learned them. Set `run` to an existing
+ledger directory. The command opens no writer.
+
+Add `--plan` to the replay below to check the series and the journal at the
+requested cut without printing the observations or their aggregate. Run the
+argument vector in `next_actions[0].argv` to read the result. It carries
+`--calibration-pin` for the exact series bytes and `--ledger-root` for the
+prefix. Both reads require the same two permissions. A matching digest
+identifies what you supplied. It does not verify source admission.
+
+Historical replay and replay comparisons check the committed journal through its
+current head. They verify the payloads and forecast samples needed at the requested
+cut. A missing object that first appeared later does not change the earlier answer.
+A damaged earlier object blocks it. Recorded retention expiry remains visible.
+
+```bash
+series=tests/e2e/gate-data-02/monthly.json
+for cut in 2027-04-15T00:00:00Z 2027-06-15T00:00:00Z; do
+  fwaste replay "$run" --as-known-at "$cut" --calibrate "$series" |
+    jq '.result.calibration | {cut, ledger_head, snapshot_digest, sample_count,
+      total, exact_mean, mean_lo, mean_hi}'
+done
+```
+
+| Information available | January–March total | Monthly mean |
+|---|---:|---:|
+| April 15 | 3,300 t | 1,100 t |
+| June 15 | 4,300 t | 1,433.333333333333 to 1,433.333333333334 t |
+
+The revised January figure was published on April 10 but first obtained on
+May 20 at 00:01 UTC. It cannot enter the April result. The later unadmitted
+February row cannot replace the accepted value with zero. April belongs to
+validation and contributes nothing to either mean.
+
+Each observation states its source, entity, measurand, valid dates, publication
+and knowledge dates, vintage, decimal value, unit, basis, source digest and
+admission flag. Use one series, increasing vintages per interval, nondecreasing
+knowledge times and half-open windows. A row spanning both windows yields
+FWASTE-REF-207. Inserting a backdated row into the history yields FWASTE-REF-208.
+The JSON input is limited to 8 MiB. Its source and admission flags are supplied
+by the caller. The result marks `admission_verified` false.
+
+Read the total and mean bounds with the `source`, `entity`, `measurand` and
+`basis` in `result.calibration`. The evidence records how the summary was
+derived. Its knowledge state is Estimated, even when the supplied amounts
+give an exact mean. The arithmetic cannot establish the accuracy of the
+underlying tickets.
+
+Use decimal strings for amounts and give each JSON key once. Both errors
+return exit 2 with a repair that omits the input value.
+
+```bash
+bash tests/e2e/gate-data-02/bd-018.sh
+bash tests/e2e/gate-data-02/bd-018.sh --registration
+bash tests/e2e/gate-data-02/bd-018.sh --registered
+```
+
+The first command prints all 36 steps. The second prints the registration for
+`e2e:bd-018`. The third runs the same checks and emits the six ledger and
+fifteen replay steps for GATE-DATA-02. It also requires all fifteen triage
+steps on GATE-SURF-01. Those belong to BD-031 and stay out of this record.
+
+Before signing, the runner checks the original responses against the registered
+observations. It reconstructs the ticket history at each cut, the stored
+forecast witness, the selected revisions and both bounds of the mean.
+For the forecast recovery audit, supply the approved M0 fixture record for
+BD-018 alongside the BD-016 and BD-202 records and their prerequisites.
+The fixture earns no milestone credit. Only the full M1 run can satisfy
+the GATE-DATA-02 exit.
+
+### Check a forecast-backed claim after a breach
+
+A bare `claim show` reads the historical record. For a forecast-backed value it shows
+`monitor_review.state` as `unchecked`. To use that value as Known internally, review the
+linked registration in the same world and run. The grant must allow both `claim.show`
+and `forecast.monitor`. Use the ID in the claim store for `$claim` and the corresponding
+registration key for `$key`.
+
+To preview just the monitor, add `--plan` to `forecast monitor` below. The
+suggested command keeps the selected key, transaction cut, `--monitor-pin`
+and `--ledger-root`. Without a cut, it checks the current head. A change to
+the file or the selected prefix returns `FWASTE-REF-530`. Review the new
+inputs before requesting another plan.
+
+```bash
+fwaste forecast monitor "$run" --forecast "$key" --monitor "$monitor" --as-known-at "$cut" |
+  jq '.result | {status, first_breach, recalibration_required, comparisons}'
+fwaste claim show "$claim" --store "$store" --run "$run" --monitor "$monitor" \
+  --as-of "$cut" --require-known
+```
+
+The forecast key selects the scoring basis. A different instrument can have the opposite
+loss on the same day. Its result cannot cancel a breach on this basis. Read `first_breach`
+even when the current status is `within`. The first breach visible at the cut still calls for
+recalibration and a new registration. A later good score cannot restore Known status.
+
+After a breach, `--require-known` returns `FWASTE-REF-201`. To inspect a wider estimate,
+replace that flag with `--widened "$estimate"`. The store must already contain a record
+that supersedes the original, was recorded at or after the breach, and keeps the forecast,
+basis, evidence and lineage. The interval under named assumptions must contain the original
+point or interval and extend it on at least one side. Missing or inadequate bounds give
+`FWASTE-REF-202`. The command writes nothing.
+
+Add `--plan` to review the read before opening the result. The suggested command binds
+`--pin` to the store, `--monitor-pin` to the monitor file and `--ledger-root` to the ledger
+prefix at that cut. Recheck the files and time if a pin fails. The successful claim read
+offers a second command to inspect the exact pairs and loss history.
 
 ### Seal and replay a terminal valuation
 
@@ -1142,6 +1537,42 @@ separately from milestone admission. The offline verifier checks both retained r
 pins and the two capacity reports before accepting a local recovery transcript.
 These are acceptance requirements. A task or test plan alone supplies no evidence of delivery.
 
+### Repeat the installed demonstration
+
+Use the matching checkout and installed `fwaste` and `fwaste-verify` programs in
+an isolated Linux environment with only loopback. You need Bash, GNU timeout,
+Python 3.11 or later and both `C` and `C.UTF-8` locales. Set `bin` to the installation’s
+bin directory and `work` to a new private directory name. Both must be outside the
+checkout. Use a nonpersonal description of the machine in `machine`. Run from the
+source revision used to build the installation.
+
+```bash
+bash tests/e2e/bd-205/run.sh --installed "$bin" --work "$work" \
+  --machine-class "$machine" --source-revision "$(git rev-parse HEAD)"
+```
+
+The demonstration uses synthetic inputs. It follows the printed commands before
+and after import, changes evidence and checks recovery. Each locale gets a fresh
+import and a second read with the same application directories. The run records
+elapsed times separately. It does not control the operating system cache or
+qualify latency. The source revision is a caller declaration. The program hashes
+the installed binaries, input files and original replies.
+
+Keep the final summary from stderr. Send `run_id` and `handoff_pin` separately
+from the private copy of `handoff.json`, `steps.jsonl` and `captures/`. On another
+machine, use the matching scripts and an independently trusted installation.
+Set `copy` to the directory holding those three items and run
+
+```bash
+bash tests/e2e/bd-205/run.sh --installed "$bin" --replay "$copy" \
+  --run-id "$run_id" --handoff-pin "$handoff_pin"
+```
+
+Replay checks the original outputs against the expected decisions and invokes
+`fwaste-verify steps`. The two gate views compare inventory only. This exercise
+has no runner signature, verifies no milestone exit record and leaves MCP
+qualification unresolved. It cannot close BD-205.
+
 ### Read a facility from the public capture
 
 With the [BD-000](evidence/bootstrap/BD-000/WARC.sha256) EPA rows archive on disk, extract
@@ -1176,6 +1607,38 @@ The reader preserves both copies and their method labels for the compiler's dupl
 Quantities are metric tons. An empty source marker supplies no tonnage. With no annual evidence
 the reader returns `FWASTE-REF-260`. Source rows alone establish neither a site identity match
 nor a capacity estimate. Run `python3 -I -B -m unittest discover -s tools/week1_capture` without the archive.
+
+#### Rebuild the native twin inputs from an admitted mirror
+
+With the federal [BD-001 store](#reconcile-a-native-mirror-with-the-public-capture)
+available, either adapter can run without the two original WARCs. Pick a new private
+page directory or point both commands at the same complete set of 98 responses.
+Use a fresh output directory for each pair of arrays.
+
+```bash
+store=data/bd001-public/store
+pages=data/twin-pages
+cut=2026-12-01T05:46:24Z
+python3 -I -B tools/week1_capture/ghgrp.py --facility-id 1005392 \
+  --from-mirror "$store" --pages "$pages" --as-known-at "$cut" --out data/filing-1005392 |
+  jq '{mirror, rows_sha256, mirror_argv}'
+python3 -I -B tools/week1_capture/lmop.py \
+  --from-mirror "$store" --pages "$pages" --as-known-at "$cut" --out data/identity-arrays |
+  jq '{mirror, unique_program_ids, ambiguous, no_program_match, mirror_argv}'
+```
+
+Run the returned `mirror_argv` as separate arguments. Pass `--mirror-binary PATH` to use
+the same executable for the reads and the calculation. Check that its help lists
+`--require-through` and `--rows-sha256` before relying on the cumulative result.
+The page reader checks native access again and verifies both digests of each response.
+It leaves a partial or changed directory untouched. Use a new path to recover a damaged set.
+The original archive digests identify the source release. `mirror.inventory_sha256`
+identifies the admitted snapshots and `export_authorized` stays false.
+
+The last HH page arrived at `05:44:05Z` and the workbook at `05:46:21Z`. The full mirror
+release became available three seconds later. The restored crosswalk uses the later cut for `--known-from`,
+even if copied pages are already on disk. Omit `--out` to inspect a report without
+producing the compiler arrays. A new `--pages` directory still receives the response bytes.
 
 ### Reopen the EPA page behind a facility
 
@@ -1239,6 +1702,22 @@ inventory before opening the store. The offline stage checker refuses a native d
 
 ### Reconcile a native mirror with the public capture
 
+Use a mirror built from this checkout. Check the installed binary before
+opening any archives. Save its help response in a fresh private directory.
+
+```bash
+probe=$(mktemp -d)
+fwaste-mirror help > "$probe/help.json" &&
+  fwaste-verify envelope "$probe/help.json"
+```
+
+The verifier should report `mirror.help`. Older mirrors can emit a verb
+with a space, a date without a time and an untyped result. Keep the originals
+and repeat the run with the updated binary. Editing a response invalidates
+its digest. New reports use `result.kind = "report"` and a UTC `as_of`.
+For a date this is midnight UTC. On a read, `as_of` describes the snapshot's
+valid date. Use `result.as_known_at` to check the retrieval cut.
+
 Run the [BD-001 replay](tests/e2e/bd-001/admission.py) offline from the repository
 root with `fwaste-mirror` on `PATH` or pass `--binary PATH`. Choose a new private
 directory with at least 4 GiB free. The replay creates its own stage. For a small
@@ -1271,9 +1750,11 @@ digest and every snapshot field against the pinned WARC and CDX files, tests rea
 one second early, and restores the 21 GHGRP count responses into a separate store.
 It also checks that truncation, an omitted response and a changed pin publish no
 snapshots. The full run reopens Grand Prairie's original capacity filing at row 447.
-It also compares a [mirror-only site index](#rebuild-the-federal-index-from-a-restored-mirror)
-with the archive version byte for byte. Keep the step log, store, pages and
-`receipt.json` local.
+It compares a [mirror-only site index](#rebuild-the-federal-index-from-a-restored-mirror)
+with the archive version byte for byte. It then reuses those pages to check
+two disposal histories against the original filings. The lookup must still
+refuse a cut one second before admission. Keep the step log, store, pages
+and `receipt.json` local.
 
 These snapshots describe HTTP observations. The valid date is the day observed.
 Each archive becomes visible at its last captured response. The BD-000 report
@@ -1281,6 +1762,24 @@ identifies the source's tier. It supplies no licence grant for a particular rele
 so the replay requires catalog export to fail. The three restricted archives remain
 outside this store. Use the release-specific workflow below for business dates and
 rights.
+
+To check just the archive import and restore, use a new private directory and
+set `FWASTE_WEEK1_SOURCE` to the absolute directory containing `data/week1`.
+The checkout still supplies the anchored inventory and both digests.
+
+```bash
+mkdir -p data
+FWASTE_WEEK1_SOURCE="$source_repo" FWASTE_MIRROR="$mirror_binary" \
+  python3 -I -B tests/e2e/bd-001/admission.py data/import-check --transport-only
+```
+
+This prints one receipt for nine public archives. The December release has
+303 observations and 2,840,820,577 body bytes. Two fetches failed and stay
+in the history. The store is under `data/import-check/import/store`.
+The private `steps.jsonl` alongside `import/` covers both imports of each
+archive, reads before and at admission, backup and restore, three damaged
+inputs and the prohibited catalog export. This mode stops before the filing
+and site-index checks. It cannot be combined with a smaller trial.
 
 To resolve a filing in the full store, pass `--page PATH` to the second Python
 command. Use the [page reference](tools/week1_capture/payload.py) JSON with
@@ -1300,6 +1799,64 @@ The standard `tests/e2e/bd-001/run.sh` also runs the full local replay after
 the Rust tests when `FWASTE_BD001_WORK` names a new directory. The separate
 `tests/e2e/bd-002/run.sh` checks the bootstrap manifest and a synthetic revision
 test. It provides no evidence of a weekly collection.
+
+### Restore two observations of the same URL
+
+Use a pinned counts directory from the [later capture](#capture-a-later-release-and-reopen-both-dates).
+Set `counts_dir` to the directory, `counts_pin` to the saved SHA-256 of its
+`observation.json` and `FWASTE_MIRROR` to the absolute path of the installed
+mirror. Choose a fresh work directory under the private data root.
+
+```bash
+umask 077
+export FWASTE_BD200_WORK=data/two-counts
+bash tests/e2e/bd-200/run.sh --observation "$counts_dir" "$counts_pin"
+```
+
+The drill interrupts the later import before the last response. The original
+21 counts must still be readable. After the retry and restore, the mirror must
+return all 42. The drill reads every body and checks the URL, record ID and
+capture time. Two filings can have identical bytes. Using the later read
+receipt with the earlier citation must return FWASTE-REF-531.
+
+To check the later citation yourself, use the same working directory and
+relative file names as the original read. The receipt records its output path.
+
+```bash
+work=$FWASTE_BD200_WORK
+cut=$(jq -er .result.as_known_at "$work/series-2.read")
+page=$(jq -er .result.written_to "$work/series-2.read")
+"$FWASTE_MIRROR" snapshots --store "$work/both-restored" --as-known-at "$cut" |
+  python3 -I -B tools/week1_capture/admission.py --series counts \
+    --observation "$counts_dir" "$counts_pin" --page "$work/series-2.page" \
+    --read-receipt "$work/series-2.read" --compare "$page"
+```
+
+The same reader accepts `--series ghgrp`, `lmop` or `echo`. Supply the full
+history using one `--observation DIR SHA256` per later release, oldest first.
+Keep the read envelopes, headers and all restored stores private.
+
+### Verify the December outage drill
+
+For this fixed replay use the December 1 count WARC and CDX in their original
+BD-000 paths. Put the December 20 `observation.json`, count WARC and CDX in
+`data/refresh/counts-20261220/` under the same retained source root. The
+expected manifest digest starts with `76e5213d00bd`. The runner checks the
+full digest of each file. It uses its own reviewed `bin/fwaste-mirror`.
+
+```bash
+bash tests/e2e/bd-200/run.sh --registration
+python3 -I -B tests/e2e/bd-200/check_answers.py "$FWASTE_WEEK1_SOURCE/data/refresh/counts-20261220"
+fwaste-gaterun e2e bd-200 --repo "$FWASTE_WEEK1_SOURCE" --plan
+```
+
+Set `FWASTE_WEEK1_SOURCE` to the absolute retained root for the Python check.
+For the runner select that repository with `--repo`. The offline reader
+checks ten response digests, including both cuts, both citations and five
+refusals. The 93 internal steps stay private. Checking the answers or
+running the drill locally grants no export rights. Closure still requires
+the approved GATE-DATA-05 scenario record and all eight prerequisites in
+§57.21, including a separate weekly mirror run.
 
 ### Capture a later release and reopen both dates
 
@@ -1343,14 +1900,57 @@ The receipt reports aggregate differences, including changes in remaining
 capacity, measurement date, maximum permit capacity, units and activity status.
 A change is a reason to inspect the source. It does not establish permit approval.
 
-Each later observation becomes available together at `known_from`, the UTC
-second the completed downloads were hashed. The individual WARC times remain
-visible. Keep each archive within a single UTC day. The replay imports it twice,
-checks the prior view one second before each new cutoff, and reads both versions
-after the last import. Compare the `prefix_digest` values in `receipt.json` across
+Each later observation becomes available at `known_from`, the UTC second the
+completed downloads were hashed. A download can cross midnight. Each response
+keeps its own `retrieval_time` and its UTC retrieval day in `valid_from`. The
+BD-002 replay adds `--retrieval-days` to `fwaste-mirror import-warc` when the
+days differ. In that mode `--valid-from` must match the first day. A response
+that predates its predecessor or arrives after the cut stops admission. Ordinary
+imports still use one declared effective date.
+
+The replay imports each archive twice, checks the prior view one second before
+each new cutoff, and reads both versions after the last import.
+Compare the `prefix_digest` values in `receipt.json` across
 runs. `body_changes` measures HTTP payload differences by URL. A changed ZIP may
 contain unchanged records. No replay authorizes export or changes the pinned
 federal site index.
+
+To check a later observation without importing it or making a network request,
+use the SHA-256 saved at capture. Use separate directories for federal and state
+records. A successful download must also pass the WARC and source checks. A
+short HTTP chunk returns `FWASTE-REF-256` even when Wget exited successfully.
+
+```bash
+python3 -I -B tools/week1_capture/refresh.py echo "$echo_dir" --check-pin "$echo_pin"
+python3 -I -B tools/week1_capture/swis_refresh.py swis-isolated "$swis_dir" --check-pin "$swis_pin"
+```
+
+For a clean checkout, `FWASTE_WEEK1_SOURCE` may point to the absolute root of
+the retained federal inputs. Set `FWASTE_SWIS_SOURCE` separately for the isolated
+SWIS replay. Each root must preserve the relative WARC and CDX paths listed in
+`evidence/bootstrap/BD-000/WARC.sha256`. The isolated replay compares the
+five export headers and activity changes with the original observation.
+
+### Check the California activity export
+
+The `swis-isolated` replay reads each activity file back by snapshot ID at its
+original cut. It checks the payload and store digests, then runs the installed
+`fwaste-mirror twin-parse-ca` and compares every disposal activity with a
+separate Python reader. Keep the entire work directory private, including
+`activity.bin` under each numbered observation.
+
+Look under `observations[].native` in `receipt.json` for the number of
+activities, the counts with a remaining volume in cubic yards and a measurement
+date, and the count of excluded closure years. A rate or a mass cannot fill a
+volume field. The comparison keeps zero distinct from a missing amount and
+excludes extrapolated years beyond 2200 from calendar dates.
+
+An export can join ZIP Code and Reporting Agency Legal Name with a period.
+The adapter splits only that boundary and marks the repair. A misplaced
+separator, duplicate heading or inconsistent width returns `FWASTE-REF-254`.
+Keep the original and check the export before retrying. To exercise all nine
+dialect rules and the SWIS repair and recovery on synthetic data, run
+`bash tests/e2e/gate-data-03/bd-005.sh`.
 
 On failure, keep the download directory and private Wget logs for inspection.
 Use a new directory for the next attempt. An incomplete download cannot stand
@@ -1415,6 +2015,67 @@ Omitting `--snapshot-id` requests the latest snapshot at that cut. A supplied ID
 back to the latest. Both paths enforce fetch status, retention, integrity and any requested
 staleness limit. Choose a new path for each `--out`.
 
+### Read a multi-page release
+
+A source can publish several pages at one instant. If the latest batch contains
+a failed, quarantined or expired page, `status` identifies the first such page in
+publication order. A source-wide `read` refuses to write a payload. With
+`--max-age-days`, the age limit applies to every page at that cut. When the whole
+batch passes, the default read returns its last page. Use `--snapshot-id` to inspect
+a particular good page without implying the batch was complete.
+
+HTTP responses outside 200–299 enter the store as `fetch_failed` even if a direct
+`put` requests `admitted`. A retry at the same cut leaves one diagnostic task.
+For an older record with a conflicting label, `status` preserves the original
+snapshot and reports `effective_status`. Inspect the task and earlier successful cut
+before retrying the fetch.
+
+```bash
+fwaste-mirror quarantine --store "$store" --as-known-at "$KNOWN_FROM"
+bash tests/e2e/bd-004/run.sh
+```
+
+To check the handoff to the agent, run the same two-page example offline with
+installed binaries and a new directory. The catalog should retain the outage and
+the schema change, then show the clean recovery. The check derives each
+snapshot and the cumulative store digest from the example pages, verifies
+the original failure bodies in storage and compares both published files
+with the expected release and allowed uses.
+
+```bash
+python3 -I -B tests/e2e/bd-004/batch.py --binary "$(command -v fwaste-mirror)" \
+  --agent "$(command -v fwaste)" --work data/batch-check
+```
+
+### Check a release before use
+
+A public tier or a capture manifest alone grants no permission. The mirror can retain
+a response until its rights are known. Before using it, match the exact source to its
+registered `rights:<source>@<release>` and check the intended use. Repeating an identical
+registration is safe. A change to the terms requires a new release key.
+
+```bash
+fwaste-mirror check-rights --source overture.transportation \
+  --rights-ref rights:overture.transportation@2026-10 --use commercial_internal
+fwaste-mirror lint-rights --store "$store" --as-known-at "$KNOWN_FROM"
+fwaste-mirror lint-rights --store "$store" --as-known-at "$KNOWN_FROM" --use internal_t1_lane
+```
+
+The first command reports the isolated road route, the attribution and the share-alike
+obligation. A Places grant on Transportation gives exit 7 and `FWASTE-REF-250`. Asking
+to use the isolated EIP copy in the T1 lane gives exit 7 and `FWASTE-REF-252`. Lint checks
+every visible snapshot even when you omit `--use`. A mismatched grant blocks publication
+of that selection. The refusal identifies the source so you can check its release in the
+original store. A later mismatch leaves an earlier clean cut unchanged.
+
+Run `bash tests/e2e/gate-twin-09-m0-arm/bd-003.sh` for the release checks. Use
+`--registration` to inspect the proposed M0 command and input paths. Only the independent
+runner operator can approve the command. The script exercises two routes, crossed grants,
+a private series, an isolated copy, two cuts of a real store and a refused export.
+It checks the original replies against the expected sources, obligations, snapshot
+contents and explanations for each refusal. It also changes individual fields and
+recomputes their digests to check that a different decision fails replay.
+
 ### Inspect a mirror publication offline
 
 The operator can hand the agent a metadata catalog without giving it the mirror database.
@@ -1439,6 +2100,13 @@ A changed rights file requires a new export and pin. Omit `--use` to see the per
 route and required notices. A matching digest binds these files to the operator's receipt.
 It cannot establish that a newer policy has been supplied.
 
+For a source in the M0 registry, the reader also compares every grant with the terms of
+that release, including releases outside the current cut. A new digest cannot move an
+isolated release into the federal lane or add redistribution rights. The reader returns
+`FWASTE-REF-250` even on a preview if the terms differ. Get a fresh pair and its pin
+from the operator. For a feed outside the registry, the reader checks the format and
+routing rules. The operator remains responsible for its terms.
+
 `--as-of` includes publications and retrievals through that UTC second, capped at the export
 cut. `--valid-at` selects business dates up to and including that day and defaults to the UTC
 date of `--as-of`. Add `--max-age-days N` to refuse a release older than N days at that
@@ -1446,7 +2114,21 @@ business date. An outage or a quarantined page returns a nonzero exit and preser
 `last_successful_known_from`. Drift compares successive publication batches, including earlier
 pages. Sentinel reports the recorded outcomes for the sources in this catalog without fetching.
 
-Run `bash tests/e2e/bd-037/run.sh` to check the two binaries against the same synthetic files.
+When an outage, quarantine or expired freshness window prevents a read, check the
+recorded cause and the last good release. A local inspection command appears only when
+the selected page can be read in its permitted lane.
+
+Run `bash tests/e2e/bd-037/run.sh` to exercise both installed binaries with six synthetic
+pages. The mirror checks an initial publication and refuses an overwrite. The script
+passes only the two checked files to the reader. It compares both copies, queries the
+original and backdated releases, checks an outage and recovery, then changes and restores
+the rights file. The returned step log includes the two file reads. No live store or
+operator data is needed.
+
+Use `bash tests/e2e/bd-037/run.sh --registration` to inspect the 30 expected commands
+without running them. The verifier checks the exact responses, including the page and
+prefix digests, refusal codes and next actions. A script run alone does not establish the
+upstream gate results.
 
 ### Back up the mirror and reopen the same citation
 
@@ -1660,12 +2342,26 @@ fwaste site show lmop:21203 --index "$index" --pin "$pin" --as-of "$cut" --membe
 fwaste site show 1000090 --index "$index" --pin "$pin" --as-of "$cut" --set --capacity-band-bps 1000
 ```
 
+To check a lookup before opening it, add `--plan` to any of the commands above.
+The same check works for `set show`, `owner show`, read-only `twin` views and
+`source` catalog queries. It opens the pinned files and checks the requested
+operation at the given cut. An unavailable filing, denied use or request for
+a single number from conflicting evidence gives the same exit, evidence and
+recovery as the read. A successful preview returns `.result.plan.ready` and
+the pins, without copying the report. Run `.next_actions[0].argv` as an
+argument array to read it. The CLI rechecks the files and the grant on that
+call. These reads have no commit digest. A card export has its own preview
+that checks the destination before offering a write.
+
 The earliest complete cut is `2026-12-01T05:46:21Z`. Search results in `.result.search.hits`
 identify individual records. A bare seven-digit ID means HH. Use `lmop:` for a program listing.
 The radius takes latitude, longitude and inclusive whole meters. Each point competes on its
 own, with missing points counted separately. Only Fairless falls inside the sample radius.
 Its detail at `.result.site` also retains GROWS, the other candidate for reporter 1007615.
 Reported parent, owner and operator refer to their own releases. None establishes current control.
+With state cards, `owner show` compares the names each source prints and
+shows which roles changed at the next filing. A missing start date stays
+unknown. Follow `parent_statements` to read each reporting parent’s share.
 
 Use `--members` for the design capacity, deduplicated cumulative disposal and 2023 annual
 disposal in metric tons. The [history lookup](#look-up-a-landfill-nationwide) below traces
@@ -1716,9 +2412,9 @@ an independent comparison using `--check-mirror`.
 
 ### Look up a landfill nationwide
 
-Use the local BD-000 EPA rows and LMOP archives. With no selector, the
-[national lookup](tools/decision_checks/national.py) summarizes 1,125 federal reporters and
-2,641 program listings. Search by name or alias, state or territory, seven-digit reporting
+Use the local BD-000 EPA rows and LMOP archives or the complete BD-001 mirror.
+With no selector, the [national lookup](tools/decision_checks/national.py) summarizes
+1,125 federal reporters and 2,641 program listings. Search by name or alias, state or territory, seven-digit reporting
 ID, or LMOP landfill ID. Repeat `--facility-id` for a batch. Every requested ID must match.
 
 ```bash
@@ -1729,6 +2425,48 @@ python3 -I -B tools/decision_checks/check.py national --lmop-id 2295 | jq '.resu
 python3 -I -B tools/decision_checks/check.py national --facility-id 1001766 --check-frs |
   jq '.result.sites["1001766"].registry'
 ```
+
+To inspect the filings from a restored mirror, give `--pages` the private directory
+from the [index rebuild](#rebuild-the-federal-index-from-a-restored-mirror) or a new
+path outside the store. This example follows the first year that reported disposal
+exceeded the 2023 design capacity at one site and the missing years at another.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national \
+  --from-mirror data/bd001-public/store --pages data/federal-pages \
+  --as-of 2026-12-01T05:46:24Z --history --facility-id 1002655 --facility-id 1010693 |
+  jq '.result | {known_from, federal_mirror, sites: (.sites | map_values(
+    .disposal | {status, missing_years, first_above: .history.first_above_2023_capacity}))}'
+```
+
+The reader checks all 98 snapshot IDs with `fwaste-mirror` at the requested cut
+and verifies both digests of every page before using it. Pass `--mirror-binary PATH`
+if needed. It never repairs or overwrites an existing directory. If the set is
+incomplete, choose a new path. The final source response needed for the lookup
+arrived at 05:46:21 UTC. The full release became available in the mirror three
+seconds later. `federal_mirror` records the inventory digest and admission time.
+Do not combine this mode with `--warc`, `--lmop-warc` or `--stage`.
+
+To check a registry ID without the ECHO archive, give the same store a separate
+private `--frs-pages` directory. Allow another 360 MiB for the response. Use a
+new directory or the complete earlier export. Leave the 98 site pages in place.
+
+```bash
+python3 -I -B tools/decision_checks/check.py national --facility-id 1001766 \
+  --from-mirror data/bd001-public/store --pages data/federal-pages \
+  --frs-pages data/registry-pages --as-of 2026-12-01T05:48:39Z |
+  jq '.result | {known_from, receipt: .registry.mirror, link: .sites["1001766"].registry}'
+```
+
+The command checks the ECHO snapshot and the pinned ZIP before reading both
+tables. It compares all 1,125 reporters even when you request just one.
+Reporter 1001766 agrees with its filing, but 1001949 shares the registry ID.
+Across the release, 902 IDs agree, 213 differ and 10 filings lack an ID.
+Six registry IDs cover multiple reporters. A shared ID cannot settle which
+physical unit a filing describes. `registry.mirror` records when the download
+became available and which cut the reader checked. Use `--check-frs` or
+`--echo-warc` instead of `--frs-pages` for an archive comparison. State
+comparisons still need their own local inputs. Keep their results private.
 
 `--all-sites` includes every record. The `sites` map holds RY2023 filings and all candidate
 program links. Searching for one candidate keeps its alternatives visible. The `lmop_only`
@@ -1784,6 +2522,34 @@ python3 -I -B tools/decision_checks/check.py national --facility-id 1002655 --hi
   jq -ce '.result.sites["1002655"] | .disposal.history.years[0].rows[0] as $r | .pages[$r.page - 1]' |
   python3 -I -B tools/week1_capture/payload.py --compare-stage "$store"
 ```
+
+To check a cited quantity after restoring the mirror, pass the national history
+to `filing.py`. The history supplies the page and row numbers. The reader
+resolves each page against the frozen inventory, asks the mirror to read it at
+the chosen cut and checks the bytes before looking up the reporter.
+
+```bash
+store=data/bd001-public/store
+cut=2026-12-01T05:46:24Z
+python3 -I -B tools/decision_checks/check.py national --facility-id 1002655 --history \
+  --from-mirror "$store" --pages data/federal-pages --as-of "$cut" |
+  python3 -I -B tools/decision_checks/filing.py --facility-id 1002655 --year 1968 \
+    --from-mirror "$store" --pages data/federal-pages --as-of "$cut" |
+  jq '.rows[] | {page, row, method, source_value, snapshot_id}'
+```
+
+The two methods appear on separate pages, at rows 7708 and 6859. Read the
+amount once when reconstructing the year. The reader reports the cited rows
+only. It cannot tell whether someone removed other citations from a saved report.
+
+Use `--report FILE` for a saved history, including one made from the original
+archive. If the 98 pages are gone, replace `--pages` on **the filing command**
+with `--recover-to NEW_PRIVATE_DIRECTORY` to retrieve just the cited pages.
+Keep those source files private. The directory must be new and outside the store.
+Use `--capacity` for the reported design capacity, or `--empty-table annual`
+or `--empty-table historic` for an explicit empty marker. A reported zero
+returns `"0"`, a marker returns `null`, and an uncited year returns
+`FWASTE-REF-253` without a quantity.
 
 #### Find nearby reports
 
@@ -1884,6 +2650,12 @@ leave both candidates at Grade C. Of the five reporters without matching program
 two have Grade B site matches and three remain unmatched. Neither Grade B match counts
 toward the target. The last step still fails on this release.
 
+To repeat all the controls after a restore, also set
+`FWASTE_BD040_PAGES=data/twin-pages` in that command and choose a new
+`FWASTE_BD040_WORK`. The site index, crosswalk arrays and strict target check all use the
+same admitted release. For an index alone, `site_index.py --from-mirror` accepts a
+previously recovered `--pages` directory with `--reuse-pages`.
+
 ### Compare filings and test an intake interruption
 
 Use the [capacity review](docs/capacity-review.md) to trace the state
@@ -1937,6 +2709,22 @@ both rounded endpoints against that site's retained result. It also exchanges
 two permits that leave the median unchanged, swaps annual files and introduces
 a conflicting total. Keep the inputs and transcript local.
 
+If you have the admitted BD-001 store, both `texas-source` and the filing replay can read
+the 97 Subpart HH pages without the EPA archive or the later LMOP workbook.
+
+```bash
+hh=(--hh-store data/bd001-public/store --pages data/twin-pages --as-of 2026-12-01T05:44:05Z)
+python3 -I -B tools/decision_checks/check.py texas-source "${hh[@]}" --reviews 3 --stress-pct 10 |
+  jq '.result | {federal_mirror, as_of, matched, mandatory, union, review}'
+python3 -I -B tests/e2e/gate-twin-07/filings.py data/restored-tx "${hh[@]}"
+```
+
+Use a new private page directory or a complete set from an earlier recovery. A national
+set works too. The reader leaves the workbook unopened, rechecks every filing against the
+store at the requested second, and checks all three retained Texas tables. In the comparison,
+`federal_mirror.as_known_at` dates the read. The separate `as_of` still dates the Texas balance.
+Pass `--mirror-binary PATH` to the checker or `--binary PATH` to the filing replay if needed.
+
 Of 76 matches, 54 are open A/B sites without a shared permit. The 2023 union counts repeated
 facility-year totals once and refuses a point estimate on disagreement. The August 31, 2024 comparison
 adds eight months at the 2023 rate. That portion is an extrapolation. Fields ending in `_t` use
@@ -1954,8 +2742,27 @@ QA. It cannot establish what was known in 2024 or authorize a decision.
 
 ### Rebuild the California comparison
 
+To investigate why the 21-site [B4 comparison](docs/twin-known-answers.md#which-comparisons-change)
+misses the locked answer, run `python3 -I -B tools/decision_checks/check.py california-basis` locally.
+The result shows how changing the density assumption affects each pair, which disposal years are
+missing and which comparisons depend on filling those gaps. This study uses a different cohort
+from the 57-site pilot below. Neither study establishes a current capacity or ranking.
+
 Run this locally with the BD-000 EPA and CalRecycle captures. Use `--warc PATH` for a different
 location of the same EPA archive and `--swis-warc PATH` for the same SWIS archive.
+
+`california-source`, `california-owners` and `site` can use the
+[same federal store and pages](#rebuild-the-texas-comparison). Keep SWIS local. Set
+`--as-of` to at least `2026-12-01T05:46:49Z` for the activity records and
+`2026-12-01T05:46:55Z` for roles. For a registry check, add `--frs-pages` with a separate
+directory at or after the ECHO capture.
+
+```bash
+python3 -I -B tools/decision_checks/check.py site --facility-id 1000046 \
+  --hh-store data/bd001-public/store --pages data/twin-pages --frs-pages data/registry-pages \
+  --as-of 2026-12-01T05:48:39Z |
+  jq '.result | {as_of, federal_mirror, registry: .national_frs.mirror, sites}'
+```
 
 ```bash
 python3 -I -B tools/decision_checks/check.py california-source |
@@ -2105,6 +2912,61 @@ activities. Multiple activities at one site count once. No exact match means
 that the key needs review. It says nothing about permit validity. The TX/CA
 `local_review` still uses the original state evidence.
 
+### Find the first registry change across releases
+
+Pass each earlier ECHO capture with `--prior-echo DIR SHA256` in acquisition
+order. Keep the newest directory as the positional argument. Use the capture
+pins from the corresponding receipts. The cutoff must include every requested
+observation.
+
+```bash
+python3 -I -B tools/week1_capture/registry_changes.py "$echo_input" --pin "$pin" \
+  --prior-echo "$prior_input" "$prior_pin" --as-known-at "$cut" |
+  jq '{changed_since_baseline: (.changed_ids | length),
+       by_release: [.history.steps[] | {previous_known_from, known_from,
+                    snapshot_id, changed: (.changed_ids | length)}],
+       returned_to_baseline: .history.returned_to_baseline}'
+```
+
+Each step compares two consecutive observations of the same federal reporters.
+The top-level comparison still runs from BD-000 to the last release. An ID may
+change twice and return to its original value. `history.changed_again` lists
+reporters with multiple changes. The times bound when you learned about a
+change. They do not date an ownership transfer or identify a physical site.
+
+With `--state-review`, repeat `--swis-observation DIR SHA256` from oldest to
+newest for a separate local comparison. Each `swis_review[].steps[]` pairs the
+two federal IDs with that state release. Its `known_from` is the later of the
+two availability times. Keep every work directory private.
+
+### Check a site against later registry releases
+
+Use the same pinned directories with `site` to see which selected reporters
+need another state lookup. Supply one `--echo-observation` per release, oldest
+first. The cutoff must include the last one. This example checks Texas.
+
+```bash
+python3 -I -B tools/decision_checks/check.py site --state TX --check-frs \
+  --as-of "$cut" --echo-observation "$prior_input" "$prior_pin" \
+  --echo-observation "$echo_input" "$pin" |
+  jq '.result | {registry_review, releases: [.registry_history[] |
+       {known_from, changed_ids, newly_flagged, no_longer_flagged, registry_review}]}'
+```
+
+The original cards and top-level `registry_review` keep the December 1 comparison.
+Each release tracks changes since the preceding one. Look up a reporter under
+`registry_history[].sites` to see its filing ID, ECHO ID and the local records
+that support each. An ID can change without adding a review. A persistent
+disagreement appears in `registry_review` at each cut and in `newly_flagged`
+only when it first appears or returns.
+
+Use `--state CA` for California or repeat `--facility-id` for individual reporters.
+To read the baseline from the mirror, replace `--check-frs` with
+`--hh-store "$store" --pages "$pages" --frs-pages "$frs_pages"`. Use separate
+directories for filings and registry responses. Later captures still come from
+the pinned directories. This check holds the state evidence, grades and amounts
+fixed. It cannot determine current ownership or grant export permission.
+
 ### Find the source records behind the contradiction queue
 
 ```bash
@@ -2132,6 +2994,11 @@ fwaste-mirror twin-tasks --queue queue.json |
 The check compares the whole supplied queue, including tie breaks before score rounding.
 It cannot establish that the queue includes every real decision or that the supplied costs
 are accurate. Running without a queue only reconstructs the source evidence.
+
+To recover the filings, add `--hh-store data/bd001-public/store --pages data/twin-pages`
+and `--as-of 2026-12-02T00:00:00Z` to `contradictions`. This is the first second of the
+native ranking date. For a lifetime task choose a cut that also covers the quote timestamp.
+Keep the new ranking directory outside both the store and the page directory.
 
 ### Review Texas discrepancies beside the ranked queue
 
@@ -2183,6 +3050,11 @@ With `--expected-sha256`, an incomplete replay fails verification with `FWASTE-R
 the 100 ms limit per width. You can still check the original ranking with
 `contradictions --queue FILE --report FILE` while the search is unavailable.
 
+For `texas-source` and `contradictions`, a withdrawn optional review leaves the audit and
+mandatory checks in place. With `--expected-sha256` it also returns `FWASTE-REF-531` and exit 8,
+even if the pin matches a previous withdrawal. To retry an existing ranking use its saved
+`--queue` and `--report` files. Keep the ranking directory intact.
+
 **Check a task against a quote.** The scenario includes a prospective measurement of remaining
 life for the J2 example. The following check uses the same simulation date as the mirror. The
 error bound describes the measurement being considered. There is no observed reading yet.
@@ -2209,6 +3081,10 @@ cover every expense. It authorizes no purchase.
 With `--scenario`, the checker can fill in an absent `task.value` for the named active acceptance
 task in `other_tasks`. Supplied values must already agree. It refuses a quote after the simulation
 date, a price that only breaks even when the counter promises a gain, or a conflicting task value.
+In the example, the first nonnegative price and the first profitable price both round up to
+$61.78/st. The last price that loses money in every scenario is $30.21/st. The queue replay
+checks the three boundaries separately. If the worst case breaks even at an exact cent,
+the first profitable counter is one cent higher.
 The caller identifies the affected decision and supplies the cost. Neither the task link nor the
 quote's authenticity is established by this arithmetic check.
 
@@ -2229,11 +3105,30 @@ other row unmarked. Use NFC text for market IDs and states, trim state names and
 flag for every market in a state. Both life intervals require nonnegative years (`yr`), with
 `regional_life` for the twin and `ghgrp_c_minus_w` for the baseline. Keep signed capacity balances separate.
 A baseline without any comparable pairs cannot establish improvement.
-Run `bash tests/e2e/bd-227/run.sh` to check all 12 Rust tests through the Cargo shim.
+Run `bash tests/e2e/bd-227/run.sh` to check all 14 Rust tests through the Cargo shim.
 `bash tests/e2e/gate-twin-01/bd-047.sh` also checks the seven individual steps, including the
 three refusals and their recovery actions. These digests identify the test fixtures. Checking a fallback
 offline verifies the v1 output lists and a partition of 20 distinct market IDs. Verifying the markets
-against a predeclared roster still requires BD-228.
+against a predeclared roster requires the [dated review](#replay-the-regional-decision).
+
+#### Compare the two cap policies
+
+```bash
+fwaste-mirror twin-f3-eval --markets tests/e2e/bd-227/markets.json --compare-policies |
+  jq '.result.comparison | {registered: .report.gate_outcome.outcome,
+       sensitivity: .sensitivity_outcome.outcome, allowed: .supported_outputs["11"]}'
+```
+
+The original upper bound is 3/58. It exceeds the 5% pass line. The registered trigger
+therefore limits rankings to publishing states. Market `11` keeps the catalogue and
+state one-method sets. The narrower trigger tests agreement below 40% or a wrong-order
+bound above 20%. It records this miss without invoking the fallback. It cannot turn
+the miss into a pass or change which outputs survive.
+
+`--compare-policies` includes the 200 draw checks from `--compare-pairs`. Use one mode at
+a time. The mirror returns a digest of the input bytes separately from the comparison,
+so reordering a file changes its identity while retaining the same decision. The
+diagnostic supplies no permission to publish.
 
 **Check an F3 verdict against its markets.** From the repository root, pipe the installed mirror's
 output to the Python reader. Both inputs are limited to 2 MiB each. The example uses synthetic
@@ -2253,11 +3148,361 @@ The optional `--exact-tail` calculation gives **1/20** and leaves that decision 
 all pairs to be determinate and at most four reversals, either disjoint pairs or pairs sharing one
 market. When the exact calculation is unavailable the registered result stands.
 
+A read with `--exact-tail` explains an unavailable result under
+`result.exact_diagnostic`. Adding `--expected-sha256` asks to verify a complete
+answer. If only the notice is available, the check returns exit 8 with
+`FWASTE-REF-531`, even for the digest of that notice. Keep the decision and
+fallback. To check the original 200 draws separately, omit `--exact-tail` and
+use the independently approved digest for the report without the extra calculation.
+
 The reader counts repeated draws by market ID, checks the full risk curve and both fallback lists,
 and recomputes the fallback digest. A changed result is refused with `FWASTE-REF-531`. Matching
 arithmetic cannot establish when the holdout was chosen or authorize publication. Run
 `bash tests/e2e/bd-227/native.sh` with `FWASTE_MIRROR` set to the installed binary to exercise
 226 reorderings, invalid inputs, an altered bound and recovery.
+
+#### Read one year of holdout data
+
+The Michigan volume and North Carolina short-ton readers select the most
+recent fiscal year available at both the valid date and the knowledge cut.
+A permit absent from that year contributes nothing from prior years. Within
+that year, a later filing replaces an earlier one. Two conflicting filings
+at the same latest knowledge time require a correction. Every included
+record must meet the age limit.
+
+Use `twin-parse-mi --mi-egle` only with a cubic-yard extract and a stated
+volume basis. The five-row example in the dialect tests is synthetic.
+Michigan's [FY2025 report](https://www.michigan.gov/egle/-/media/Project/Websites/egle/Documents/Legislative/MMD/Part-115/Report-FY25-Landfilled-Solid-Waste.pdf?rev=3f1b35b6d7b745a58d5584698068a971)
+gives disposal by origin in tons. Table 4 uses cubic yards for capacity.
+Never put the disposal totals in a volume column.
+
+Transcribe Table 4 with this header and a final `TOTAL` row. These two
+illustrative rows are synthetic.
+
+```csv
+facility_name,remaining_capacity_cy,capacity_used_cy,facility_years,egle_years
+North,1250,100,8,13
+South,10,101,0,0
+TOTAL,1260,201,,
+```
+
+Keep both year columns as printed. The reader checks the EGLE value against
+remaining capacity divided by capacity used, to the nearest whole year.
+A printed zero is a value. Facility names identify rows within this report
+only. The raw digest changes with CSV formatting. The digest of sorted cells
+changes with a different projection even if both totals stay the same.
+
+#### Freeze the regional predictions
+
+Run the freeze before opening the label release. Supply the full eligibility
+list and exactly 20 predictions in `fwaste.f3_predictions.v1`. The reader
+ranks disposal short tons in descending order and breaks ties by exact market
+ID. The evaluator indexes the selected IDs in ascending order. Market, member
+and unknown-site list order have no effect on the commitment.
+
+This synthetic example prints a complete input and prepares a witness request.
+
+```bash
+python3 -I -B tests/e2e/bd-228/predictions.py MI |
+  python3 -I -B tools/decision_checks/f3_review.py freeze -
+```
+
+For a private review, pass the prediction file path in place of `-`. Retain the
+original bytes and the request outside the checkout. Record the method digests,
+source vintages and cells, both clocks, catchments, geometry, baseline and twin
+intervals in years. An empty interval requires a reason. Use the exact site IDs
+for unmatched members. Neither missing support nor an unmatched site is zero
+capacity. The request cannot establish when an independent observer saw it.
+
+#### Join the state ranks
+
+The reviewer supplies two pins and two UTC cuts. Get `receipt_pin` and
+`registered_by` from an archive observed before the state release. Get
+`labels_pin` separately from the release custodian. Use the original
+`sha256:` digests, including any final newline in each file. Never compute
+the expected pins from the files under review.
+
+```bash
+set -o pipefail
+python3 -I -B tools/decision_checks/f3_review.py join "$predictions" \
+  --receipt "$receipt" --receipt-pin "$receipt_pin" --registered-by "$registered_by" \
+  --labels "$labels" --labels-pin "$labels_pin" --as-of "$review_cut" |
+  jq -ce '.result.result.markets' |
+  fwaste-mirror twin-f3-eval --markets /dev/stdin --compare-pairs
+```
+
+The receipt binds the pre-label commitment and the original input hash.
+Reordering the same predictions changes the file hash but preserves the
+commitment. The release must cite that receipt and supply a rank and source
+locator for each market. It must come after the trusted cut and be known and
+fresh at review. The reader compares evidence against the supplied archive.
+It cannot authenticate a custodian, timestamp its own registration or
+authorize publication.
+
+For synthetic examples of both file formats run
+`python3 -I -B tests/e2e/bd-228/archives.py MI receipt` and repeat with
+`labels`. Those records are for the generated example only.
+
+#### Replay the regional decision
+
+Keep the original `--compare-pairs` response in the restricted directory with
+the prediction file, witness receipt and state labels. Supply the same external
+pins and dates used for the join. This command runs without a mirror process,
+network or author store.
+
+```bash
+python3 -I -B tools/decision_checks/f3_review.py review "$predictions" \
+  --receipt "$receipt" --receipt-pin "$receipt_pin" --registered-by "$registered_by" \
+  --labels "$labels" --labels-pin "$labels_pin" --as-of "$review_cut" \
+  --report "$mirror_reply"
+```
+
+Retain the entire response. To check a transferred review, add
+`--check-review "$archived_review"` to the same command. Success reproduces
+the review. A changed draw, omitted pair, substituted source, expired
+authorization or missing input withholds the claim and returns a next action.
+A refusal supplies no scientific verdict.
+
+In `.result.result`, the pair endpoints and the 20 indices in each draw
+refer to `ordered_ids`, starting at zero. Inspect `exact` before comparing
+rounded percentages. The report includes the typed empties, retained
+unknowns and all decisions. A failed comparison against the scientific
+thresholds retains the catalogue and state evidence. Rankings remain
+available only for publishing states. A successful protocol check alone
+provides no publication authority.
+
+#### Check a market after a cap miss
+
+Use a new private directory outside the checkout. Save the exact input sent to
+the mirror alongside the reply. The reviewer checks the submitted rows against
+the sealed join, replays all 200 draws and checks the two policy outcomes.
+Use the same external pins and cuts as in the join.
+
+```bash
+set -euo pipefail
+umask 077
+bundle=$(mktemp -d "${TMPDIR:-/tmp}/capacity.XXXXXXXX")
+reader=(python3 -I -B tools/decision_checks/f3_review.py)
+inputs=("$predictions" --receipt "$receipt" --receipt-pin "$receipt_pin"
+  --registered-by "$registered_by" --labels "$labels" --labels-pin "$labels_pin"
+  --as-of "$review_cut")
+"${reader[@]}" join "${inputs[@]}" | jq -ce '.result.result.markets' > "$bundle/markets"
+fwaste-mirror twin-f3-eval --markets "$bundle/markets" --compare-policies > "$bundle/report"
+evidence=("${inputs[@]}" --policy-markets "$bundle/markets" --report "$bundle/report")
+"${reader[@]}" review "${evidence[@]}" > "$bundle/review"
+```
+
+Archive all three files with the source records. Retain the review's SHA-256
+digest separately. To reopen it offline, supply that trusted `sha256:` value as
+`review_pin` and use the exact case-sensitive ID. This example queries the
+catalogue at market `11`.
+
+```bash
+"${reader[@]}" query "${evidence[@]}" --check-review "$bundle/review" \
+  --review-pin "$review_pin" --market 11 --output catalogue
+```
+
+A verified scientific miss is a valid review. The registered fallback keeps
+`catalogue` and `state_one_method_sets`. It refuses `scarcity_ranking` in
+non-publishing states (907) and `ghgrp_c_minus_w_scarcity_ranking` everywhere
+(901). Either restriction exits 3. A stale digest or changed decision exits 8.
+A supported query returns the decision and fallback digests without authorizing
+publication or execution. Changing the diagnostic trigger cannot restore a
+withdrawn output.
+
+#### Check the installed regional review
+
+This 27-step exercise uses only synthetic markets. Install the reviewed
+`fwaste-mirror` in the runner home. Inspect the proposal, approve it separately
+and use the digest of the selected plan.
+
+```bash
+bash tests/e2e/bd-228/run.sh --registration
+fwaste-gaterun e2e bd-228 --plan
+fwaste-gaterun e2e bd-228 --candidate "$pin"
+```
+
+To check the same replies locally, set `FWASTE_MIRROR` to the absolute path
+of the installed binary. Set `FWASTE_E2E_CAPTURE` to a fresh, private directory
+with an absolute path. Keep the original files together.
+
+```bash
+export FWASTE_MIRROR FWASTE_E2E_CAPTURE
+export FWASTE_E2E_RUN_ID="regional-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+bash tests/e2e/bd-228/run.sh --registered > "$FWASTE_E2E_CAPTURE.steps"
+fwaste-verify steps "$FWASTE_E2E_CAPTURE.steps" --run-id "$FWASTE_E2E_RUN_ID" \
+  --captures "$FWASTE_E2E_CAPTURE" --scenario e2e:bd-228
+```
+
+`python3 -I -B tests/e2e/bd-228/expected.py` recomputes the expected digests
+offline. It uses the market positions for the original 190 pairs and the
+200 draws. The Michigan case retains an empty interval. North Carolina
+exceeds the wrong-order limit, so removing a withdrawal fails verification.
+Both recoveries reproduce the original response. The auditor checks each
+digest even when it has only the signed log. Closure also needs BD-227,
+BD-018, the M1 rights check in BD-040b and the separate state bench in BD-140a.
+
+#### Check the dated state table
+
+Keep the state files and replies in a local T3 directory outside the checkout.
+For Michigan, use all rows from the FY2025 noncaptive table on pages 6–8,
+including the final totals. Set `table` to the CSV path and `known` to the
+actual UTC knowledge time of the retained release. Keep it distinct from
+the valid date. Run the following from the repository root.
+
+```bash
+set -o pipefail
+pin=71a19e5aefb2ece73b6646b4d2a139cb359f80e6d222cd8cffab68513bec92ad
+fwaste-mirror twin-parse-mi --mi-table "$table" --fiscal-year 2025 \
+  --rows-sha256 "$pin" --source-snapshot mi.rswl:FY2025:table4 \
+  --valid-from 2026-03-11 --known-from "$known" |
+  python3 -I -B tools/decision_checks/mi_capacity.py "$table" --report - --known-from "$known"
+```
+
+The independent checker reads the input again and compares the entire reply.
+Run it with the table path alone to verify the transcribed cells without the
+mirror. Neither mode authenticates the PDF, establishes pre-label timing or
+authorizes a regional claim.
+
+For a North Carolina survey extract, use a CSV with these columns.
+
+```csv
+permit_id,site_name,county,fiscal_year,annual_tons_st,remaining_tons_st,posted_tip_usd_per_st,owner_name
+```
+
+```bash
+fwaste-mirror twin-parse-nc --nc-deq "$survey" --source-snapshot "$snapshot" \
+  --valid-from "$valid" --known-from "$known" --as-of "$date" --max-age-days 365
+```
+
+An empty or `N/A` fee is missing. A posted zero counts as an observation.
+A posted fee cannot establish a transaction price.
+
+For these state commands, `--valid-from` is the release date. A knowledge
+time before that UTC day returns `FWASTE-REF-208`. An earlier valid cut
+or an unavailable file returns `FWASTE-REF-253`. The named Michigan
+Table 4 release requires FY2025 and March 11, 2026. The mirror checks
+the date and year separately from the hash of the cells.
+
+For synthetic checks only, run `bash tests/e2e/bd-140a/run.sh`.
+The script checks all 24 original
+replies across the two state readers and the mirror, including refusals and
+successful recovery.
+
+#### Run the isolated state check
+
+`fwaste-gaterun e2e bd-140a` uses a separate, private runner home. It
+never reads the state files from the checkout. Install the reviewed
+`bin/fwaste-mirror` and place these three files under
+`retained/mi.rswl/` inside that home.
+
+| File | What the operator reviews |
+|---|---|
+| `rights.json` | The release's [DatasetRights](crates/fwaste-core/src/rights.rs) for `rights:mi.rswl@FY2025:table4`, release `FY2025:table4`, theme absent or `table4`. The rights must admit `internal_t3_isolated_lane` and select that route. |
+| `known-from.txt` | The actual UTC observation second in `YYYY-MM-DDTHH:MM:SSZ` followed by one LF. It must fall between publication and the time of the check. |
+| `table4.csv` | The private transcription with the facility and agency year columns and the printed totals. Use the [dated table check](#check-the-dated-state-table) first. |
+
+Leave unresolved permissions on hold. Review the original document,
+transcription and permission independently before approving a plan.
+A digest identifies selected bytes. It cannot authenticate the source PDF.
+
+```bash
+bash tests/e2e/bd-140a/run.sh --registration
+fwaste-gaterun e2e bd-140a --home "$private_home" --plan
+fwaste-gaterun e2e bd-140a --home "$private_home" --candidate "$pin"
+```
+
+The runner passes the checked table to the approved command on stdin.
+Each successful comparison checks the complete mirror reply locally. Only
+the summary or a checked refusal goes to the private step captures.
+The record includes the observation time, step details and digests.
+Reordering the rows must preserve the summary. Moving one facility's
+own projection must fail even if both totals still agree. The last step
+must recover the original summary.
+
+To count this record, the auditor also needs the BD-005 dialect check
+and both BD-043 known answers. A match alone gives no authority to
+publish the state data or use the table as proof of a regional ranking.
+
+#### Check the market draws
+
+Add `--compare-pairs` to `fwaste-mirror twin-f3-eval --markets "$markets"`.
+The mirror checks two ways of counting the same 200 market draws. It visits
+each pair of positions, then checks the count obtained by multiplying the
+number of copies of each market. Two copies of the same market never count.
+
+Read `result.draws` in seed order. Each row gives the pair count across
+different IDs, the number with a determined order and the number ordered
+incorrectly. The agreement rate uses the second count as its denominator.
+The wrong-order rate uses the first. An empty denominator gives zero.
+`result.report` is the ordinary decision. The point comparison still has
+190 pairs.
+
+A mismatch or an unfinished comparison within 250 ms returns
+`FWASTE-REF-531`. Inspect the first affected draw, then omit
+`--compare-pairs` to use the original loop. The comparison is diagnostic
+and cannot authorize a regional claim.
+
+#### Replay the installed market comparison
+
+Use the saved market input and the complete mirror response to check every draw.
+This example uses the synthetic roster. The digest covers 200 consecutive triples,
+one byte per count, in draw order.
+
+```bash
+set -o pipefail
+markets=tests/e2e/bd-227/markets.json
+fwaste-mirror twin-f3-eval --markets "$markets" --compare-pairs |
+  python3 -I -B tools/decision_checks/check.py f3 --markets "$markets" --report - --compare-pairs
+
+bash tests/e2e/bd-229/run.sh --registration
+fwaste-gaterun e2e bd-229 --plan
+```
+
+As for BD-227, install the reviewed mirror and approve the registration first.
+Run `fwaste-gaterun e2e bd-229 --candidate "$pin"` with the selected digest.
+For a standalone run set `FWASTE_MIRROR` to the absolute executable path and
+run `bash tests/e2e/bd-229/run.sh --registered`.
+
+Twenty rotations of each family and 190 swaps of the first produce 58,000
+triples. The last three steps verify the original, refuse one changed count at
+draw 17 (zero based) and accept the original. Both bounds survive that change.
+To reproduce the independent response digests without the mirror, run
+`python3 -I -B tests/e2e/bd-229/pair_reference.py`. Supply `--check "$run_id"`
+and the original ingest test's `--show-output` transcript on stdin to check
+actual worker responses instead. Closure requires the verified BD-227 run.
+
+#### Replay the installed F3 mirror
+
+From the repository root, inspect the proposed registration. The runner operator
+installs the reviewed executable at `bin/fwaste-mirror` in the runner home and
+selects the proposed command in that home's `commands.json`. The checkout cannot
+supply the executable. No capture archive or operator data is needed.
+
+```bash
+bash tests/e2e/bd-227/run.sh --registration
+fwaste-gaterun e2e bd-227 --plan
+```
+
+After reviewing the checkout, binary and inputs, run
+`fwaste-gaterun e2e bd-227 --candidate "$pin"` with the approved plan digest.
+For a standalone check, set `FWASTE_MIRROR` to the absolute path of the installed
+executable and run `bash tests/e2e/bd-227/run.sh --registered`.
+
+Expect 257 steps. The first 226 must give the same answer. The driver checks
+the ordered inputs sent to the mirror, so repeating the first roster cannot
+stand in for the other permutations. Ten boundary cases
+run in both directions, then seven invalid rosters return usage errors. The
+original roster must work again. Finally the independent reader checks the
+actual mirror response, refuses the same response with its bound changed to
+5% and accepts the original again. A changed input needs a new comparison.
+For a pinned comparison in the wire format add `--wire --expected-sha256 "$digest"`
+to the `check.py f3` example above. Use the digest of the independently reviewed
+plain diagnostic including its final newline.
+
+The synthetic run checks row order and the fallback. It cannot qualify the
+holdout or clear the field gate. Closure also requires verified BD-011 and BD-012
+records. The no-argument script still runs the twelve Rust evaluator tests.
 
 Run these offline checks from the repository root with Python 3.10 or later.
 
@@ -2292,6 +3537,40 @@ separately, then interleaves their draws with those of the affected markets. A s
 enumerates how many times each market appears and checks every pair of counts (distinct-market
 comparisons and errors). The registered F3 evaluation still uses 200 draws.
 
+#### Replay the exact bootstrap diagnostic
+
+The fixed comparison counts the draws whose error rate exceeds 5%. With four disjoint
+pairs, about 4.90% of the draws exceed that limit. With a shared market, about 10.92%
+do. The reader checks both integer counts and the first error rate that reaches 95%
+of the draws.
+
+The first calculation inserts market copies into the draw. It groups duplicate
+counts that allow the same next insertions. Every occupied count still uses one
+state, even for a partial draw or a pair with just one endpoint inserted.
+The independent reader enumerates how often each market occurs and checks
+every count, including the draws in which only one market appears.
+
+```bash
+bash tests/e2e/bd-230/run.sh --registration
+bash tests/e2e/bd-230/run.sh --registered
+```
+
+The first command prints the proposed entry for the runner. The second runs the
+calculation, supplies a wrong digest and repeats the original check. The three expected
+exits are 0, 8 with `FWASTE-REF-530`, and 0. The `--wire` option on
+`tools/decision_checks/check.py bootstrap` wraps the result for the verifier.
+The registered run uses `tools/decision_checks/diagnostic.py bootstrap` with the
+same arguments and reply bytes. It needs only the eleven declared files, without
+the pricing and site adapters.
+Its `--expected-sha256` is the digest of the original plain report with its final
+newline. If a calculation reaches its five-second or 25,000-state limit, keep the
+registered decision and repeat the diagnostic within the same limits.
+
+Under `fwaste-gaterun e2e bd-230`, the runner checks the captured replies. The
+offline reader can reconstruct the same bytes from market blocks and check the
+signed log. Closure also requires the approved BD-012 core record. This exercise
+uses synthetic rankings. It cannot establish field coverage or qualify the F3 gate.
+
 The Texas example uses the retained public comparison and counts distinct disagreements touched by equal-cost reviews.
 Its cover certificate does not say which source is right. The E124 example gives deterministic regret
 bounds in cents, including a biased reading that needs a separate calibration. It fixes the prices and
@@ -2304,6 +3583,27 @@ subtracting shared edges. It also checks the 31-site cover against 21 disjoint c
 comparison, pass its path to `texas-review --report` in place of `-`. The summary shows how many disagreements
 the original choices still reach as both estimates widen, alongside the best choices at each width.
 At 20% the best single review changes to `1006465`. The widths are stress assumptions.
+
+#### Replay the Texas review
+
+Run these checks locally in a checkout containing the tracked November 30, 2026 join.
+The first command tests the four equal-cost strategies. The second changes the cover and the
+stress assumptions one at a time and checks the restored answer.
+
+```bash
+bash tests/e2e/bd-231/run.sh --registered
+bash tests/e2e/bd-232/run.sh --registered
+```
+
+Use `--registration` to inspect either proposal without reading the CSV. The nine comparison
+steps and ten certificate steps each log the digest of the actual reply. The reviewer reads
+the saved comparison on stdin and reports its digest separately from the checked summary.
+A time limit cannot stand in for a rejected certificate. Add `--wire` and `--expected-sha256`
+to `texas` or `texas-review` to check the original diagnostic and return a simulation envelope.
+
+The runner and offline verifier require the registered source bytes. BD-231 needs the BD-012
+core record. BD-232 also needs the signed comparison. These runs cannot establish the
+GATE-TWIN-06 queue ordering or put a price on a disagreement.
 
 To inspect the permits and balances behind a choice, add `--reviews 1`, `2` or `3` to the saved-report
 check. For example, this prints the two mandatory reviews followed by the three additional sites.
@@ -2320,6 +3620,36 @@ the largest gaps. Each pair in `.result.review.reached` names the site ranked hi
 and the smallest leads after widening. The site index retains all 76 identities and exclusion reasons.
 Capacity and cumulative amounts are metric tons. Fields ending in `_st` are short tons. Brackets round
 outward to whole short tons for display. Negative federal balances stay outside the optional comparison.
+
+#### Compare your own Texas shortlist
+
+Choose one to three distinct IDs from the 52 optional sites. The number of `--compare-site`
+arguments sets the review budget. If you also supply `--reviews`, the counts must agree.
+The example compares the three largest relative gaps with the best three-site set.
+
+```bash
+proposed=(--compare-site 1006538 --compare-site 1002514 --compare-site 1003044)
+python3 -I -B tools/decision_checks/check.py texas |
+  python3 -I -B tools/decision_checks/check.py texas-review --report - "${proposed[@]}" |
+  jq '.result.review | {selected, balance_basis, proposal}'
+```
+
+At zero stress the proposed sites touch 26 pairs and the selected sites touch 60. They have
+22 pairs in common, even when they reach a pair from different ends. `proposed_only` lists
+the four pairs you would give up by switching to the selected sites. `selected_only` lists
+the 38 you would gain. The other 108 pairs stay untouched. A review can flag a discrepancy
+without resolving it. `fixed_sites_by_stress` holds both lists fixed across all four widths.
+Change `--method` or `--stress-pct` to choose a different comparison.
+
+Use the same arguments on `texas-source` for the unrounded disposal series and its eight-month
+extension. The saved join uses cumulative metric tons rounded to whole tons. The site IDs
+agree in this example, but individual lead bounds can differ by a short ton.
+
+On a [checked queue](#review-texas-discrepancies-beside-the-ranked-queue), add the same
+arguments to `contradictions --queue FILE --report FILE`. Compare `.result.texas_review.linked_tasks`
+with `.result.texas_review.review.proposal.linked_tasks`. Both lists include the mandatory
+checks and preserve the original task ranks. Neither list changes a priority or assigns a
+monetary value to a pair.
 
 ### Does a $38 lift pay for the extra trip?
 
@@ -2341,6 +3671,18 @@ With 8.850 st already scheduled, the lift earns $19.8333. With 8.851 st it force
 dump and loses $62.6667. A 09:39 gate close prevents either order from unloading on time.
 `early --require-lift` returns FWASTE-REF-815 and exit 7. The mandatory route remains feasible.
 The two controls change only body volume or the internal transfer price.
+
+Open the lift example in a local [site build](web/). Move the mandatory
+load from 8.850 to 8.851 st. The extra 0.001 st matters because a full truck has to
+unload before it can take the lift. Compare the extra paid minutes with the time left
+before the gate closes. The internal transfer price cancels when measuring contribution
+for the business as a whole.
+
+The browser and the [Rust schedule test](crates/fwaste-core/tests/commercial_day.rs)
+use the [same trip calculation](crates/fwaste-core/src/route.rs). The native replay
+also checks [471 variations](tests/e2e/bd-239/variations.py) against an independent
+enumeration. These include the minute on either side of a gate change and loads
+one thousandth of a short ton apart.
 
 The reference emits six ordered steps. `--registration` prints the proposed seven-step
 `e2e:bd-239` run, including the expected refusal. The full run needs Rust for step seven.
@@ -2370,6 +3712,34 @@ lift, a 15-minute detour, a 09:55 close and a 10:15 return deadline. With the li
 the truck reaches the scale at 08:50. Opening at 08:49 saves a minute only on the route
 without the lift, so the lift loses $0.8333. At 08:50 it earns $1. At 08:51 the last
 unload finishes one minute too late.
+
+### When does queueing change the cheaper trip?
+
+In the home page’s transfer example, start with a 45-minute direct round trip,
+one bay and twenty trucks arriving at 08:59. Each unload takes 90 seconds.
+
+| View of the same hour | Mean wait | Cheaper trip |
+|---|---:|---|
+| Hourly count, spread uniformly | 0 min | Transfer by $1.71/st |
+| Counts in five-minute intervals | 12.50 min | Direct |
+| Individual arrivals | 14.25 min | Direct by $1.02/st |
+
+The last truck clears at 09:29. Move **Arrival window** to 60 minutes to space
+the trucks three minutes apart. Now the queue drains between arrivals. Try a
+second bay, then reduce **Intake left for this truck** to 9 st. The 10 st load
+must be held or diverted. That answer carries FWASTE-REF-845 and no prices.
+
+Save the example as `transfer.json`. From the repository root, run
+
+```bash
+python3 -I -B tools/decision_checks/check.py transfer --report transfer.json |
+  jq '.result | {grouped, recorded, same_arrivals_by_bay_count, arrivals_every_three_minutes}'
+```
+
+The [offline reader](tools/decision_checks/transfer.py) reconstructs the twenty waits
+and rechecks the original prices before comparing one, two and three bays. A changed
+answer fails with FWASTE-REF-531. Truck time is a gross cost in this simulation.
+Estimating cash savings would require local schedules, payroll and haul contracts.
 
 ### Price a lifetime measurement for an offer
 
@@ -2415,12 +3785,90 @@ fwaste quote special --profile "$profile" |
   python3 -I tools/decision_checks/check.py measurement --profile "$profile" --quote -
 ```
 
-Both inputs are limited to 64 KiB each. The comparison checks the economic inputs, no-claim flags,
-human review boundary, verdict, tight cent bounds on both net values and the first whole-cent
-price with strictly positive worst-case value. It rejects a discrepancy with `FWASTE-REF-531`,
-including a wider interval or a counter at exact break-even. At zero discount in J2, $85.00/st
-is a tie and the first strictly positive price is $85.01/st. The comparison does not authenticate
-a quote, certify λ or check approval records.
+Both inputs are limited to 64 KiB each. For a current quote the reader recomputes the verdict,
+offer and displaced values, airspace, annuity factor, net values and three price boundaries.
+It checks the no-claim flags and whether the proposed survey and counter follow from those
+inputs. At zero discount in J2, $85.00/st is a tie. A counter promising a gain there fails
+with `FWASTE-REF-531` (exit 8). The first strictly positive price is $85.01/st.
+An older one-price comparison checks its single price as a strict counter and checks the
+shape of the human actions. Use a current quote to check the wording too.
+
+Use `quote special --plan` to bind a file, including the determination reference. The reader
+checks the exact bytes against the plan and rejects effects, admissions and commit authority.
+Even a trailing newline changes the digest. An ordinary file quote without a plan carries
+the economic inputs but no digest of the original file. These checks do not authenticate
+the author, certify λ or validate approvals.
+
+### Reopen the quote on another machine
+
+From a private directory containing the approved profile, use its local filename.
+For the [installed example](#try-the-installed-cli-from-any-directory), run
+
+```bash
+fwaste quote special --profile 'reviewed offer.json' --portable --plan |
+  jq '{pin: .result.plan.read_pin, reopen: .next_actions[0].argv}'
+```
+
+Keep the original command separately from the offer. Give the second reader the
+unchanged profile under the same name. Run the printed arguments from the new
+directory. The read preserves the effective time, annual volume and caller. A
+missing profile gives exit 5. Different bytes can give exit 8 even if the price
+still agrees. A withdrawn approval still stops the quote.
+
+Use a local filename for any required mandate. Each reader supplies their own
+authorized copy and needs current access. The command conveys no credentials
+or permission to accept the waste.
+
+### Compare the years of lost contribution
+
+An offer can crowd out existing business before the last year of a landfill’s life.
+Use `--annual-cy` to specify how much placed space existing customers would use per
+reporting year. Check the result against the original profile at the same valuation date.
+
+```bash
+profile=tests/e2e/gate-decide-01-m0-arm/e124.json
+cut=2026-12-02T00:00:00Z
+fwaste --as-of "$cut" quote special --profile "$profile" --annual-cy 1000000 |
+  python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" \
+    --annual-cy 1000000 --as-of "$cut" --quote - | jq '.result.timing'
+```
+
+At eight years of remaining life, the baseline has eight million cubic yards left.
+Taking the offer displaces existing volume in years seven and eight. Charging each
+loss at year end gives a net present loss of about $7.21 million. Moving the same
+losses to the last year understates it by about $326,000. At 20 years the losses
+move to years 19 and 20 and the annual calculation shows a gain of about $5.92 million.
+
+The annual calculation gives the offer priority, assumes constant incumbent flow,
+and allows no extra capacity. It checks the endpoints of the profile’s life and
+density ranges. For this profile, 312,500 cy/year just accommodates the scheduled
+deliveries at the short life. At 312,499 the fifth delivery needs four more cubic
+yards than are available. The comparison stops with FWASTE-REF-302.
+
+The original quote keeps its one-date decision. Review the schedule separately
+before relying on the sign. Neither calculation certifies the displacement price
+or authorizes a load.
+
+### Check an offer from the calculator
+
+Set the price, packing density and remaining life on the home page. **Open the calculator**
+and **Share this offer** carry those terms to the full calculator. The link contains the
+assumptions. Share it only with someone allowed to see them. After the last edit, choose
+**Save profile** and **Save answer**. Keep both downloads outside the repository and use the
+filenames your browser assigned. From the project root, run
+
+```bash
+profile="$HOME/Downloads/my-offer.json"
+quote="$HOME/Downloads/my-quote.json"
+fwaste-verify envelope "$quote"
+fwaste quote special --profile "$profile" --as-of "$(jq -r .as_of "$quote")" --json
+python3 -I -B tools/decision_checks/check.py measurement --profile "$profile" --quote "$quote"
+```
+
+The first command checks the saved envelope. The second runs the profile at the displayed
+time. The third compares a successful quote with a separate calculation. With **Waste approval
+on file** off, the answer is a refusal. The CLI and the measurement reader return
+`FWASTE-REF-808` (exit 3) without a price. Neither the switch nor a download grants approval.
 
 The [quote card](crates/fwaste-cli/src/special.rs) reports three whole-cent boundaries per short ton.
 
@@ -2591,6 +4039,27 @@ fixes `life_plus_bias_years` within a band, so the year and bias ranges cannot v
 independently. `infimum_attained` tells you whether the exact lower net value is possible
 before rounding to cents. Observations leave the original budget comparison unchanged.
 
+The same `conditional` object gives three prices in cents per short ton. For the
+readings above, compare the price of the job with these limits.
+
+| Feasible years and density | Last cent losing money throughout | First cent with no loss | First cent with a strictly positive lower bound |
+|---|---:|---:|---:|
+| 14 years at 0.40 st/cy | $42.83 | $42.84 | $42.84 |
+| 14 years at 0.35–0.40 or 11 years above 0.40 through 0.45 | $42.83 | $51.35 | $51.35 |
+
+The original J2 quote still shows $61.78 for the full 8–20 year range at 0.40 st/cy.
+The conditional check prices the feasible combinations together. Pairing 11 years
+with 0.35 st/cy would overstate the price needed to cover the risk.
+`last_strictly_negative_price_cents_per_st` is null when no positive cent loses
+money in every case.
+
+At zero discount, suppose an audit establishes that AUF is strictly above
+0.40 st/cy. At $85.00 every feasible case earns something, but the margin
+can be arbitrarily small. `first_nonnegative_price_cents_per_st` is 8500,
+`tie_possible_at_first_nonnegative_price` is false and
+`first_strictly_positive_price_cents_per_st` is 8501. That last price
+guarantees a positive lower bound. No price authorizes acceptance.
+
 A conflicting pair exits 4 with `FWASTE-REF-904` and shows the supplied readings and
 the feasible reports. A changed or incomplete comparison, an input mismatch or a review
 that runs out of time exits 8 with `FWASTE-REF-531`. The saved comparison may be up to
@@ -2609,7 +4078,37 @@ commit=$(git rev-parse HEAD)
 fwaste-gaterun gate "$gate" --home "$runner_home" --commit "$commit" --plan
 ```
 
-Check `result.candidate` against the intended dependency lock and toolchain. Review each
+For a gate with several rows, use the arm named in the task. For example, a runner
+registered for the M0 source-rights checks accepts the following pair.
+
+```bash
+fwaste-gaterun gate GATE-TWIN-09 --arm m0-arm --home "$runner_home" --commit "$commit" --plan
+# Review the returned plan and set approved to its plan_digest.
+fwaste-gaterun gate GATE-TWIN-09 --arm m0-arm --home "$runner_home" --commit "$commit" \
+  --candidate "${approved:?}" --out "${record_dir:?}"
+```
+
+The runner keeps one command per ID. It reports `result.arm` for a named row even if
+you omit the selector. `--arm` checks the registered class, rung and milestone before
+launch. It never changes the approved arguments or the candidate digest. A different arm,
+a duplicate selector or a selector on a gate without arms returns exit 2. The M1 identity
+check needs its own registration and approval. Its record cannot close the M0 rights task.
+
+Check the toolchain and `result.dependency_locks` before approving the candidate. The runner
+always reads `Cargo.lock`. It also reads the Cargo locks for `ingest/`, `mcp/` and `oracle/`,
+the qualification matrix `franken-stack.lock` and the site's `web/bun.lock` when present.
+Each workspace manifest needs its lock, including `web/package.json`. The runner checks
+all of them even when the selected command uses only one workspace. A change to tracked
+source or a staged edit during the run also stops publication. Untracked build output
+can remain in the scratch checkout.
+
+For each lock, hash its exact bytes with the prefix `fwaste\0<kind>\0v1\0`. Use `cargo_lock`
+for every Cargo lock, `stack_lock` for the qualification matrix and `bun_lock` for Bun.
+For a checkout with just the root lock, `result.candidate.closure` keeps that digest.
+Otherwise it hashes the canonical JSON object in `result.dependency_locks` with kind
+`gate_dependency_locks`. Two identical locks at different paths count separately.
+
+Review each
 path and digest in `result.input_files`. Compare `result.key` with the trusted public key
 and `result.registration` with the reviewed command file's digest. For that digest, prefix
 the file's exact bytes with `fwaste\0gate_commands\0v1\0` (each `\0` is one NUL), then
@@ -2631,6 +4130,133 @@ failure verifies and earns no credit. Without `--candidate` the verifier checks 
 checkout, registration in the trust file, signature and log without that extra comparison.
 Individual KA, e2e and monitor runs accept the same options. A KA matrix has multiple runs.
 
+### Check a milestone against your selection
+
+Keep the successful JSON replies from `fwaste-verify record --candidate` separately
+from the record directory. For every whole gate due at the milestone, including early
+exits, put exactly one reply on one line in `chosen.jsonl`. Keep the full record history,
+including failures, in `$records`. Run either reader with the same selection.
+
+```bash
+fwaste-verify gates --milestone M0 --records "$records" --trust "$trust_file" --selected chosen.jsonl
+fwaste gate status --milestone M0 --records "$records" --trust "$trust_file" --selected chosen.jsonl
+```
+
+The replies select runs. The verifier checks each record against the public policy
+and reconstructs the reply from the authenticated result. Even a repeat on the same
+build has its own record ID. Inspect `result.selection` and `result.closable`. Exit 8
+with `FWASTE-REF-536` keeps the diagnostic report when a selected pass is missing,
+stale, outside the milestone or incompatible with the other passes. A damaged history
+also prevents acceptance. The directory cannot reveal an omitted failure.
+
+### Compare the installed readers before an M0 review
+
+Start with all 22 approved whole-gate replies, including the early GATE-DATA-03
+exit. Obtain the expected checkout and both file digests independently. Each
+digest is `sha256:` followed by the 64 lowercase hex digits for the exact file
+bytes, including the last newline of `chosen.jsonl`. Use a directory containing
+the two installed binaries and a new private work path outside this checkout.
+The comparison needs Bash, GNU timeout and Python 3.11 or newer.
+
+```bash
+bash tests/e2e/bd-201/run.sh --installed "$bin" --records "$records" \
+  --trust "$trust_file" --trust-pin "$policy_digest" \
+  --selected chosen.jsonl --selected-pin "$selection_digest" \
+  --checkout "$commit" --as-of "$at" --work "$private/new-comparison"
+```
+
+The comparison copies the full history and checks the read command printed by
+the installed CLI against the offline result. Both readers must refuse a missing
+early exit, a changed approval and a grant that ends at signing. It then repeats
+the original read and checks all ten steps against the captured replies. Keep
+the copies, `steps.jsonl`, `captures/` and `inspection.json` private. On failure,
+inspect the first failed step, check the originals and use a fresh work path.
+
+Success means the readers agree for these inputs. It grants no release authority.
+Independent review, sealer isolation, upstream filing and runner qualification
+remain separate requirements.
+
+### Replay the day-one capture offline
+
+Keep the original `data/week1/week1-20261201` under the source repository passed to
+`--repo`. Mount the retained data read-only there if necessary. Leave it out of Git
+and every build sync. The clean checkout supplies the scripts and anchored manifests.
+The command reads the archives in place and writes its report and test copies only in
+the scratch checkout. The two reports contain the original relative paths.
+
+The independent runner registers this entry in the `commands` array of its private
+`commands.json`.
+
+```json
+{
+  "id": "gate:GATE-DATA-01",
+  "gate": "GATE-DATA-01",
+  "milestone": "Week 1",
+  "class": "cap",
+  "rung": "SC",
+  "argv": ["bash", "tests/e2e/gate-data-01/bd-000.sh", "week1-20261201"],
+  "inputs": ["evidence/bootstrap/BD-000/MANIFEST.sha256", "evidence/bootstrap/BD-000/WARC.sha256"]
+}
+```
+
+```bash
+gate=GATE-DATA-01
+commit=$(git rev-parse HEAD)
+fwaste-gaterun gate "$gate" --home "$runner_home" --repo . --commit "$commit" --plan
+```
+
+Check both manifest digests in `result.input_files`. The December capture has 24 files
+and 1,870,584,660 bytes in `result.retained_capture`. Its `sha256` is the ordinary SHA-256
+of `WARC.sha256` recorded in `MANIFEST.sha256`. Use [the selected run and offline check](#select-a-gate-run-in-advance)
+with this gate and commit. The runner streams every named archive and index before
+launch and again before signing. A missing file needs restoration from backup (exit 5).
+A different digest, linked file or extra archive stops the run (exit 8). A mid-run
+change leaves the log without a signed record. Use a fresh output after restoration.
+
+For a local check, set `FWASTE_WEEK1_SOURCE` to the absolute directory containing
+`data/week1` and run `bash tests/e2e/gate-data-01/bd-000.sh week1-20261201`
+from a separate checkout. It checks both timestamp tokens and compares the recomputed
+JSON report with the anchored copy. This direct check creates no signed record.
+
+### Prove the public import before calibration
+
+For BD-001, install the reviewed native `fwaste-mirror` as
+`bin/fwaste-mirror` in the independent runner's private home. Keep that
+executable outside the checkout. Add the proposal from the first command
+below to the runner's command list, then inspect the plan.
+
+```bash
+python3 -I -B tests/e2e/bd-001/registered.py --registration
+commit=$(git rev-parse HEAD)
+fwaste-gaterun e2e bd-001 --home "$runner_home" --repo "$source_repo" --commit "$commit" --plan
+```
+
+Check the last entry in `result.input_files` against the exact executable
+using the `gate_input` digest. Check the other inputs against the selected
+checkout. The runner selects the public files from the anchored report before
+opening archives. Expect 18 files in `result.retained_capture` for this run.
+The separate day-one gate still checks all 24. Keep the approved plan digest
+in `approved` and use a fresh `record` directory.
+
+```bash
+fwaste-gaterun e2e bd-001 --home "$runner_home" --repo "$source_repo" \
+  --commit "$commit" --candidate "$approved" --out "$record"
+fwaste-verify record "$record" --gate GATE-DATA-02 --checkout "$commit" \
+  --trust "$trust_file" --candidate "$approved"
+```
+
+The twelve registered steps reconcile the [transport receipt](#reconcile-a-native-mirror-with-the-public-capture),
+reopen every snapshot, read the same page at its release and at the end of
+the capture, and check refusals. After each damaged import the test opens
+the store again and requires zero published snapshots. Only the runner
+sees the original envelopes. The public log identifies each response by digest.
+
+For [the closure audit](#check-the-approved-runs-for-a-set-of-tasks), select
+`GATE-DATA-01` for BD-000 and `e2e:bd-001` for BD-001. BD-018 requires both this
+chain and the ledger gate for BD-015. BD-202 in turn requires `e2e:bd-018`.
+All records must refer to one checkout, dependency closure and toolchain.
+The two M0 runs on GATE-DATA-02 leave the M1 exit open.
+
 ### Check the approved runs for a set of tasks
 
 Keep the approved plan digests outside the runner's output directory. Supply one entry for
@@ -2651,6 +4277,12 @@ candidate digest from the signed body and signer. A later verified run supersede
 citation for that command, arm and build. A non-pass at the same second withholds credit.
 The result lists the matched records, checkout, dependency lock and toolchain. Check
 `plans_checked` to distinguish a selected run from a historical audit.
+
+Include every blocking prerequisite in the export. A closed task loses credit when
+a blocker is absent, open, unsupported or part of an unresolved cycle. An epic also
+depends on its listed children. A related issue alone has no effect. Trace each
+unsupported task back to the first missing check. Selected audits also enforce
+the prerequisites of reviewed scenarios if a tracker link goes missing.
 
 With `--plans`, a bootstrap bundle cannot substitute for a record. A missing check or
 different build gives REF-537. An invalid plan file exits 2. Selection cannot recover an
@@ -2685,6 +4317,34 @@ jq -en --slurpfile c core-plan.json --slurpfile l ledger-plan.json --slurpfile p
 fwaste-verify beads audit paid.jsonl --records "$records" --trust "$trust_file" --plans paid-approved.json
 ```
 
+BD-203 starts outside the repository with bare triage. It follows the printed
+commands through 31 CLI responses, then checks the nine steps of the ticket
+trace. To review the proposed sequence before a local exercise, run
+
+```bash
+bash tests/e2e/bd-203/run.sh --registration | jq '{id, gate, steps: (.steps | length)}'
+bash tests/e2e/bd-203/run.sh
+```
+
+The [tour](tests/e2e/bd-203/tour.py) checks the one-second triage budget and
+uses a fixed date for the quotes. It distinguishes $85.00/st at break-even from
+a profitable $85.01/st at zero discount. A synthetic determination in the example
+lets the run test the recovery after a refusal. No operator approval is inferred.
+To check just the 31 installed commands, run the following from the project root
+with `fwaste` on your path. The script extracts W0 into an empty directory. It
+checks the installed density table before changing a different material, then
+restores the exact original bytes. The pinned conversion must refuse the changed
+pack even though the one-cubic-meter answer stayed the same.
+
+```bash
+python3 -I -B tests/e2e/bd-203/tour.py --binary "$(command -v fwaste)"
+```
+
+For credit, select `e2e:bd-203` under GATE-SCOPE-02. The audit checks the whole
+chain of prerequisites, including both GATE-CORE-02 and GATE-CORE-03 for BD-014.
+Listing a parent before the child in the export cannot hide a missing record.
+A circular set of citations cannot support itself.
+
 For the 74-step BD-238 quote comparison, use `e2e:bd-238` on the M0 arm of
 `GATE-DECIDE-01`. Review the proposal with
 `python3 -I -B tests/e2e/bd-238/replay.py --registration`. Its two prerequisites are
@@ -2701,6 +4361,16 @@ registration digest, ordered input paths and hashes, checkout, task, run ID, com
 exits, refusals and recovery actions. A scenario can earn credit only for its own task.
 It grants no whole-gate credit. The [signed controls](crates/fwaste-verify/tests/beads_audit/scenarios.rs)
 use test keys and synthetic records. Keep the independent run and its trust file separate.
+
+`fwaste-verify record` checks the signed step sequence of a reviewed scenario
+even without `--candidate`. A successful E2E log must be UTF-8 and end in a line
+feed. On a truncated pass, keep the original record and rerun the command
+under a fresh output path. Editing the log invalidates its signature.
+
+Use the plan digest you approved before execution with `--candidate` to check
+that you received the intended run. A complete log alone cannot establish that
+approval. A failed or pending attempt may have stopped mid-line. You can still
+authenticate it and read the diagnosis with `counts: false`.
 
 ### Check a registered step sequence
 
@@ -2732,6 +4402,11 @@ approving its digest. A command named for a task, such as `e2e:bd-239` or
 their own task IDs. The count alone cannot tell you whether the last step checks custody.
 Changing a step invalidates the original approval.
 
+The integration names assigned by §57.21 are reserved. Until a particular
+step list has been reviewed, a private registration cannot run under that
+required name or earn a passing record for it. Give an exploratory command
+its own name. An earlier signed attempt can still document a failure.
+
 On a runner invocation, the harness reserves a private file for each step before starting it.
 Scripts relaying remote outputs first match the entire sequence to the original bytes,
 then create one private file per step without overwriting existing captures.
@@ -2739,6 +4414,29 @@ The runner compares the exact log line, hashes the original stdout and checks th
 against the wire format and refusal catalog. Print only the step lines on a successful run.
 Missing or extra steps, reordered output and unannounced refusals fail. The private captures
 expire with the scratch checkout. Registration checks cannot establish who controls the runner.
+
+### Inspect saved steps offline
+
+If you retained the original log and private captures under the applicable policy,
+use the installed verifier. Supply the original run ID and reviewed scenario name.
+
+```bash
+fwaste-verify steps steps.jsonl --run-id "$run_id" --captures "$capture" --scenario e2e:bd-240
+```
+
+Add `--log-pin "$pin"` for a separate `sha256:` digest of the exact log, including
+newlines. For an unregistered sequence made entirely of response envelopes, use
+`--log-pin` alone with the run ID and captures. This checks the frames, statuses
+and recovery actions. It cannot certify the command list or the business results.
+Check `result.scenario_checked` and `result.log_pin_checked` to tell which checks
+ran. Neither mode verifies a runner signature. Use `fwaste-verify record` for that.
+
+Keep the final line feed in `steps.jsonl` and use the original capture directory.
+A symbolic link to it fails even if the path ends in `/` or `/.`. If a reviewed
+sequence is short or out of order, look up the reported step number in the
+registration. The expected exit and refusal code identify which outcome went
+missing. Keep the original log intact and repeat the complete exercise in a new
+private directory.
 
 ### Inspect the active known answers
 
@@ -2749,16 +4447,88 @@ For example, on Apple Silicon with the matching toolchain and Cargo shim, run
 target=aarch64-apple-darwin
 timeout -k 10 1800 cargo +1.99.0 build --locked --target "$target" -p xtask --example ka_select -j 1
 export PATH="$PWD/target/$target/debug/examples:$PATH"
+timeout -k 10 90 ka_select --synthetic KA-WST-01
 timeout -k 10 90 ka_select --stream
 timeout -k 10 90 ka_select --stream KA-WST-91 1
+timeout -k 10 90 ka_select --airspace
+timeout -k 10 90 ka_select --airspace KA-WST-05 4
+timeout -k 10 90 ka_select --route
+timeout -k 10 90 ka_select --route KA-WST-24 1
+timeout -k 10 90 ka_select --transfer
+timeout -k 10 90 ka_select --transfer KA-WST-49 2
+timeout -k 10 90 ka_select --value KA-WST-41 2
+timeout -k 10 90 ka_select --value KA-WST-86 1
 timeout -k 10 90 ka_select --assignments
 ```
+
+For all 31 synthetic cases run `ka_select --synthetic`. Thirty agree with the
+active answers. The valuation comparison below
+explains why case 41 yields exit 8. The failure retains all calculations in
+`answers`, including those that passed. Use `ka_select --synthetic KA-WST-05 4`
+to request a specific revision. Asking for an inactive revision or sending one of the
+seven landfill cases through the synthetic selector gives FWASTE-REF-541.
 
 The three synthetic stream cases check the computed values against the locked revision.
 Case 80 accounts separately for 85 short tons of wet stock and 16 short tons of carbon.
 Case 81 bills 10 and 12 loose cubic yards at $20 each and refuses both mass conversions.
 Case 91 reads 200 ticket rows, finds three billing problems and shows a 4,000 lb shortfall
 on March 14. A later correction clears the shortfall. The earlier view still shows it.
+
+The two airspace cases use one year of synthetic inputs. Case 05 revision 4 computes
+volume from the mass and waste density, then adds cover and accounts separately for
+settlement. Dividing by a rounded factor changes the result. Case 06 takes the same
+unrounded rates into the next cell. Compare 600,000 cubic yards with a nine-month lead.
+
+| Volume counted | Years left at the site | Months left in the cell | Time beyond the lead |
+|---|---:|---:|---:|
+| Waste plus cover | 11.25 | 8.10 | −0.90 months |
+| Net apparent change | 12.51 | 9.01 | +0.01 months |
+| Waste only | 13.00 | 9.36 | +0.36 months |
+
+The timing remains indeterminate across these definitions. The site total cannot
+establish that a particular cell is ready for waste.
+
+The three route cases ask different questions about the same expense.
+
+- Case 22 charges the extra crew time at $110/hour. A $38 lift earns $19.8333
+  after five minutes and disposal. At 20 minutes it loses $7.6667. This fixture
+  uses metric tons. The [two-account day](#does-a-38-lift-pay-for-the-extra-trip)
+  uses short tons.
+- Case 23 fills a 28 yd³ body to 7 or 11.2 short tons at the two lower densities.
+  At 950 lb/yd³ the 12.5 st legal payload binds first.
+- Case 24 prices the extra dump at $82.50 when the lift takes the load over 9 st.
+  For a load with a 0.72 st standard deviation the expected extra cost drops
+  from $6.84 to $3.01 as the mean falls from 8.9 to 8.0 st. Dividing the dump
+  cost across the full payload would assign $1.375 to each 0.15 st lift.
+
+Use `--transfer` for cases 26–29 and 49. Case 26 uses short tons and case 27
+uses metric tons. Keep the rate and payload on the same basis. For the peak
+in case 28, sixty arrivals spread over the first hour give 15 minutes of mean
+delay in a fluid calculation. Individual arrivals at one-minute intervals give
+14.75 minutes. The stationary formula needs utilization below 0.85 and a peak
+factor below 1.2. The 36-truck/hour control in case 29 reaches 0.90 utilization.
+Its 8.4375 minutes is a diagnostic. Using it as a stationary estimate gives FWASTE-REF-152.
+
+The nine `--value` cases cover 04, 40–45, 58 and 86. **Case 41 revision 2
+returns exit 8 with FWASTE-REF-531.** The two printed present values differ by
+−$4,217,857. The net before rounding is about −$4,217,857.5452, or −$4,217,858
+to the nearest dollar. Inspect `answers` for both calculations. A change to a
+locked answer requires a new revision and its ruling.
+
+Case 86 limits the transfer path to 100,000 st/year. At demand of 165,000 st,
+adding one cubic yard to the operator’s capacity saves $13.975. Removing one
+raises cost by $20.80. Without any slack on the last available path, removing
+one can leave no feasible allocation. To check the allocations, prices and
+changes against SciPy’s HiGHS solver, run the following in an environment with
+SciPy installed.
+
+```bash
+timeout -k 10 90 ka_select --value KA-WST-86 1 |
+  python3 -I -B tests/e2e/gate-air-06/paths.py --check
+```
+
+This example holds demand and path costs fixed for one year. Pricing a real
+site over its lifetime also requires the timing and cost of future alternatives.
 
 `--assignments` reads the plan, active revisions and verb registry. Each entry gives the
 units, module, milestone target and either a runner declaration or the module that still
@@ -3130,8 +4900,20 @@ timeout -k 10 180 replay_steps e2e:bd-240 "$run_id" "$logdir/outputs" < "$logdir
 Expect 15 steps and `signed: false`. The exercise checks that missing engines, a crossed
 machine pair, an old decision record and an unlisted synthetic input all fail. It checks
 the native E124 example, both link scans and all 32 checks in each local Chrome run.
-The current edition requires at least 432 passing tests and one skip for the absent
-sibling's geometry comparison. Inspect
+The current builder requires at least 440 distinct passing tests and one skip for
+the absent sibling's geometry comparison. It requires results for each test file
+in `web/src` and matches Bun's skip summary and final totals to those results. Offline replay
+still accepts the original 9,868-file aerial release with its 436 passes.
+Replay checks the four federal file digests together with the map
+coverage, aerial selection, link count and browser checks for the same edition.
+It also recognizes the earlier 894-site and 2,297-site captures and the first
+4,386-site Daymet map, which had 1,846 aerial files. The two Daymet maps share
+their federal inputs. Keep the aerial selection with its own build reports.
+All four use the same reviewed `package.json` and `bun.lock`. Replay checks
+the complete ordered Cargo profile, the declared renderers and exactly one
+locked native Pagefind package. Both maps must record the Bun and Binaryen
+versions. When changing the package selection, update the [offline checks](crates/fwaste-verify/src/e2e/scenarios/site/tools.rs)
+and keep the earlier captures replayable. Inspect
 `web-tests.log` for that test's name and any failures. For a fresh attempt use another
 clean checkout. Preserve the first log and outputs together.
 

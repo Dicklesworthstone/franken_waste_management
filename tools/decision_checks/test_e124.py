@@ -207,7 +207,141 @@ def vector():
                         "robust_accept_price_per_st": "61.78"})
 
 
+def human(review, counter):
+    return [dict(kind="human", argv=[], why=review),
+            dict(kind="human", argv=[], why=f"Counter at ${counter}/st or more for positive net value "
+                                            "across every stated life and density.")]
+
+
+def current_vector():
+    # Numeric comparison vector for J2. The end-to-end replay exercises real quotes.
+    env = vector()
+    env["next_actions"] = human("Check remaining life against T* = 13.18 yr. The displayed threshold is rounded. "
+                                "Requote with the supported bounds.", "61.78")
+    env["result"].update(
+        first_profitable_price_per_st="61.78", never_accept_at_or_below_per_st="30.21",
+        airspace_cy=dict(lo="1250000.00", hi="1250000.00"),
+        displaced_value=dict(lo="40000000.00", hi="40000000.00"),
+        annuity_factor=dict(lo="4.10019743", hi="4.10019744"),
+        offer_pv=dict(lo="16400789.74", hi="16400789.75"),
+        plan=dict(verbs=["quote.special"], effects=[], admissions=[], commit_supported=False,
+                  profile_sha256="sha256:" + hashlib.sha256(RAW).hexdigest()))
+    return env
+
+
 class Quote(unittest.TestCase):
+    def test_portable_preview_checks_command_authority_and_human_advice_before_pricing(self):
+        # Independent boundary vectors. The installed test also checks real process replies.
+        def reviewed(name="offer.json", grant="local grant.json", volume=None):
+            env = dict(current_vector(), principal="buyer", mandate="read")
+            args = ["fwaste", "--world", "sim", "--principal", "buyer", "--mandate", grant,
+                    "quote", "special"]
+            flags = {"--profile": name}
+            if volume:
+                flags["--annual-cy"] = volume
+                args.extend(["--annual-cy", volume])
+            args.extend(["--profile", name, "--as-of", env["as_of"]])
+            fields = ("verb", "world", "principal", "mandate", "result", "next_actions", "as_of", "receipts")
+            expected = {k: env[k] for k in fields}
+            expected.update(argv=args, args=[], flags=flags)
+            encoded = json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+            pin = "sha256:" + hashlib.sha256(b"fwaste\0read_result\0v1\0" + encoded).hexdigest()
+            env["result"]["plan"]["read_pin"] = pin
+            args[-2:-2] = ["--read-pin", pin]
+            env["next_actions"].insert(0, dict(kind="cmd", argv=args, why=e124.PORTABLE))
+            return env
+
+        pair = encode(reviewed())
+        original = encode(current_vector())
+        expected = e124.analyze(RAW, original)
+        self.assertEqual(expected["quote_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertNotEqual(expected["quote_sha256"], hashlib.sha256(pair).hexdigest())
+        self.assertEqual(e124.analyze(RAW, pair), dict(expected, quote_sha256=hashlib.sha256(pair).hexdigest()))
+        for i, word in enumerate(reviewed()["next_actions"][0]["argv"]):
+            bad = reviewed()
+            bad["next_actions"][0]["argv"][i] += "x"
+            with self.subTest(i=i, word=word), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(RAW, encode(bad))
+        for name in ["../profile", "/some/offer", "./local", "..", "C:\\profile", "a\nb", "<file>"]:
+            for bad in [reviewed(name=name), reviewed(grant=name)]:
+                with self.subTest(name=name), self.assertRaises(e124.QuoteMismatch):
+                    e124.analyze(RAW, encode(bad))
+        for path in [("result", "verdict"), ("result", "plan", "read_pin"),
+                     ("next_actions", 1, "why"), ("next_actions", 0, "why"),
+                     ("next_actions", 0, "kind"), ("mandate",), ("as_of",)]:
+            bad = reviewed()
+            target = bad
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = "changed"
+            with self.subTest(path=path), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(RAW, encode(bad))
+        annual = encode(reviewed(volume="1000000"))
+        self.assertEqual(e124.read_quote(annual, annual_cy="1000000")["next_actions"],
+                         current_vector()["next_actions"])
+        for volume in (None, "1000001"):
+            with self.assertRaises(e124.QuoteMismatch):
+                e124.read_quote(annual, annual_cy=volume)
+        with self.assertRaises(e124.QuoteMismatch):
+            e124.analyze(RAW + b" ", pair)
+
+    def test_plans_and_examples_bind_the_file_not_just_its_amounts(self):
+        env = current_vector()
+        card = env["result"]
+        plan = card["plan"]
+        self.assertEqual(e124.analyze(RAW, encode(env))["profile"], "prof-0091")
+        for data in (RAW + b" ", changed(determination="another reference")):
+            with self.assertRaisesRegex(e124.QuoteMismatch, "profile bytes"):
+                e124.analyze(data, encode(env))
+        for key, bad in (("verbs", ["quote.special", "commit"]), ("effects", ["accept"]),
+                         ("admissions", ["hold"]), ("profile_sha256", "sha256:abc"),
+                         ("commit_supported", True), ("commit_supported", 0), ("grant", True)):
+            with self.subTest(key=key, value=bad), self.assertRaisesRegex(e124.QuoteMismatch, "read-only"):
+                e124.analyze(RAW, encode(dict(env, result=dict(card, plan={**plan, key: bad}))))
+        for key in plan:
+            without = {k: v for k, v in plan.items() if k != key}
+            with self.subTest(missing=key), self.assertRaises(e124.QuoteMismatch):
+                e124.analyze(RAW, encode(dict(env, result=dict(card, plan=without))))
+        card["example"] = dict(scope="synthetic", name="fwaste:example/e124", profile_sha256=plan["profile_sha256"])
+        self.assertIsNone(e124.analyze(RAW, encode(env))["action"])
+        del card["plan"]
+        self.assertIsNone(e124.analyze(RAW, encode(env))["action"])
+        for key, value in (("scope", "pilot"), ("name", "elsewhere"), ("profile_sha256", "")):
+            example = {**card["example"], key: value}
+            with self.subTest(key=key), self.assertRaisesRegex(e124.QuoteMismatch, "example"):
+                e124.analyze(RAW, encode(dict(env, result=dict(card, example=example))))
+        data = changed(determination="different authority")
+        card["example"]["profile_sha256"] = "sha256:" + hashlib.sha256(data).hexdigest()
+        with self.assertRaisesRegex(e124.QuoteMismatch, "example"):
+            e124.analyze(data, encode(env))
+
+    def test_human_review_and_supporting_figures_cannot_contradict_the_card(self):
+        for field in ("annuity_factor", "airspace_cy", "offer_pv", "displaced_value"):
+            for side in ("lo", "hi", None):
+                card = current_vector()
+                if side:
+                    card["result"][field][side] = "0.00"
+                else:
+                    del card["result"][field]
+                with self.subTest(field=field, side=side), self.assertRaises(e124.QuoteMismatch):
+                    e124.analyze(RAW, encode(card))
+        for i, replacement in ((0, "Survey the lifetime first, it is cheapest."),
+                               (0, current_vector()["next_actions"][0]["why"].replace("13.18", "13.19")),
+                               (1, "Accept at any price."), (1, human("", "61.77")[1]["why"])):
+            env = current_vector()
+            env["next_actions"][i]["why"] = replacement
+            with self.subTest(replacement=replacement), self.assertRaisesRegex(e124.QuoteMismatch, "human review"):
+                e124.analyze(RAW, encode(env))
+        env = current_vector()
+        for key in ("annuity_factor", "airspace_cy", "offer_pv", "displaced_value"):
+            del env["result"][key]
+        with self.assertRaisesRegex(e124.QuoteMismatch, "annuity"):
+            e124.analyze(RAW, encode(env))
+        env = current_vector()
+        del env["result"]["first_profitable_price_per_st"]
+        with self.assertRaisesRegex(e124.QuoteMismatch, "separate"):
+            e124.analyze(RAW, encode(env))
+
     def test_both_strict_price_boundaries_exclude_a_tie(self):
         raw = changed(rate="0", price_per_st="85")
         env = vector()
@@ -216,7 +350,12 @@ class Quote(unittest.TestCase):
         card.update(net_pv={k: dict(lo="0.00", hi="0.00") for k in ("worst", "best")},
                     robust_accept_price_per_st="85.00", first_profitable_price_per_st="85.01",
                     never_accept_at_or_below_per_st="84.99")
+        review = "The offer breaks even throughout the stated ranges. Review the price before deciding."
+        env["next_actions"] = human(review, "85.01")
         self.assertEqual(e124.analyze(raw, encode(env))["first_nonnegative_price_cents_per_st"], 8500)
+        for wrong in (human(review, "85.00"), human("Narrow the remaining life to decide.", "85.01")):
+            with self.subTest(actions=wrong), self.assertRaisesRegex(e124.QuoteMismatch, "human review"):
+                e124.analyze(raw, encode(dict(env, next_actions=wrong)))
         for key, value in (("robust_accept_price_per_st", "85.01"),
                            ("first_profitable_price_per_st", "85.00"),
                            ("never_accept_at_or_below_per_st", "85.00"),
@@ -230,8 +369,7 @@ class Quote(unittest.TestCase):
                 e124.analyze(raw, encode({**env, "result": {k: v for k, v in card.items() if k != key}}))
 
     def test_each_price_uses_its_own_corner(self):
-        env = vector()
-        env["result"].update(first_profitable_price_per_st="61.78", never_accept_at_or_below_per_st="30.21")
+        env = current_vector()
         self.assertEqual(e124.analyze(RAW, encode(env))["first_strictly_positive_price_cents_per_st"], 6178)
         env["result"]["never_accept_at_or_below_per_st"] = "61.77"
         with self.assertRaisesRegex(e124.QuoteMismatch, "strictly negative"):
@@ -310,6 +448,18 @@ class Quote(unittest.TestCase):
         args = str(PROFILE), "--quote", "-"
         bad = cli(b"{}", 8, *args)
         self.assertEqual(bad["refusals"], [dict(code="FWASTE-REF-531")])
+        unsafe = current_vector()
+        unsafe["result"]["plan"]["commit_supported"] = True
+        refused = cli(encode(unsafe), 8, *args)
+        self.assertEqual(refused["refusals"], [dict(code="FWASTE-REF-531")])
+        self.assertIn("quote special --plan", refused["next_actions"][0]["why"])
+        instruments = PROFILE.parents[1] / "bd-236/instruments.json"
+        for extra in (("--measurements", str(instruments)),
+                      ("--measurements", str(instruments), "--report", str(instruments))):
+            result = cli(encode(unsafe), 8, *args, *extra)
+            self.assertEqual(result["refusals"], [dict(code="FWASTE-REF-531")])
+            self.assertIn("read-only", result["unavailable"])
+        self.assertIsNone(cli(encode(current_vector()), 0, *args)["result"]["action"])
         data = encode(vector())
         out = cli(data, 0, *args)
         reading = cli(data, 0, *args, "--reading-years", "14", "--error-years", "1")

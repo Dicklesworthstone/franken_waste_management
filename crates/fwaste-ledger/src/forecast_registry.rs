@@ -557,6 +557,50 @@ pub(crate) fn stored_for_registration(w: &Writer, payload: &[u8]) -> Result<(), 
     }
 }
 
+fn registration_intent<'a>(
+    occurrence: OccurrenceId,
+    world: World,
+    rec: &ForecastRecord,
+    payload: &'a [u8],
+) -> Result<Intent<'a>, LedgerError> {
+    Ok(Intent {
+        occurrence,
+        kind: EffectKind::ForecastRegistration,
+        world,
+        cell: CELL,
+        payload,
+        parents: &[],
+        valid: rec.horizon()?,
+        expected: None,
+    })
+}
+
+/// Recover the original receipt and its local time witness together. A retry
+/// after the horizon opens is a read, and must never re-register the forecast
+/// with a later timestamp or replace an active writer's fencing token.
+pub fn registration_retry(
+    ledger: &Path,
+    occurrence: OccurrenceId,
+    world: World,
+    rec: &ForecastRecord,
+) -> Result<Option<Registered>, LedgerError> {
+    rec.check()?;
+    let payload = to_canonical_bytes(rec).map_err(|e| usage(format!("forecast record: {e:?}")))?;
+    let intent = registration_intent(occurrence, world, rec, &payload)?;
+    Ok(
+        journal::committed_retry(ledger, &intent)?.map(|(receipt, tx_time)| Registered {
+            forecast: receipt.key,
+            receipt,
+            witness: TimeWitness {
+                strength: WitnessStrength::LocalSequence,
+                seq: receipt.seq,
+                root: receipt.root,
+                tx_time,
+            },
+        }),
+    )
+}
+
 /// Register `rec` (ADR-FCST-01). Mint `occurrence` once and reuse it on every retry: a retry of a committed
 /// registration returns its receipt and witness unchanged, even after the horizon has begun.
 ///
@@ -589,7 +633,8 @@ pub fn register_with_draws(
         occurrence,
         payload: PayloadDigest::of(&payload),
     };
-    if w.committed(&key).is_none() && rec.purpose == Purpose::Prospective {
+    let retry = w.committed(&key).is_some();
+    if !retry && rec.purpose == Purpose::Prospective {
         let at = w.commit_time(now);
         if rec.horizon_start.days_since_epoch() <= at.div_euclid(DAY) {
             return Err(LedgerError::Refused(
@@ -613,17 +658,17 @@ pub fn register_with_draws(
             store_sample(w, values)?;
         }
     }
-    let it = Intent {
-        occurrence,
-        kind: EffectKind::ForecastRegistration,
-        world,
-        cell: CELL,
-        payload: &payload,
-        parents: &[],
-        valid: rec.horizon()?,
-        expected: None,
-    };
+    let it = registration_intent(occurrence, world, rec, &payload)?;
     let receipt = w.admit(&it, now)?;
+    if retry {
+        let prior = registration_retry(w.root(), occurrence, world, rec)?;
+        return prior.filter(|r| r.receipt == receipt).ok_or_else(|| {
+            LedgerError::refused(
+                RefCode::Ref531,
+                "the durable journal no longer confirms the writer's registration receipt",
+            )
+        });
+    }
     let witness = local_witness(w.root(), &receipt)?;
     Ok(Registered {
         forecast: receipt.key,
@@ -688,6 +733,48 @@ fn read_payload<T: serde::de::DeserializeOwned>(
         .map_err(|e| LedgerError::Io(format!("payload {}: {e:?}", body.payload.digest)))
 }
 
+fn resolution_intent<'a>(
+    occurrence: OccurrenceId,
+    world: World,
+    rec: &ForecastRecord,
+    payload: &'a [u8],
+    parent: &'a EffectKey,
+) -> Result<Intent<'a>, LedgerError> {
+    Ok(Intent {
+        occurrence,
+        kind: EffectKind::Resolution,
+        world,
+        cell: CELL,
+        payload,
+        parents: std::slice::from_ref(parent),
+        valid: rec.horizon()?,
+        expected: None,
+    })
+}
+
+/// Recover only an exact resolution of this forecast. Changing its parent,
+/// publication time, outcome or vintage requires a fresh occurrence.
+pub fn resolution_retry(
+    ledger: &Path,
+    occurrence: OccurrenceId,
+    forecast: &ForecastView,
+    res: &ResolutionRecord,
+) -> Result<Option<Receipt>, LedgerError> {
+    if res.forecast != forecast.forecast.to_string() {
+        return Err(usage("the resolution must name this forecast"));
+    }
+    let payload =
+        to_canonical_bytes(res).map_err(|e| usage(format!("resolution record: {e:?}")))?;
+    let intent = resolution_intent(
+        occurrence,
+        forecast.world,
+        &forecast.record,
+        &payload,
+        &forecast.forecast,
+    )?;
+    Ok(journal::committed_retry(ledger, &intent)?.map(|(receipt, _)| receipt))
+}
+
 /// Record a resolution (ADR-FCST-02). Refused with REF-206 when the resolution data were published before the
 /// forecast was registered.
 pub fn resolve(
@@ -743,16 +830,7 @@ pub fn resolve(
     {
         return Err(usage("a named vintage has a name"));
     }
-    let it = Intent {
-        occurrence,
-        kind: EffectKind::Resolution,
-        world,
-        cell: CELL,
-        payload: &payload,
-        parents: &[key],
-        valid: rec.horizon()?,
-        expected: None,
-    };
+    let it = resolution_intent(occurrence, world, &rec, &payload, &key)?;
     w.admit(&it, now)
 }
 
@@ -778,7 +856,26 @@ pub struct ForecastView {
 /// Every forecast registered at or before `cut`, with the resolutions committed at or before it. A resolution or
 /// revision recorded after the cut never appears (INV-P13; GATE-DATA-02).
 pub fn known_at(ledger: &Path, cut: TxTime) -> Result<Vec<ForecastView>, LedgerError> {
+    known_at_with_root(ledger, cut).map(|(_, views)| views)
+}
+
+/// Return the root of the exact prefix used for these views. A second read to
+/// discover the head could instead see another commit at the same timestamp.
+pub fn known_at_with_root(
+    ledger: &Path,
+    cut: TxTime,
+) -> Result<(StateRoot, Vec<ForecastView>), LedgerError> {
     let k = journal::as_known_at(ledger, cut)?;
+    Ok((k.head, views_in_prefix(ledger, &k)?))
+}
+
+/// Materialize a prefix already checked by the journal. The caller can bind
+/// other evidence to that same sequence even if another commit shares its cut.
+pub(crate) fn views_in_prefix(
+    ledger: &Path,
+    k: &journal::KnownAt,
+) -> Result<Vec<ForecastView>, LedgerError> {
+    let cut = k.cut;
     let mut out: Vec<ForecastView> = Vec::new();
     for (b, root) in &k.records {
         match b.kind {

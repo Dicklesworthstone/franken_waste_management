@@ -1,5 +1,6 @@
 """Import the anchored public capture into a new native store and prove replay and recovery."""
 import argparse
+import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -12,8 +13,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tools/week1_capture"), str(ROOT / "tests/e2e")]
 import admission
 from admission import COUNTS, LAST_CAPTURE, canonical, require
-import ghgrp
-import lmop
 from mirror_steps import import_args, run_step
 import payload
 
@@ -54,6 +53,8 @@ def read_page(call, work, step, row, *, store=None, cut=None):
 
 
 def check_filing(call, work, rows):
+    import ghgrp
+
     # Resolve the same original row as the pinned site CLI, before any vintage filtering.
     sites, _ = ghgrp.read_release(history=True)
     site = sites["1000090"]
@@ -70,6 +71,9 @@ def check_filing(call, work, rows):
 
 def check_site_index(run, work, binary, rows):
     """Rebuild from actual native reads and compare with the independent archive route."""
+    import ghgrp
+    import lmop
+
     pages, index = work / "federal-pages", work / "federal.json"
     source = work / "archive-index.json"
     builder = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/site_index.py"]
@@ -101,6 +105,179 @@ def check_site_index(run, work, binary, rows):
             and (archive["hh"], archive["lmop"]) == (1125, 2641)
             and canonical(restored) == canonical(archive | {"mirror": mirror}),
             "the federal index or receipt changed between archive and native reads")
+    history = check_national(run, work / "store", binary, pages, mirror)
+    check_twin_inputs(run, work, work / "store", binary, pages, mirror)
+    check_state_inputs(run, work / "store", binary, pages, inputs)
+    check_citations(run, work, binary, pages, mirror, inputs, history)
+    check_registry(run, work, binary, pages, mirror, rows)
+
+
+def check_state_inputs(run, store, binary, pages, inputs):
+    """Check the original permits and signed balances before the later workbook was admitted."""
+    import lmop
+
+    command = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "texas-source"]
+    read = [*command, "--hh-store", store, "--mirror-binary", binary, "--pages", pages, "--as-of"]
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    cut = "2026-12-01T05:44:05Z"
+    early = run_step(run, "permits-early", [*read, "2026-12-01T05:44:04Z"], mirror=False,
+                     bead="BD-001", expected=5, refusal=253)
+    require("result" not in early and cut in early["next_actions"][0]["why"], "missing HH recovery cut")
+    archive = run_step(run, "permits-release", command, mirror=False, bead="BD-001")
+    restored = run_step(run, "permits-restored", [*read, cut], mirror=False, bead="BD-001")
+    filings = [r for r in inputs if r["url"] != lmop.URL]
+    require(len(filings) == 97 and {r["known_from"] for r in filings} == {cut}, "wrong HH release")
+    mirror = dict(as_known_at=cut, known_from=cut, pages=len(filings),
+                  inventory_sha256=hashlib.sha256(canonical(filings)).hexdigest())
+    result = archive["result"]
+    require(result["matched"] == 76 and result["union"]["count"] == 54 and result["as_of"] == "2024-08-31"
+            and result["mandatory"] == ["1007276", "1007894"], "Texas cohort or reporting period changed")
+    expected = result | {"federal_mirror": mirror, "export_authorized": False}
+    require(canonical(restored) == canonical(archive | {"result": expected})
+            and before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()},
+            "restored HH disagrees on a permit, signed balance, source or saved page")
+
+
+def check_twin_inputs(run, work, store, binary, pages, mirror):
+    """Compare both native input pairs to a separately decoded WARC release."""
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    for tool, flags, names in (("ghgrp", ["--facility-id", "1005392"], ("historic", "annual")),
+                               ("lmop", [], ("ghgrp", "lmop"))):
+        cmd = [sys.executable, "-I", "-B", ROOT / f"tools/week1_capture/{tool}.py", *flags]
+        restored, original = work / f"mirror-{tool}", work / f"archive-{tool}"
+        recover = [*cmd, "--from-mirror", store, "--mirror-binary", binary,
+                   "--pages", pages, "--out", restored, "--as-known-at"]
+        early = run_step(run, f"{tool}-before-admission", [*recover, "2026-12-01T05:46:23Z"],
+                         bead="BD-001", mirror=False, expected=5, refusal=253)
+        cut = mirror["known_from"]
+        require(not restored.exists() and cut in early["next_actions"][0]["why"],
+                "saved pages bypassed admission or did not name the recovery cut")
+        archive = run_step(run, f"{tool}-archives", [*cmd, "--out", original], bead="BD-001", mirror=False)
+        read = run_step(run, f"{tool}-mirror", [*recover, cut], bead="BD-001", mirror=False)
+        argv = archive["mirror_argv"].copy()
+        argv[0] = str(binary)
+        for name in names:
+            a, b = (base / f"{name}.json" for base in (original, restored))
+            require(a.read_bytes() == b.read_bytes(), f"{tool} {name} arrays disagree")
+            argv[argv.index(str(a))] = str(b)
+        if tool == "lmop":
+            require(argv[-2:] == ["--known-from", "2026-12-01T05:46:21Z"], "wrong WARC cut")
+            argv[-1] = cut
+        require(canonical(read) == canonical(dict(archive, mirror=mirror, export_authorized=False, mirror_argv=argv)),
+                f"{tool} changed source evidence, output command or release")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "twin inputs changed saved pages")
+
+
+def check_national(run, store, binary, pages, mirror):
+    """Recover the cited years, including repeated methods and a gap, from the same private pages."""
+    query = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "national",
+             "--history", "--facility-id", "1002655", "--facility-id", "1010693",
+             "--facility-id", "1000090", "--facility-id", "1000370", "--facility-id", "1000176"]
+    native = [*query, "--from-mirror", store, "--mirror-binary", binary, "--pages", pages]
+    cut = mirror["known_from"]
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    early = run_step(run, "history-before-admission", [*native, "--as-of", "2026-12-01T05:46:23Z"],
+                     mirror=False, bead="BD-001", expected=5, refusal=253)
+    require("result" not in early and "--as-of " + cut in early["next_actions"][0]["why"],
+            "saved pages bypassed admission or the recovery cut was lost")
+    archive = run_step(run, "history-archive", [*query, "--as-of", cut], mirror=False, bead="BD-001")
+    restored = run_step(run, "history-mirror", [*native, "--as-of", cut], mirror=False, bead="BD-001")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "saved pages were rewritten")
+    result = archive["result"]
+    reported = result["sites"]["1002655"]["disposal"]
+    require(result["known_from"] == "2026-12-01T05:46:21Z" and result["as_of"] == cut
+            and result["export_authorized"] is False and result["decision_grade"] is False
+            and reported["repeat_rows"] == 36 and reported["history"]["first_above_2023_capacity"] == 2000
+            and result["sites"]["1010693"]["disposal"]["status"] == "gap",
+            "original history lost its sources, release time or limitations")
+    expected = result | {"federal_mirror": mirror, "known_from": cut}
+    require(canonical(restored) == canonical(archive | {"result": expected}),
+            "the archive and mirror disagree on the histories or release receipt")
+    return restored
+
+
+def check_citations(run, work, binary, pages, mirror, inputs, history):
+    """Reopen two methods from different pages, a zero, a blank, a missing year and a capacity."""
+    report, folder = work / "history.json", work / "cited"
+    with report.open("xb") as stream:
+        stream.write(canonical(history))
+    command = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/filing.py",
+               "--report", report, "--from-mirror", work / "store", "--mirror-binary", binary]
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    earlier = [*command, "--as-of", "2026-12-01T05:46:23Z", "--pages", pages]
+    year = ["--facility-id", "1002655", "--year", "1968"]
+    run_step(run, "filing-early", [*earlier, *year], bead="BD-001", mirror=False, expected=5, refusal=253)
+    command.extend(["--as-of", mirror["as_known_at"]])
+    new = [*command, "--recover-to", folder]
+    missing = run_step(run, "filing-gap", [*new, "--facility-id", "1010693", "--year", "2010"],
+                       bead="BD-001", mirror=False, expected=5, refusal=253)
+    require("rows" not in missing and not folder.exists(), "a gap produced a row or export")
+    fresh = run_step(run, "filing-new", [*new, *year], bead="BD-001", mirror=False)
+    saved = [*command, "--pages", pages]
+    again = run_step(run, "filing-reused", [*saved, *year], bead="BD-001", mirror=False)
+    require(canonical(fresh) == canonical(again) and fresh["federal_mirror"] == mirror
+            and fresh["pages_read"] == len(fresh["rows"]) == 2 and fresh["cited_rows_only"] is True
+            and fresh["export_authorized"] is fresh["decision_grade"] is False,
+            "reopening the two 1968 methods changed the evidence or its scope")
+    expected = set()
+    for item, ordinal in zip(fresh["rows"], (7708, 6859)):
+        site = history["result"]["sites"]["1002655"]
+        snap = admission.locate(inputs, site["pages"][item["page"] - 1])
+        expected.add(snap["payload_sha256"])
+        body = payload.verified(folder / snap["payload_sha256"], snap["payload_sha256"], snap["byte_len"])
+        raw = json.loads(body, parse_int=str, parse_float=str)[ordinal - 1]
+        require(raw["facility_id"] == "1002655" and raw["hist_waste_disposal_year"] == "1968"
+                and raw["histyr_ann_wste_disposal_qty"] == item["reported_t"] == "316700.0102"
+                and raw["histyr_ann_wste_qty_mthd_used"] == item["method"] and item["row"] == ordinal
+                and snap["id"] == item["snapshot_id"] and snap["cas_digest"] == item["cas_digest"],
+                "a disposal amount, method or page differs from the pinned source row")
+    require(len(expected) == 2 and {p.name for p in folder.iterdir()} == expected, "unexpected page export")
+    for name, key, selector, number, value in (
+            ("zero", "1000176", ["--year", "2017"], 408, "0"),
+            ("empty", "1000370", ["--empty-table", "annual"], 3398, None),
+            ("capacity", "1000090", ["--capacity"], 447, "10768174")):
+        answer = run_step(run, "filing-" + name, [*saved, "--facility-id", key, *selector], bead="BD-001", mirror=False)
+        row, = answer["rows"]
+        require(row["row"] == number and row["reported_t"] == value and row["empty_table"] is (value is None),
+                f"{name} changed the reported quantity or its source")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "a citation changed the saved pages")
+
+
+def check_registry(run, work, binary, pages, mirror, rows):
+    """An unselected reporter still shares an ID. Neither a disagreement nor a missing ID may disappear."""
+    import frs
+
+    extra = work / "registry"
+    query = [sys.executable, "-I", "-B", ROOT / "tools/decision_checks/check.py", "national",
+             "--facility-id", "1001766", "--facility-id", "1000046", "--facility-id", "1004093"]
+    native = [*query, "--from-mirror", work / "store", "--mirror-binary", binary,
+              "--pages", pages, "--frs-pages", extra]
+    cut = frs.CAPTURED
+    early = run_step(run, "frs-before-admission", [*native, "--as-of", "2026-12-01T05:48:38Z"],
+                     mirror=False, bead="BD-001", expected=5, refusal=253)
+    require("result" not in early and not extra.exists() and "--as-of " + cut in early["next_actions"][0]["why"],
+            "an early registry check returned a result, published bytes or missed the next cut")
+    archive = run_step(run, "frs-archive", [*query, "--check-frs", "--as-of", cut], mirror=False, bead="BD-001")
+    before = {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}
+    restored = run_step(run, "frs-mirror", [*native, "--as-of", cut], mirror=False, bead="BD-001")
+    require(before == {p.name: p.stat().st_mtime_ns for p in pages.iterdir()}, "registry changed federal pages")
+    inputs = [r for r in rows if r["url"] == frs.URL]
+    require(len(inputs) == 1 and [p.name for p in extra.iterdir()] == [frs.ZIP_SHA], "wrong registry response set")
+    payload.verified(extra / frs.ZIP_SHA, frs.ZIP_SHA, inputs[0]["byte_len"])
+    result = archive["result"]
+    by_site = {key: row["registry"] for key, row in result["sites"].items()}
+    require(result["known_from"] == cut and result["export_authorized"] is False
+            and result["registry"]["comparisons"] == dict(same=902, different=213, missing_hh_id=10)
+            and result["registry"]["shared_ids"] == 6 and len(by_site) == 3
+            and by_site["1001766"]["other_hh_reporters"] == ["1001949"]
+            and by_site["1000046"]["comparison"] == "different"
+            and by_site["1004093"]["comparison"] == "missing_hh_id", "registry comparison lost evidence")
+    receipt = dict(as_known_at=cut, known_from=cut, pages=1,
+                   inventory_sha256=hashlib.sha256(canonical(inputs)).hexdigest())
+    expected = result | {"federal_mirror": mirror | {"as_known_at": cut},
+                         "registry": result["registry"] | {"mirror": receipt}}
+    require(canonical(restored) == canonical(archive | {"result": expected}),
+            "the mirror changed the crosswalk or the registry receipt")
 
 
 def recover_counts(call, work, rows):
@@ -121,7 +298,7 @@ def recover_counts(call, work, rows):
     return receipt["manifest_digest"]
 
 
-def replay(work, binary, counts_only, drill):
+def replay(work, binary, counts_only, drill, *, transport=False, observation=None):
     run = os.environ.get("FWASTE_E2E_RUN_ID", "local-" + uuid.uuid4().hex)
     require(run.strip(), "missing run id")
     work.mkdir(mode=0o700)
@@ -138,6 +315,8 @@ def replay(work, binary, counts_only, drill):
     require(next(iter(archives)) == COUNTS and stamps == sorted(stamps), "incorrect capture order")
 
     def call(step, verb, *args, store=None, **options):
+        if options.get("mirror") is False:
+            return run_step(run, step, [verb, *args], bead=bead, **options)
         location = [] if verb == "restore-drill" else ["--store", store or root]
         return run_step(run, step, [binary, verb, *location, *args], bead=bead, **options)
 
@@ -182,29 +361,55 @@ def replay(work, binary, counts_only, drill):
          expected=7, refusal=250)
     require(not denied.exists(), "unauthorized catalog published")
     read_page(call, work, "original-after-replay", expected[0])
-    if not counts_only:
+    if not counts_only and not transport:
         check_filing(call, work, expected)
         check_site_index(run, work, binary, expected)
     if drill:
         sys.path.insert(0, str(ROOT / "tests/e2e/bd-200"))
         import outage
-        outage.exercise(call, work, expected, manifest, read_page)
+        restored = outage.exercise(call, work, expected, manifest, read_page, observation)
+        if restored is not None:
+            receipt["restored_series"] = restored
         receipt["faults_in_separate_store"] = True
     receipt.update(run_id=run, counts_backup_manifest=manifest, archives=inventory["archives"])
     with (work / "receipt.json").open("xb") as output:
         output.write(canonical(receipt) + b"\n")
+    return receipt
+
+
+def transport_proof(work, binary):
+    """Prove §57.7 from the original transport alone, before derived consumers."""
+    work.mkdir(mode=0o700)
+    # Keep the detailed native ADR-VER-04 lines local. Pathnames, HTTP
+    # headers and snapshots never enter the published record.
+    with (work / "steps.jsonl").open("x", encoding="utf-8") as log, contextlib.redirect_stdout(log):
+        receipt = replay(work / "import", binary, False, False, transport=True)
+    for key in ("run_id", "counts_backup_manifest"):
+        receipt.pop(key)
+    return receipt
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path, help="new private output directory")
     parser.add_argument("--binary", default="fwaste-mirror")
+    parser.add_argument("--observation", nargs=2, metavar=("DIR", "SHA256"),
+                        help="also restore a later complete GHGRP count capture during --recovery-drill")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--counts-only", action="store_true", help="small trial with the GHGRP count archive")
     mode.add_argument("--recovery-drill", action="store_true", help="run BD-200 on the GHGRP count archive")
+    mode.add_argument("--transport-only", action="store_true",
+                      help="reconcile all public BD-000 archives without running later site analyses")
     options = parser.parse_args()
+    if options.observation and not options.recovery_drill:
+        parser.error("--observation requires --recovery-drill")
     try:
-        replay(options.work, options.binary, options.counts_only or options.recovery_drill, options.recovery_drill)
+        if options.transport_only:
+            binary = os.environ.get("FWASTE_MIRROR", options.binary)
+            sys.exit(payload.run(lambda: transport_proof(options.work, binary)))
+        replay(options.work, options.binary, options.counts_only or options.recovery_drill, options.recovery_drill,
+               observation=options.observation)
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
-        print(f"BD-001 admission failed: {error}. Check the capture and use a new directory.", file=sys.stderr)
+        task = "BD-200" if options.recovery_drill else "BD-001"
+        print(f"{task} admission failed: {error}. Check the capture and use a new directory.", file=sys.stderr)
         sys.exit(8)

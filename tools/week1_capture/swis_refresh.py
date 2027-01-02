@@ -1,8 +1,12 @@
 """Private CalRecycle SWIS observations. Separate from the public federal stage and catalog."""
 import argparse
+from datetime import datetime
+from fractions import Fraction
 import hashlib
 import io
+import os
 from pathlib import Path
+import re
 import sys
 import tomllib
 
@@ -13,6 +17,7 @@ import california
 import california_owners
 import payload
 import refresh
+import warcread
 
 SCOPE = "swis-isolated"
 SOURCE = "ca.swis"
@@ -32,7 +37,9 @@ def capture(root):
     endpoints = urls()
     root.mkdir(mode=0o700)
     refresh.fetch(root, NAME, endpoints)
-    return refresh.finish(root, SCOPE, [NAME])
+    receipt = refresh.finish(root, SCOPE, [NAME])
+    checked(root, receipt["capture_sha256"])
+    return receipt
 
 
 def baseline():
@@ -40,10 +47,7 @@ def baseline():
     path, item = payload.inventory()[NAME]
     if item["tier"] != "T3" or item["id"] != SOURCE:
         refresh.drift("wrong SWIS baseline")
-    manifest = payload.verified(payload.BUNDLE / "WARC.sha256", payload.MANIFEST, 8192)
-    files = {p: digest for digest, p in (line.split("  ") for line in manifest.decode().splitlines())}
-    cdx = path.removesuffix(".warc.gz") + ".cdx"
-    return payload.ROOT / path, files[path], payload.ROOT / cdx, files[cdx]
+    return payload.retained_pair(path, os.environ.get("FWASTE_SWIS_SOURCE"))
 
 
 def dispositions(records):
@@ -56,6 +60,69 @@ def dispositions(records):
     if not result:
         refresh.incomplete("no SWIS disposal activities")
     return result
+
+
+def native_activity(row, snapshot):
+    """Project one pinned SWIS disposal row without floating point or unit assumptions."""
+    item = {k: v.strip() for k, v in row.items()}
+    record = dict(swis_number=item["SWIS Number"], site_name=item["Site Name"], activity=item["Activity"],
+                  status=item["Activity Operational Status"], county=item["County"], header_shift_repaired=True,
+                  valid_from=snapshot["valid_from"], known_from=snapshot["known_from"], source_snapshot=snapshot["id"])
+    for key, name in (("frs_id", "EPA Federal RegistryID"), ("closure_basis", "Cease Operation Type")):
+        if item[name]:
+            record[key] = item[name]
+    if item["Latitude"] and item["Longitude"]:
+        record["location"] = {k: round(Fraction(item[v]) * 1_000_000)
+                              for k, v in (("lat_e6", "Latitude"), ("lon_e6", "Longitude"))}
+    if item["Remaining Capacity Date"]:
+        record["measured_on"] = california.measurement_date(item["Remaining Capacity Date"])[0]
+    if item["Cease Operation"]:
+        year = datetime.strptime(item["Cease Operation"], "%m/%d/%Y").year
+        if year > 2200:
+            record["closure_missing"] = (f"refused: FWASTE-REF-905: closure year {year} exceeds 2200 "
+                                         "(extrapolation sentinel, never a calendar closure date)")
+        elif year < 1900:
+            record["closure_missing"] = f"usage: closure year {year} precedes 1900"
+        else:
+            record["closure_year"] = year
+
+    unit, remaining = item["Capacity UoM"], item["Remaining Capacity"]
+    if unit == "Cubic Yards":
+        for key, name in (("remaining_capacity_cy", "Remaining Capacity"),
+                          ("permitted_capacity_cy", "Max Permit Capacity")):
+            value = item[name]
+            if value:
+                if not re.fullmatch(r"(0|[1-9][0-9]*)(\.[0-9]{1,18})?", value):
+                    refresh.drift("noncanonical SWIS cubic-yard amount")
+                record[key] = value
+    if not remaining:
+        record["capacity_missing"] = "the state gives no remaining capacity"
+    elif not unit:
+        record["capacity_missing"] = f"the state gives {remaining} without a unit"
+    elif unit != "Cubic Yards":
+        record["capacity_missing"] = f'the state gives {remaining} in "{unit}"'
+    return record
+
+
+def compare_native(records, snapshot, result):
+    """Compare all fields in source order. Let only aggregate counts leave this function."""
+    try:
+        expected = [native_activity(row, snapshot) for _, row in records]
+    except payload.Refusal:
+        raise
+    except (ArithmeticError, KeyError, ValueError):
+        refresh.drift("unrecognized SWIS disposal field")
+    keys = {(r["swis_number"], r["activity"]) for r in expected}
+    if not keys or len(keys) != len(expected) or any(not all(k) for k in keys):
+        refresh.drift("missing or repeated SWIS disposal activity key")
+    volumes = sum("remaining_capacity_cy" in r for r in expected)
+    report = dict(adapter="ca.calrecycle_swis_rdrs", swis_count=len(expected),
+                  with_capacity=volumes, swis_records=expected, rdrs_years=None)
+    admission.require(admission.canonical(result) == admission.canonical(report),
+                      "installed SWIS adapter disagrees with the isolated activity export")
+    return dict(activities=len(expected), with_capacity_cy=volumes,
+                with_measurement_date=sum("measured_on" in r for r in expected),
+                excluded_closure_years=sum("closure_missing" in r for r in expected))
 
 
 def differences(before, after):
@@ -124,17 +191,29 @@ def exports(rows, headers):
     return shapes, counts, activities
 
 
-def inspect(paths, previous, received, pin, headers, pairs):
+def responses(paths, *, baseline):
+    """Decode one complete SWIS inventory. A short transfer needs a new capture."""
     warc, digest, cdx, cdx_pin = paths
     raw = payload.verified(warc, digest, 16 << 20)
     index = payload.entries(payload.verified(cdx, cdx_pin, 128 << 10), NAME)
     if [r.url for r in index.values()] != urls():
         refresh.incomplete("unexpected SWIS response inventory")
-    rows = list(payload.record_members(io.BytesIO(raw), index, index, digest, NAME))
+    try:
+        rows = list(payload.record_members(io.BytesIO(raw), index, index, digest, NAME))
+    except warcread.TruncatedResponse as exc:
+        if baseline:
+            raise
+        refresh.incomplete(f"{NAME} response: {exc}")
     if any(r["status"] != 200 or not r["body"] for r in rows):
         refresh.incomplete("empty or failed SWIS response")
+    return rows
+
+
+def inspect(paths, previous, received, pin, headers, pairs):
+    rows = responses(paths, baseline=pin is None)
     times = [r["date"] for r in rows]
-    if times != sorted(times) or times[0] <= previous or times[0][:10] != times[-1][:10]:
+    if (times != sorted(times) or times[0] <= previous or (received and times[-1] > received)
+            or (pin is None and times[0][:10] != times[-1][:10])):
         raise payload.Refusal(208, 3, "overlapping SWIS observations", "Supply disjoint captures in order.")
     cut = received or times[-1]
     snapshots = [admission.snapshot(NAME, SOURCE, row, cut, refresh_pin=pin) for row in rows]
@@ -146,6 +225,13 @@ def inspect(paths, previous, received, pin, headers, pairs):
     if pairs is not None:
         summary["exact_support"] = exact_support(records, pairs)
     return summary, snapshots, shapes, activities
+
+
+def checked(root, pin):
+    """Check one isolated download. Comparing schemas with the original still requires series()."""
+    received, paths = refresh.pinned_files(root, SCOPE, pin, [NAME])
+    summary, _, _, _ = inspect(paths[NAME], admission.LAST_CAPTURE, received, pin, None, None)
+    return dict(summary, scope=SCOPE, capture_sha256=pin)
 
 
 def series(observations, *, pairs=None):
@@ -169,6 +255,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=[SCOPE])
     parser.add_argument("directory", type=Path, help="new private directory")
-    parser.add_argument("--fetch", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--fetch", action="store_true")
+    mode.add_argument("--check-pin", help="verify a retained SWIS observation offline against its SHA-256")
     args = parser.parse_args()
-    sys.exit(payload.run(lambda: capture(args.directory)))
+    sys.exit(payload.run(lambda: capture(args.directory) if args.fetch else checked(args.directory, args.check_pin)))

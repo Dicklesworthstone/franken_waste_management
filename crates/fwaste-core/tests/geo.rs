@@ -75,6 +75,53 @@ fn a_direct_haul_costs_what_it_does_by_hand() {
 }
 
 #[test]
+fn zero_daily_capacity_has_no_cost_even_if_the_road_is_open() {
+    let haul = direct();
+    let open = roads();
+    let closed = haul.quote(&open, Some(Ratio::ZERO)).unwrap();
+    assert_eq!(closed.stops(), [Stop::ZeroCapacity]);
+    assert_eq!(closed.cost(), None);
+    let available = haul.quote(&open, Some(r(1, 1_000_000_000))).unwrap();
+    assert_eq!(available.cost(), Some(span(r(264, 5), r(916, 15))));
+    assert!(available.stops().is_empty());
+    assert_eq!(available, haul.quote(&open, None).unwrap());
+    assert!(haul.quote(&open, Some(r(-1, 10))).is_err());
+}
+
+#[test]
+fn a_constraint_does_not_hide_another_or_change_the_outbound_time() {
+    let mut haul = direct();
+    let mut legs = roads();
+    legs.remove(1);
+    haul.law[0].allows = false;
+    let stopped = haul.quote(&legs, Some(Ratio::ZERO)).unwrap();
+    assert_eq!(stopped.cost(), None);
+    assert_eq!(
+        stopped.stops(),
+        [
+            Stop::Law(LawKind::FlowControl),
+            Stop::NoRoad(["junction".into(), "town".into()]),
+            Stop::ZeroCapacity
+        ]
+    );
+    assert_eq!(
+        drive(along(&legs, &haul.stops()).unwrap()).unwrap().minutes,
+        whole(30, 39)
+    );
+}
+
+#[test]
+fn a_negative_leg_cannot_cancel_a_positive_one() {
+    let mut legs = roads();
+    legs[0].miles = r(-1, 10);
+    assert!(drive(&legs).is_err());
+    legs[0].miles = Ratio::ZERO;
+    legs[2].minutes = whole(-1, 5);
+    assert!(drive(&legs).is_err());
+    assert!(direct().quote(&legs, None).is_err());
+}
+
+#[test]
 fn a_one_way_road_stops_only_the_paths_that_need_the_other_way() {
     let haul = direct();
     let mut roads = roads();

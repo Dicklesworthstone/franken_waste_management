@@ -346,6 +346,38 @@ proptest! {
 }
 
 #[test]
+fn an_expired_status_grant_does_not_disclose_the_probe_time() {
+    let verb = "effect.status";
+    let grant = valid_sim_mandate(verb);
+    let ask = |now_secs| {
+        authorize(&AuthzRequest {
+            verb,
+            world: World::Sim,
+            action_class: ActionClass::Read,
+            principal: &grant.principal,
+            mandate: Some(&grant),
+            authority_basis: AuthorityBasis::CharterMandate,
+            prepared_by: None,
+            requested_exposure: None,
+            now_secs,
+            receipt_world_for_reality_guard: None,
+        })
+    };
+    let end = grant.expires_at_secs;
+    assert!(ask(end - 1).is_ok());
+    let denied = ask(end).unwrap_err();
+    assert_eq!(denied, ask(end + 1).unwrap_err());
+    assert_eq!(denied, ask(i64::MAX).unwrap_err());
+    assert_eq!(denied.code_str(), "FWASTE-REF-301");
+    assert_eq!(
+        denied.cause,
+        "mandate \"mandate-sim-01\" expired at 2000000000"
+    );
+    assert!(denied.evidence.is_empty());
+    assert_eq!(denied.next().argv, ["fwaste", "mandate", "show"]);
+}
+
+#[test]
 fn fresh_eyes_authz_regressions_fail_closed_hex_negative_and_self_grant() {
     let now = 1_764_547_200;
 

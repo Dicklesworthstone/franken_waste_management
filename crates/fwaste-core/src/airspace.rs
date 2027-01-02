@@ -13,6 +13,9 @@ use crate::units::{AufKind, CoverInclusion, VolumeState};
 use crate::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
+pub mod paths;
+pub mod value;
+
 /// A closed range of exact values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {

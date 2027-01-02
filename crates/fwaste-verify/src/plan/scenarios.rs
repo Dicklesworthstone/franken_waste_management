@@ -1,6 +1,7 @@
 //! §57.21 names one integration command per scenario. The task id and the
 //! section go together. Changing either side must also change the other.
-//! An assigned command is not evidence that an independent runner has it.
+//! Assignment reserves the exact command name. A local diagnostic can use a
+//! different name until the independent checks for that command are reviewed.
 
 use crate::e2e::scenarios::REVIEWED;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +35,20 @@ pub(super) fn unmatched() -> Vec<&'static str> {
         .into_iter()
         .filter(|id| !REVIEWED.iter().any(|s| s.task == *id))
         .collect()
+}
+
+/// Standalone diagnostics remain available. A private registration alone
+/// cannot assign a meaning to a required §57.21 integration command.
+pub(crate) fn require_inventory(id: &str) -> Result<(), String> {
+    if let Some(suffix) = id.strip_prefix("e2e:bd-") {
+        let task = format!("BD-{suffix}");
+        if command(&task).as_deref() == Some(id) && !REVIEWED.iter().any(|s| s.command == id) {
+            return Err(format!(
+                "{task} reserves {id} under §57.21. No reviewed step inventory is available. Run a diagnostic under its own name."
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn check(plan: &str) -> Result<(), String> {

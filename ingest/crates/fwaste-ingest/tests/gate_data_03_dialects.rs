@@ -48,6 +48,79 @@ fn rule_1_swis_utf16le_no_bom_and_shifted_header_after_zip_code() {
 }
 
 #[test]
+fn quoted_swis_splits_only_the_merged_zip_and_reporting_agency() {
+    let csv = concat!(
+        "Site Name,ZIP Code.Reporting Agency Legal Name,County,Remaining Capacity,\r\n",
+        "\"A. \"\"West\"\", LLC\",\"00123\".\"D. C., North\",\"A.B.\",\"13.75\",\r\n",
+        "\"Two\nlines\",\"\".\"\",\"South\",\"0\",",
+    );
+    assert!(strict_parse_swis(csv.as_bytes()).is_err());
+    for raw in [
+        csv.as_bytes().to_vec(),
+        encode_utf16le_no_bom(csv),
+        encode_utf16le_no_bom(&format!("\u{feff}{csv}")),
+    ] {
+        let table = parse_swis_with_dialect(&raw).unwrap();
+        assert!(table.header_shift_repaired);
+        assert_eq!(table.rows.len(), 2);
+        let first = &table.rows[0];
+        assert_eq!(first["Site Name"], "A. \"West\", LLC");
+        assert_eq!(first["ZIP Code"], "00123");
+        assert_eq!(first["Reporting Agency Legal Name"], "D. C., North");
+        assert_eq!(first["County"], "A.B.");
+        assert_eq!(first["Remaining Capacity"], "13.75");
+        assert_eq!(table.rows[1]["Site Name"], "Two\nlines");
+        assert_eq!(table.rows[1]["Reporting Agency Legal Name"], "");
+        assert_eq!(table.rows[1]["ZIP Code"], "");
+        let encoded = serde_json::to_vec(&table).unwrap();
+        let decoded: fwaste_ingest::dialects::SwisTable = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, table);
+        assert_eq!(serde_json::to_vec(&decoded).unwrap(), encoded);
+        let standard = csv
+            .replace("Code.Reporting", "Code,Reporting")
+            .replace("\".\"", "\",\"");
+        let ordinary = parse_swis_with_dialect(standard.as_bytes()).unwrap();
+        assert!(!ordinary.header_shift_repaired);
+        assert_eq!(ordinary.rows, table.rows);
+        assert_eq!(ordinary.headers, table.headers);
+    }
+}
+
+#[test]
+fn swis_rejects_misplaced_separators_and_ambiguous_names_before_materializing_a_row() {
+    let header = "Site Name,ZIP Code.Reporting Agency Legal Name,County,";
+    let row = "\"Test\",\"00001\".\"Agency\",\"North\",";
+    let good = format!("{header}\n{row}\n");
+    for bad in [
+        format!("{header}\n"),
+        format!("{good}{}", row.replace("\".\"", "\",\"")),
+        format!("{good}{}", row.replace("\".\"", "\":\"")),
+        format!(
+            "{good}{}",
+            row.replace("\".\"", "\",\"").replacen("\",\"", "\".\"", 1)
+        ),
+        format!("{good}{}", row.replace("\"North\"", "\"North\".\"West\"")),
+        format!("{good}{}", row.replace("\"00001\"", "00001")),
+        format!("{good}{row}unexpected"),
+        good.replace(".Reporting", ".Other"),
+        good.replace("Site Name", "ZIP Code"),
+        good.replace("County", "Reporting Agency Legal Name"),
+        "ZIP Code,County,county\n00001,A,B".into(),
+        "Code,,County\n1,2,3".into(),
+        "Remaining Capacity,Remaining Capacity\n123,0".into(),
+        "ZIP Code,County\n00001,,A\n00002,B".into(),
+        "Site Name,County\nBad\"quote,A".into(),
+    ] {
+        let err = parse_swis_with_dialect(&encode_utf16le_no_bom(&bad)).unwrap_err();
+        assert_eq!(
+            err.refusal().unwrap().code_str(),
+            "FWASTE-REF-254",
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
 fn rule_2_npri_cp1252() {
     // Raw Windows-1252 bytes: "Montréal", "Québec – Enfouissement", smart apostrophe "d’enfouissement", euro "€"
     let raw: &[u8] =

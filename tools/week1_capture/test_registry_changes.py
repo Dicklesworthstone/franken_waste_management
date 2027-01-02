@@ -55,6 +55,63 @@ class Registry(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires local state review"):
             changes.compare(*echo, later, False, swis)
 
+        newest = "2026-12-02T10:00:02Z"
+        current = manifest("echo", "epa.echo", newest)
+        for sequence in ([echo, current], [current, current], [echo, echo, current]):
+            with self.assertRaises(frs.ghgrp.Refusal) as caught:
+                changes.compare(*sequence[0], newest, False, prior_echo=sequence[1:])
+            self.assertEqual((caught.exception.code, caught.exception.status), (208, 3))
+            self.assertTrue(caught.exception.remedy)
+        with self.assertRaises(frs.ghgrp.Refusal) as caught:
+            changes.compare(*current, first, True, swis, prior_echo=[echo])
+        self.assertEqual((caught.exception.code, caught.exception.status), (253, 5))
+        self.assertIn(newest, caught.exception.remedy)
+        with self.assertRaises(frs.ghgrp.Refusal) as caught:
+            changes.compare(*current, newest, True, swis, prior_swis=[swis], prior_echo=[echo])
+        self.assertEqual((caught.exception.code, caught.exception.status), (208, 3))
+        with self.assertRaises(frs.ghgrp.Refusal) as caught:
+            changes.compare(*current, newest, False, prior_echo=[(echo[0], current[1])])
+        self.assertEqual((caught.exception.code, caught.exception.status), (530, 8))
+
+    def test_reporter_returns_to_filing_key_after_two_different_assignments(self):
+        def data(link):
+            body = export([["E-GGRT", "1000001", link]], self.points)
+            return changes.registry(self.sites, body)[0]
+
+        baseline = dict(sites=data(self.a), digest_sha256={}, captured_at=frs.CAPTURED, comparisons={"same": 1})
+        times = [f"2026-12-0{i}T10:20:00Z" for i in (2, 3, 4, 5)]
+        releases = [(dict(known_from=stamp), data(key))
+                    for stamp, key in zip(times, (self.b, self.c, self.c, self.a), strict=True)]
+        result = changes.compare_releases(self.sites, baseline, iter(releases), times[-1], False)
+        self.assertEqual(result["changed_ids"], {})
+        self.assertEqual(result["transitions"], {"same_to_same": 1})
+        self.assertFalse(result["export_authorized"])
+        self.assertNotIn("local_review", result)
+        history = result["history"]
+        self.assertEqual(history["reporters_changed"], 1)
+        self.assertEqual(history["changed_again"], ["1000001"])
+        self.assertEqual(history["returned_to_baseline"], ["1000001"])
+        steps = history["steps"]
+        self.assertEqual([s["previous_known_from"] for s in steps], [frs.CAPTURED, *times[:-1]])
+        self.assertEqual([s["known_from"] for s in steps], times)
+        self.assertEqual([s["changed_by_state"] for s in steps], [{"TX": 1}, {"TX": 1}, {}, {"TX": 1}])
+        self.assertEqual(steps[1]["transitions"], {"different_to_different": 1})
+        self.assertEqual(steps[1]["changed_ids"]["1000001"]["after"]["frs_id"], self.c)
+        self.assertEqual(steps[2]["transitions"], {"different_to_different": 1})
+        self.assertEqual(steps[2]["changed_ids"], {})
+        self.assertEqual(steps[-1]["changed_ids"]["1000001"]["before"]["frs_id"], self.c)
+        self.assertEqual(steps[-1]["changed_ids"]["1000001"]["after"]["frs_id"], self.a)
+
+        prior = changes.compare_releases(self.sites, baseline, releases[:2], times[1], False)
+        self.assertEqual(prior["history"]["steps"], steps[:2])
+        self.assertEqual(prior["history"]["returned_to_baseline"], [])
+        self.assertEqual(prior["changed_ids"]["1000001"]["before"]["frs_id"], self.a)
+        self.assertEqual(prior["changed_ids"]["1000001"]["after"]["frs_id"], self.c)
+        self.assertNotIn("history", changes.compare_releases(self.sites, baseline, releases[:1], times[0], False))
+        with self.assertRaises(frs.ghgrp.Refusal) as caught:
+            changes.compare_releases(self.sites, baseline, [], times[0], False)
+        self.assertEqual((caught.exception.code, caught.exception.status), (256, 5))
+
     def test_reordering_changes_citations_but_not_identity(self):
         first, totals = changes.registry(self.sites, export(self.links, self.points))
         last, _ = changes.registry(self.sites, export(self.links[::-1], self.points[::-1]))

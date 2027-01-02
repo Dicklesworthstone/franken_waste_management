@@ -24,6 +24,7 @@ pub(super) fn early_actions(mut env: Envelope, globals: &Globals, now_secs: i64)
             env.world,
             &env.as_of,
             globals.principal.as_deref(),
+            false,
         )
         .ok()
     });
@@ -202,7 +203,7 @@ impl ReadContext<'_> {
 }
 
 /// A path supplied with --run= or --out= may become a positional argument.
-fn positional_path(path: &str) -> String {
+pub(super) fn positional_path(path: &str) -> String {
     if path.starts_with('-') {
         format!("./{path}")
     } else {
@@ -228,7 +229,7 @@ pub(super) fn bundle_check(out: &str) -> NextAction {
 
 /// A value supplied with '=' might itself spell a flag. Never promote that
 /// value to a new global option, a help request or a new operation.
-fn option(argv: &mut Vec<String>, name: &str, value: &str) {
+pub(crate) fn option(argv: &mut Vec<String>, name: &str, value: &str) {
     if value.starts_with("--") || value == "-h" {
         argv.push(format!("{name}={value}"));
     } else {

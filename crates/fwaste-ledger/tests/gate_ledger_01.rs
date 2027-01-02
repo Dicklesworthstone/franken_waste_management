@@ -231,6 +231,37 @@ fn identity_cases_each_have_one_expected_result() {
     let e = w.admit(&intent(occ(4), &ticket(40)), at(8)).unwrap_err();
     let r532 = refused(e, RefCode::Ref532);
     assert_eq!(keys(&dir), before);
+    let conflicting = EffectKey {
+        occurrence: a.key.occurrence,
+        payload: fwaste_ledger::PayloadDigest::of(&ticket(40)),
+    };
+    let status_conflict = refused(
+        journal::status(&dir, &conflicting, &current("ops"), at(8)).unwrap_err(),
+        RefCode::Ref532,
+    );
+    assert_eq!(
+        status_conflict,
+        refused(
+            journal::status_with_record(&dir, &conflicting, &current("ops"), at(8)).unwrap_err(),
+            RefCode::Ref532,
+        )
+    );
+    // Identical payloads must not cause a status read to report the other lift.
+    for receipt in [a, b] {
+        let (verified, row) =
+            journal::status_with_record(&dir, &receipt.key, &current("ops"), at(8))
+                .unwrap()
+                .unwrap();
+        assert_eq!(verified, receipt);
+        assert_eq!(row.seq, receipt.seq);
+        assert_eq!(row.key(), receipt.key);
+        assert_eq!(journal::encode_line(&row).1, receipt.root);
+    }
+    for denied in [&r532, &status_conflict] {
+        assert!(!denied.cause.contains(&a.key.payload.0.to_string()));
+        assert!(!denied.cause.contains(&a.root.0.to_string()));
+        assert!(denied.evidence.is_empty());
+    }
 
     // 5. Concurrent duplicate submissions. One writer serves a ledger (the lease), so callers on many threads share
     // it; they get one entry and one receipt. A second writer is refused below; fencing and another process's
@@ -261,6 +292,35 @@ fn identity_cases_each_have_one_expected_result() {
         principal: "agent-7",
         authorized_until: at(5),
     };
+    // At the expiry second even a missing ledger and a never-used key
+    // must be indistinguishable from a committed effect.
+    let missing = dir.join("absent");
+    let unseen = EffectKey {
+        occurrence: occ(79),
+        payload: fwaste_ledger::PayloadDigest::of(&ticket(79)),
+    };
+    let denied = |run: &Path, key: &EffectKey| {
+        refused(
+            journal::status(run, key, &expired, at(5)).unwrap_err(),
+            RefCode::Ref301,
+        )
+    };
+    let at_expiry = denied(&dir, &receipts[0].key);
+    for (path, key) in [
+        (dir.as_ref(), &receipts[0].key),
+        (dir.as_ref(), &unseen),
+        (missing.as_path(), &unseen),
+    ] {
+        let denied = journal::status_with_record(path, key, &expired, at(5)).unwrap_err();
+        assert_eq!(at_expiry, refused(denied, RefCode::Ref301));
+    }
+    assert_eq!(at_expiry, denied(&dir, &unseen));
+    assert_eq!(at_expiry, denied(&missing, &unseen));
+    assert!(!missing.exists());
+    assert_eq!(
+        journal::status(&dir, &receipts[0].key, &expired, at(4)).unwrap(),
+        Some(receipts[0])
+    );
     let e = journal::status(&dir, &receipts[0].key, &expired, at(11)).unwrap_err();
     let r301 = refused(e, RefCode::Ref301);
     assert!(!r301.cause.contains(&receipts[0].key.to_string()));
@@ -316,6 +376,15 @@ fn a_crash_at_every_protocol_boundary_loses_and_duplicates_nothing() {
         };
         let during = journal::status(&dir, &key_b, &current("ops"), at(3)).unwrap();
         assert_eq!(during.is_some(), stage.committed(), "{stage:?}");
+        let detailed = journal::status_with_record(&dir, &key_b, &current("ops"), at(3)).unwrap();
+        assert_eq!(
+            detailed.map(|(r, b)| {
+                assert_eq!(b.key(), key_b);
+                assert_eq!(journal::encode_line(&b).1, r.root);
+                r
+            }),
+            during
+        );
         assert_eq!(
             journal::status(&dir, &ra.key, &current("ops"), at(3)).unwrap(),
             Some(ra)
@@ -489,6 +558,11 @@ fn torn_tails_are_truncated_and_mid_journal_damage_is_refused() {
     let rep = journal::replay(&dir, false).unwrap();
     assert!(!rep.mismatches.is_empty());
     assert_eq!(rep.check().unwrap_err().code, RefCode::Ref531);
+    // A historical cut cannot hide a malformed committed chain.
+    refused(
+        journal::replay_at(&dir, at(0)).unwrap_err(),
+        RefCode::Ref531,
+    );
     assert_eq!(std::fs::read(&path).unwrap(), bad, "readers never write");
     step(
         "torn_tails_are_truncated_and_mid_journal_damage_is_refused",
@@ -759,6 +833,10 @@ fn retention_holds_gc_and_backups_never_touch_the_journal() {
     let rep = journal::replay(&dir, true).unwrap();
     rep.check().unwrap();
     assert_eq!((rep.payloads_verified, rep.payloads_expired), (2, 1));
+    assert_eq!(
+        journal::replay_at(&dir, at(5)).unwrap(),
+        journal::as_known_at(&dir, at(5)).unwrap()
+    );
 
     // Reachability: an unreferenced object is collected unless held.
     let stray = w.cas().put("effect-payload", b"{\"stray\":1}").unwrap();

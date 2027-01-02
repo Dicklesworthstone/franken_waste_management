@@ -15,8 +15,12 @@ use xtask::gaterun::{
     run_gate, run_registered,
 };
 
+#[path = "gaterun/locks.rs"]
+mod locks;
 #[path = "gaterun/registrations.rs"]
 mod registrations;
+#[path = "gaterun/week1.rs"]
+mod week1;
 
 /// A registered gate (exit, rung KA, M0) whose row matches the records these tests sign: `fwaste-verify record`
 /// holds every record to the gate register (BD-008).
@@ -923,6 +927,14 @@ fn an_e2e_script_passes_only_with_well_formed_steps_under_its_own_run_id() {
         "{}",
         reason("stale")
     );
+    assert!(!reason("stale").contains("e2e-good-000000000000-1"));
+    let mut changed: Value =
+        serde_json::from_str(log.lines().find(|l| l.contains("ADR-VER-04")).unwrap()).unwrap();
+    changed["step"] = json!("private-note-must-stay-in-log");
+    changed["envelope_digest"] = json!("broken");
+    let why = check_steps(&format!("{changed}\n"), run_id).unwrap_err();
+    assert!(why.contains("log line 1") && why.contains("envelope_digest"));
+    assert!(!why.contains("private-note"));
     assert!(
         !detail["partial"].0 && reason("partial").contains("envelope_digest"),
         "{}",
@@ -1018,9 +1030,30 @@ fn a_runner_attests_only_the_complete_selected_script() {
     let mut borrowed = expected("two");
     borrowed["bead"] = json!("BD-027");
     let correct = json!([expected("one"), expected("two")]);
+    let required_refusal = json!({"bead":"BD-028","step":"two","verb":"site.show",
+            "command":"fwaste site show lmop:24 --point","exit_code":3,
+            "refusal_codes":["FWASTE-REF-230"],
+            "next_actions":[{"kind":"human","argv":[],"why":"Read the interval."}]});
     let cases = [
         ("complete", both.clone(), correct.clone()),
+        // A zero exit and the right line count can still conceal the
+        // required negative case. The repeated success is an actual step.
+        (
+            "duplicate-instead-of-refusal",
+            format!("line=$({first}) && printf '%s\\n%s\\n' \"$line\" \"$line\""),
+            json!([expected("one"), required_refusal]),
+        ),
         ("abbreviated", first.clone(), correct.clone()),
+        (
+            "no-final-lf",
+            format!("{first} && line=$({second}) && printf '%s' \"$line\""),
+            correct.clone(),
+        ),
+        (
+            "omitted-middle",
+            format!("{first} && {}", logged("last")),
+            json!([expected("one"), required_refusal, expected("last")]),
+        ),
         ("reordered", format!("{second} && {first}"), correct.clone()),
         ("borrowed", both.clone(), json!([expected("one"), borrowed])),
         ("truncated", format!("{both} && echo '{{'"), correct.clone()),
@@ -1072,6 +1105,27 @@ fn a_runner_attests_only_the_complete_selected_script() {
         );
         let report = verify_record(&out, GATE, &commit, &trust_for(&key, &[&id])).unwrap();
         assert_eq!(report.counts, *name == "complete", "{name}");
+        if *name == "duplicate-instead-of-refusal" {
+            let detail = report.body["result"]["detail"].as_str().unwrap();
+            assert!(
+                detail.contains("step 2") && detail.contains("order"),
+                "{detail}"
+            );
+        }
+        if matches!(*name, "duplicate-instead-of-refusal" | "omitted-middle") {
+            let detail = report.body["result"]["detail"].as_str().unwrap();
+            for needle in ["step 2", "BD-028", "exit 3", "FWASTE-REF-230"] {
+                assert!(detail.contains(needle), "{detail}");
+            }
+            assert!(!detail.contains("lmop:24") && !detail.contains("Read the interval."));
+        }
+        if matches!(*name, "no-final-lf" | "abbreviated") {
+            let detail = report.body["result"]["detail"].as_str().unwrap();
+            assert!(detail.contains("step 2"), "{detail}");
+            if *name == "no-final-lf" {
+                assert!(detail.contains("line feed"), "{detail}");
+            }
+        }
         assert_eq!(
             result.e2e.unwrap().1,
             if *name == "complete" || *name == "last-error" {
@@ -1106,6 +1160,10 @@ fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
         &[
             ("capture.manifest", "original"),
             ("other.manifest", "second"),
+            ("ingest/Cargo.toml", "[workspace]"),
+            ("ingest/Cargo.lock", "version = 4"),
+            ("web/bun.lock", "a dependency"),
+            ("src/lib.rs", "pub fn run() {}"),
         ],
     );
     let mut cmds = Vec::new();
@@ -1116,6 +1174,11 @@ fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
             "printf second > capture.manifest; printf original > other.manifest",
         ),
         ("lock", "echo changed >> Cargo.lock"),
+        ("ingest", "echo changed >> ingest/Cargo.lock"),
+        ("web", "echo changed >> web/bun.lock"),
+        ("added", "mkdir oracle && echo added > oracle/Cargo.lock"),
+        ("unlisted", "echo changed >> src/lib.rs"),
+        ("staged", "echo changed >> src/lib.rs && git add src/lib.rs"),
         ("steady", "cat capture.manifest"),
         ("policy", "printf '\\n' >> ../../commands.json"),
     ] {
@@ -1131,7 +1194,9 @@ fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
     }
     let key = home_with(&d.join("home"), cmds);
     let h = open_home(&d.join("home")).unwrap();
-    for name in ["input", "swapped", "lock", "policy"] {
+    for name in [
+        "input", "swapped", "lock", "ingest", "web", "added", "unlisted", "staged", "policy",
+    ] {
         let out = d.join(name);
         let err = run_registered(
             &h,
@@ -1454,7 +1519,27 @@ fn a_passing_subset_is_not_the_m1_matrix() {
     assert_eq!(coverage["offline_verified"], false);
     assert_eq!(coverage["unexpected"], json!([]));
     assert_eq!(coverage["failed"], json!([]));
-    assert_eq!(coverage["without_runner"].as_array().unwrap().len(), 61);
+    // Verify the actual missing identities against the raw active
+    // declarations at the requested commit. A count alone misses swaps.
+    let registry: toml::Value = toml::from_str(&files[0].1).unwrap();
+    let undeclared: Vec<_> = registry["ka"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row.get("milestone").and_then(toml::Value::as_str) == Some("M1"))
+        .filter(|row| {
+            row["revision"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .get("runner")
+                .is_none()
+        })
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(coverage["without_runner"], json!(undeclared));
+    assert_eq!(coverage["without_runner"].as_array().unwrap().len(), 42);
     let missing = coverage["missing"].as_array().unwrap();
     assert_eq!(missing.len(), 79);
     for omitted in ["KA-WST-61b", "KA-WST-61c", "KA-WST-64b", "KA-WST-64c"] {

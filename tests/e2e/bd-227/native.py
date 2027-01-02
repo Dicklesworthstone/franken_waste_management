@@ -3,6 +3,7 @@
 import json
 import shutil
 import sys
+import time
 from copy import deepcopy
 from hashlib import sha256
 from itertools import combinations
@@ -16,8 +17,20 @@ import f3
 import harness
 
 
-def invoke(binary, rows, *, usage=False):
-    payload = json.dumps(rows, ensure_ascii=False).encode()
+# Every permutation is meant to have the same answer. Bind the ordered
+# requests too, so repeating the original roster cannot pass the replay.
+INPUT_SHA256 = "cb43070af559cad36235b20086e0fb35d1a9c2c1a09490733f005507ff7bf997"
+
+
+def verify_inputs(requests):
+    digest = sha256()
+    for name, pin in requests:
+        digest.update(name.encode("ascii") + b"\0" + pin)
+    if digest.hexdigest() != INPUT_SHA256:
+        raise ValueError("changed F3 request sequence, check the original roster and orderings")
+
+
+def invoke(binary, payload, *, usage=False):
     code, raw, err, expired = harness.run(
         [binary, "twin-f3-eval", "--markets", "/dev/stdin"], 15, input_bytes=payload
     )
@@ -28,6 +41,9 @@ def invoke(binary, rows, *, usage=False):
         if (
             env["ok"] is not False
             or env["exit"] != 2
+            or env["verb"] != "mirror.twin-f3-eval"
+            or env["as_of"] != f3.wire.MIRROR_DATE + "T00:00:00Z"
+            or env["result"]["kind"] != "report"
             or not env["result"]["error"]
             or not env["next_actions"]
             or not all(harness.action_ok(a) for a in env["next_actions"])
@@ -88,33 +104,52 @@ def invalid(source):
     yield [dict(source[0], twin_life=dict(source[0]["twin_life"], unit="st")), *source[1:]]
 
 
-def run(mirror):
+def run(mirror, *, observe=None):
     binary = shutil.which(mirror)
     if not binary:
         raise ValueError("Set FWASTE_MIRROR to the installed fwaste-mirror")
+
+    requests = []
+
+    def measure(name, case, *, usage=False):
+        start = time.monotonic_ns()
+        payload = json.dumps(case, ensure_ascii=False).encode()
+        try:
+            raw = invoke(binary, payload, usage=usage)
+        except (ValueError, OSError) as error:
+            raise ValueError(f"{name}: {error}") from error
+        requests.append((name, sha256(payload).digest()))
+        if observe is not None:
+            observe(name, raw, (time.monotonic_ns() - start) // 1_000_000)
+        return raw
+
     rows = f3.wire.parse((HERE / "markets.json").read_bytes())
-    original = (HERE / "mirror.json").read_bytes()
+    archived = (HERE / "mirror.json").read_bytes()
+    f3.check((HERE / "markets.json").read_bytes(), archived)
+    # Keep every recorded domain field fixed across the wire migration.
+    original = f3.canonical(f3.wire.success("twin-f3-eval", f3.wire.parse(archived)["result"])) + b"\n"
     before = sha256(Path(binary).read_bytes()).hexdigest()
     count = 0
     for count, order in enumerate(reorderings(rows), 1):
-        if invoke(binary, order) != original:
+        if measure(f"order-{count:03}", order) != original:
             raise ValueError(f"native answer changed at permutation {count}")
     checked = {}
     for name, case in boundaries(rows):
-        native = invoke(binary, case)
+        native = measure(name, case)
         reverse = list(reversed(case))
-        if invoke(binary, reverse) != native:
+        if measure(name + "-reverse", reverse) != native:
             raise ValueError(f"native answer changed after reversing {name}")
         result = f3.check(json.dumps(reverse).encode(), native)
         checked[name] = [result["determinate_pairs"], len(result["wrong_pairs"]), result["wrong_robust_ub95"]]
     rejected = 0
     for bad in invalid(rows):
-        invoke(binary, bad, usage=True)
+        measure(f"invalid-{rejected + 1}", bad, usage=True)
         rejected += 1
     if (count, len(checked), rejected) != (226, 10, 7):
         raise ValueError("incomplete F3 controls")
-    if invoke(binary, rows) != original or sha256(Path(binary).read_bytes()).hexdigest() != before:
+    if measure("restore-roster", rows) != original or sha256(Path(binary).read_bytes()).hexdigest() != before:
         raise ValueError("lost the original verdict or the mirror changed during replay")
+    verify_inputs(requests)
     return {
         "diagnostic_only": True,
         "mirror_sha256": before,

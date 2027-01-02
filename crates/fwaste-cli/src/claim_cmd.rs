@@ -10,6 +10,8 @@
 //! Every emitted envelope is checked against `GATE-CLAIM-01` (no bare numbers; every exact quantity inside a claim
 //! carrying basis, evidence class and all five knowledge dimensions).
 
+mod monitor;
+
 use crate::grammar::Call;
 use fwaste_core::claim::{
     AbsentReading, ClaimDraft, ClaimRecord, Combined, CoverageTier, EvidenceClass, FusionRule,
@@ -332,11 +334,20 @@ fn show_in(
     }
     if require_known {
         claim.require_known()?;
+        if claim.forecast().is_some() {
+            return Err(ClaimCmdError::MissingInput(
+                "A stored forecast is a historical record. Check its current standing with --run <dir> --monitor <file> at the requested --as-of before requiring Known.".into(),
+            ));
+        }
     }
     if cite_as_measured {
         claim.cite_as_measured()?;
     }
-    claim_to_value_result(&claim)
+    let mut value = claim_to_value_result(&claim)?;
+    if claim.forecast().is_some() {
+        value["monitor_review"] = json!({"state":"unchecked","reading":"as_recorded"});
+    }
+    Ok(value)
 }
 
 /// This is a field inventory of a draft, never a successful read of a refused value.

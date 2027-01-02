@@ -9,19 +9,19 @@
 //!   [`register`] / [`resolve`].
 
 use fwaste_core::authz::Mandate;
-use fwaste_core::claim::{Estimation, KnowledgeStatus};
 use fwaste_core::refusal::{RefCode, Refusal};
 use fwaste_core::time::{Date, TxTime};
 use fwaste_core::{Ratio, Rounding};
 use fwaste_ledger::forecast_registry::{
     Audience, Distribution, ForecastRecord, ForecastView, Outcome, Purpose, ResolutionRecord,
     ResolutionView, ScoringRule, TimeWitness, Vintage, WitnessStrength, check_prospective_claim,
-    known_at, read_sample, register_with_draws, resolve as ledger_resolve, sample_distribution,
+    known_at, read_sample, register_with_draws, registration_retry, resolution_retry,
+    resolve as ledger_resolve, sample_distribution,
 };
-use fwaste_ledger::forecast_score::comparison::{comparisons_in, normalized};
-use fwaste_ledger::forecast_score::{Monitor, MonitorStatus, SCORE_SCALE, score_in};
-use fwaste_ledger::journal::Writer;
-use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId};
+use fwaste_ledger::forecast_score::comparison::{Basis, comparisons_in, normalized};
+use fwaste_ledger::forecast_score::{Monitor, MonitorReview, MonitorStatus, SCORE_SCALE, score_in};
+use fwaste_ledger::journal::{Receipt, Writer};
+use fwaste_ledger::{EffectKey, LedgerError, OccurrenceId, StateRoot};
 use fwaste_wire::canonical::{from_strict_json, to_canonical_bytes};
 use fwaste_wire::envelope::World;
 use fwaste_wire::exact::Decimal;
@@ -84,12 +84,67 @@ fn resolution(r: &ResolutionView) -> Value {
     })
 }
 
-fn view(v: &ForecastView) -> Value {
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TargetState {
+    NoResolution,
+    OtherVintageOnly,
+    AmbiguousResolutions,
+    Unresolved,
+    Resolved,
+}
+
+/// A forecast's declared target, separate from any revisions. The publication
+/// day is inclusive. A head read may include a whole simulated calendar, so
+/// it cannot tell us whether a deadline has passed at an observation cut.
+#[derive(serde::Serialize)]
+pub(crate) struct TargetReview<'a> {
+    pub(crate) vintage: Vintage,
+    pub(crate) state: TargetState,
+    resolution_seqs: Vec<u64>,
+    unresolved_reason: Option<&'a str>,
+    pub(crate) deadline_passed: Option<bool>,
+    published_after_deadline: Option<bool>,
+    retrieved_after_deadline: Option<bool>,
+    admitted_after_deadline: Option<bool>,
+}
+
+pub(crate) fn target_review(v: &ForecastView, cut: TxTime) -> TargetReview<'_> {
+    let vintage = v.record.target_vintage.declared();
+    let mut matching = v.resolutions.iter().filter(|r| r.record.vintage == vintage);
+    let first = matching.next();
+    let resolution_seqs: Vec<_> = first.into_iter().chain(matching).map(|r| r.seq).collect();
+    let (state, observed, reason) = match first {
+        None if v.resolutions.is_empty() => (TargetState::NoResolution, None, None),
+        None => (TargetState::OtherVintageOnly, None, None),
+        Some(_) if resolution_seqs.len() > 1 => (TargetState::AmbiguousResolutions, None, None),
+        Some(r) => match &r.record.outcome {
+            Outcome::Unresolved { reason } => {
+                (TargetState::Unresolved, None, Some(reason.as_str()))
+            }
+            _ => (TargetState::Resolved, Some(r), None),
+        },
+    };
+    let late = |t: i64| t.div_euclid(DAY) > v.record.publication_by.days_since_epoch();
+    TargetReview {
+        state,
+        resolution_seqs,
+        vintage,
+        unresolved_reason: reason,
+        deadline_passed: (cut != HEAD).then(|| late(cut.unix_seconds())),
+        published_after_deadline: observed.map(|r| late(r.record.published)),
+        retrieved_after_deadline: observed.map(|r| late(r.record.retrieved)),
+        admitted_after_deadline: observed.map(|r| late(r.tx_time)),
+    }
+}
+
+fn view(v: &ForecastView, cut: TxTime) -> Value {
     json!({
         "forecast": v.forecast.to_string(),
         "world": v.world,
         "record": v.record,
         "witness": witness(&v.witness),
+        "target": target_review(v, cut),
         "resolutions": v.resolutions.iter().map(resolution).collect::<Vec<_>>(),
         "may_back": {
             "internal": may_back(v, Audience::Internal),
@@ -98,7 +153,15 @@ fn view(v: &ForecastView) -> Value {
     })
 }
 
-/// What `forecast show` found.
+fn observation_cut(cut: TxTime) -> Value {
+    if cut == HEAD {
+        json!("head")
+    } else {
+        instant(cut.unix_seconds())
+    }
+}
+
+/// What a registration or monitor read found.
 pub enum Shown {
     Report(Value),
     /// `--forecast <key>` names no forecast the ledger held at the cut.
@@ -119,20 +182,57 @@ pub fn show(run: &Path, cut: TxTime, only: Option<&EffectKey>) -> Result<Shown, 
     }
     Ok(Shown::Report(json!({
         "kind": "report",
+        "as_known_at": observation_cut(cut),
         "count": picked.len(),
-        "forecasts": picked.into_iter().map(view).collect::<Vec<_>>(),
+        "forecasts": picked.into_iter().map(|v| view(v, cut)).collect::<Vec<_>>(),
     })))
 }
 
 /// `fwaste forecast monitor <run> --monitor <file>`: a declared monitor (ADR-FCST-03) evaluated over the forecasts the
-/// ledger held at `cut`. Report the policy triggered at this cut. This read cannot persist a demotion,
-/// widen intervals or clear an earlier breach. Sample forecasts are scored from the run's CAS.
+/// ledger held at `cut`. Show the current score and any prior breach separately.
+/// Sample forecasts are scored from the run's CAS.
 pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerError> {
-    let (status, comparisons) = m.report_in(run, &known_at(run, cut)?)?;
-    let demotion = status.demote(&KnowledgeStatus::observed(Estimation::Known));
+    let (root, views) = fwaste_ledger::forecast_registry::known_at_with_root(run, cut)?;
+    let review = m.review_in(run, &views)?;
+    Ok(monitor_report(root, cut, m, review))
+}
+
+/// A key selects one scoring basis, never just the one outcome. Include
+/// every compatible subject and its baseline visible at the cut.
+pub(crate) fn monitor_for(
+    run: &Path,
+    cut: TxTime,
+    m: &Monitor,
+    key: EffectKey,
+    world: World,
+) -> Result<Shown, LedgerError> {
+    let (root, views) = fwaste_ledger::forecast_registry::known_at_with_root(run, cut)?;
+    let Some(anchor) = views.iter().find(|v| v.forecast == key && v.world == world) else {
+        return Ok(Shown::NoSuchForecast(key.to_string()));
+    };
+    if anchor.record.model != m.model || anchor.record.baseline != m.baseline {
+        return Err(LedgerError::Usage(
+            "Select a registration of the monitored model with its declared baseline.".into(),
+        ));
+    }
+    let basis = Basis::of(anchor);
+    let review = m.review_basis_in(run, views, &basis)?;
+    let mut report = monitor_report(root, cut, m, review);
+    report["basis_forecast"] = json!(key.to_string());
+    Ok(Shown::Report(report))
+}
+
+fn monitor_report(root: StateRoot, cut: TxTime, m: &Monitor, review: MonitorReview) -> Value {
+    let status = review.current;
+    // The mean describes this cut. A later win cannot lift a restriction
+    // that already applies to this model's claims (ADR-FCST-03).
+    let restricted = review.first_breach.is_some();
     let consequence = match status {
+        _ if restricted && !matches!(status, MonitorStatus::Breached { .. }) => {
+            "The earlier breach still applies to this model. Read its claims with the same monitor and justified wider bounds until recalibration and a new registration."
+        }
         MonitorStatus::Incomparable => {
-            "The eligible comparisons use different scoring bases. Review each group separately."
+            "The eligible comparisons use different scoring bases. Use --forecast with a registration key to inspect its group and prior breaches."
         }
         MonitorStatus::Breached { .. } => {
             "Known claims from this model must be demoted to estimated with wider intervals until recalibration and registration. This read changes no claims."
@@ -144,18 +244,24 @@ pub fn monitor(run: &Path, cut: TxTime, m: &Monitor) -> Result<Value, LedgerErro
             "Too few scored pairs to test the threshold. This read changes no claims."
         }
     };
-    Ok(json!({
+    json!({
         "kind": "report",
         "monitor": m,
+        "as_known_at": observation_cut(cut),
         "status": status,
-        "comparisons": comparisons,
+        "ledger_root": root.0.to_string(),
+        "comparisons": review.comparisons,
+        "first_breach": review.first_breach.as_ref().map(|(at, status)| json!({
+            "as_known_at": instant(*at), "status": status
+        })),
+        "recalibration_required": restricted,
         "consequence": consequence,
         "claim_policy": {
             "read_only": true,
-            "demote_known_at_this_cut": demotion.estimation == Estimation::Estimated,
-            "widen_intervals_at_this_cut": matches!(status, MonitorStatus::Breached { .. }),
+            "demote_known_at_this_cut": restricted,
+            "widen_intervals_at_this_cut": restricted,
         },
-    }))
+    })
 }
 
 /// Derive a deterministic 128-bit `OccurrenceId` from a tag and canonical payload bytes when `--occurrence` is omitted,
@@ -428,13 +534,16 @@ pub(crate) fn commit_register_with_draws(
     if commit_digest != expected {
         return Err(changed_plan());
     }
-    // An old preview cannot start an empty store after the horizon opens.
-    // Existing stores must still allow a retry of an earlier admission.
-    if !run.exists() {
+    // A duplicate read must not fence a still-running writer. Only look up
+    // the receipt after checking the caller's plan and current authorization.
+    let reg = if let Some(original) = registration_retry(run, occ, world, rec)? {
+        original
+    } else {
+        // An old preview cannot start a new admission after the horizon opens.
         plan_register(asked, now)?;
-    }
-    let (mut writer, _rec) = Writer::open(run, asked.caller.principal, now, CLI_LEASE_SECS)?;
-    let reg = register_with_draws(&mut writer, occ, world, rec, draws, now)?;
+        let (mut writer, _) = Writer::open(run, asked.caller.principal, now, CLI_LEASE_SECS)?;
+        register_with_draws(&mut writer, occ, world, rec, draws, now)?
+    };
     let fv = ForecastView {
         forecast: reg.forecast,
         world,
@@ -523,7 +632,7 @@ pub fn preview_score(
     res: &ResolutionRecord,
     occurrence: Option<OccurrenceId>,
 ) -> Result<PlanOutcome, LedgerError> {
-    score_plan(run, caller, res, occurrence, None)
+    score_plan(run, caller, res, occurrence, None).map(|(preview, _)| preview)
 }
 
 fn score_plan(
@@ -532,7 +641,7 @@ fn score_plan(
     res: &ResolutionRecord,
     occurrence: Option<OccurrenceId>,
     committing: Option<&str>,
-) -> Result<PlanOutcome, LedgerError> {
+) -> Result<(PlanOutcome, Option<Receipt>), LedgerError> {
     let world = caller.world;
     let key = EffectKey::parse(&res.forecast)
         .map_err(|e| LedgerError::Usage(format!("forecast {:?}: {e:?}", res.forecast)))?;
@@ -572,6 +681,14 @@ fn score_plan(
     } else {
         caller.bind(&proposal)?
     };
+    let prior = if let Some(digest) = committing {
+        if digest != plan_digest {
+            return Err(changed_plan());
+        }
+        resolution_retry(run, occ, fv, res)?
+    } else {
+        None
+    };
     let result = json!({
         "kind": "report",
         "phase": "scored_preview",
@@ -588,12 +705,15 @@ fn score_plan(
         "score": computed,
         "committed": false,
     });
-    Ok(PlanOutcome {
-        plan_digest,
-        occurrence: occ,
-        result,
-        receipt_key: None,
-    })
+    Ok((
+        PlanOutcome {
+            plan_digest,
+            occurrence: occ,
+            result,
+            receipt_key: None,
+        },
+        prior,
+    ))
 }
 
 /// Commit a resolved outcome and proper score into the ledger at `run` via [`ledger_resolve`].
@@ -605,12 +725,13 @@ pub fn commit_score(
     commit_digest: &str,
     now: TxTime,
 ) -> Result<PlanOutcome, LedgerError> {
-    let preview = score_plan(run, caller, res, occurrence, Some(commit_digest))?;
-    if commit_digest != preview.plan_digest {
-        return Err(changed_plan());
-    }
-    let (mut writer, _rec) = Writer::open(run, caller.principal, now, CLI_LEASE_SECS)?;
-    let receipt = ledger_resolve(&mut writer, preview.occurrence, caller.world, res, now)?;
+    let (preview, prior) = score_plan(run, caller, res, occurrence, Some(commit_digest))?;
+    let receipt = if let Some(receipt) = prior {
+        receipt
+    } else {
+        let (mut writer, _) = Writer::open(run, caller.principal, now, CLI_LEASE_SECS)?;
+        ledger_resolve(&mut writer, preview.occurrence, caller.world, res, now)?
+    };
     let mut result = preview.result;
     result["phase"] = json!("committed");
     result["committed"] = json!(true);
@@ -707,6 +828,7 @@ pub fn leaderboard(
     Ok(json!({
         "kind": "report",
         "scope": "per_model_single_ledger",
+        "as_known_at": observation_cut(cut),
         "run": run.display().to_string(),
         "model_filter": model_filter,
         "vintage_filter": vintage_filter.map(vintage_label),

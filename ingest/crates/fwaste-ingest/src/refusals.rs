@@ -6,6 +6,7 @@
 
 use fwaste_core::refusal::{RetryClass, registered_next};
 use fwaste_core::registry;
+use fwaste_wire::canonical::diagnostic_text;
 use fwaste_wire::envelope::{
     Determinism, Envelope, ExitCode, FmtEnv1, NextAction, WireRefusal, World,
 };
@@ -68,6 +69,12 @@ impl IngestRefusal {
                 *arg = val.clone();
             }
         }
+        if action.check().is_err() {
+            return NextAction::human(&format!(
+                "Resolve the missing or invalid input before running {}",
+                action.why
+            ));
+        }
         action
     }
 
@@ -85,8 +92,8 @@ impl IngestRefusal {
         WireRefusal {
             code: self.code_str(),
             exit: self.exit(),
-            cause: self.cause.clone(),
-            evidence: self.evidence.clone(),
+            cause: diagnostic_text(&self.cause),
+            evidence: self.evidence.iter().map(diagnostic_text).collect(),
             next: self.next(),
             retry: self.retry().as_str().to_string(),
         }
@@ -164,6 +171,23 @@ impl IngestError {
     }
 }
 
+impl From<fwaste_core::CoreError> for IngestError {
+    fn from(error: fwaste_core::CoreError) -> Self {
+        use fwaste_core::CoreError;
+        match error {
+            CoreError::Refused(r) => IngestRefusal {
+                code: r.code.number(),
+                cause: r.cause,
+                evidence: r.evidence,
+                args: r.args,
+            }
+            .into(),
+            CoreError::Invalid(message) => Self::Usage(message),
+            CoreError::Arith(e) => Self::Usage(e.to_string()),
+        }
+    }
+}
+
 impl From<IngestRefusal> for IngestError {
     fn from(r: IngestRefusal) -> Self {
         IngestError::Refused(r)
@@ -237,6 +261,8 @@ pub mod codes {
     pub const REF_EXPIRED: u16 = 511;
     /// CAS digest mismatch (exit 8).
     pub const REF_CAS_MISMATCH: u16 = 530;
+    /// Two implementations did not complete the same deterministic replay (exit 8).
+    pub const REF_REPLAY_MISMATCH: u16 = 531;
     /// Shadow data routed to public twin or another tenant (`ADR-FIELD-04`, `INV-FIELD-2`; exit 7).
     pub const REF_SHADOW_TO_TWIN_OR_TENANT: u16 = 705;
     /// Identity merge below grade B (`INV-TWIN-4`, `BD-040`; exit 3).
