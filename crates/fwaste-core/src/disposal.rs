@@ -1,11 +1,11 @@
 //! Disposal arithmetic beside [`crate::airspace`]: how well a survey pins down density and settlement, what less
 //! cover saves, how long a site lasts over a density range, and what care after closure costs (BD-080..082 and
-//! BD-087; KA-WST-07, 08, 16, 17, 19, 71 and 72). Plan §46.2 puts these in `fwaste-disposal`, which opens at M1.
-//! Until then they live here so the workspace stays within the seven crates M0 allows.
+//! BD-087; KA-WST-07, 08, 16, 17, 19, 67, 71, 72 and 75). Plan §46.2 puts these in `fwaste-disposal`, which opens at
+//! M1. Until then they live here so the workspace stays within the seven crates M0 allows.
 
 use crate::ratio::Ratio;
 use crate::refusal::{RefCode, Refusal};
-use crate::units::{MassUnit, UG_PER_ST};
+use crate::units::{CustodyMass, MassUnit, UG_PER_ST};
 use crate::{CoreError, CoreResult};
 
 /// Exact cubic yards per `(meter * acre)` using international foot (`0.3048 m`),
@@ -75,6 +75,56 @@ pub fn survey_error_volume(vertical_error_cm: Ratio, area_acres: Ratio) -> CoreR
         .checked_div(Ratio::int(100)?)?
         .checked_mul(area_acres)?
         .checked_mul(cy_per_meter_acre()?)?)
+}
+
+// ------------------------------------------------------------------------------------ KA-WST-39
+
+/// The mass a recycling plant's own scales leave unexplained: what came in, less bales, residue and the growth of its
+/// stock. Report it, whichever sign it has. Booking it as moisture needs a moisture claim (FWASTE-REF-108).
+pub fn plant_residual(
+    inbound: &[CustodyMass],
+    bales: CustodyMass,
+    residue: CustodyMass,
+    stock_growth: CustodyMass,
+) -> CoreResult<CustodyMass> {
+    if inbound.is_empty()
+        || inbound.iter().any(|m| m.ug() < 0)
+        || bales.ug() < 0
+        || residue.ug() < 0
+    {
+        return Err(CoreError::Invalid(
+            "a plant balance needs an inbound load, and no weighed mass can be negative".into(),
+        ));
+    }
+    inbound
+        .iter()
+        .try_fold(CustodyMass::ZERO, |sum, load| sum.checked_add(*load))?
+        .checked_sub(bales)?
+        .checked_sub(residue)?
+        .checked_sub(stock_growth)
+}
+
+// ------------------------------------------------------------------------------- KA-WST-67 & 75
+
+/// Cubic meters in a cubic yard, exactly: 0.9144³.
+pub fn m3_per_cy() -> CoreResult<Ratio> {
+    let yard = Ratio::new(9_144, 10_000)?;
+    Ok(yard.checked_mul(yard)?.checked_mul(yard)?)
+}
+
+/// Relative error in remaining capacity when the last figure is `years_since` old and intake since is known only to a
+/// relative `intake_sd`: the error in the unseen intake over what is left (KA-WST-75).
+pub fn stale_capacity_error(
+    years_since: Ratio,
+    intake_sd: Ratio,
+    life_yr: Ratio,
+) -> CoreResult<Ratio> {
+    if years_since.is_negative() || intake_sd.is_negative() || life_yr <= Ratio::ZERO {
+        return Err(CoreError::Invalid(
+            "the gap and the intake error cannot be negative and the life must be positive".into(),
+        ));
+    }
+    Ok(years_since.checked_mul(intake_sd)?.checked_div(life_yr)?)
 }
 
 // ------------------------------------------------------------------------------------ KA-WST-16
@@ -324,6 +374,37 @@ mod tests {
 
     fn close(a: f64, b: f64, tolerance: f64) -> bool {
         (a - b).abs() < tolerance
+    }
+
+    #[test]
+    fn a_plant_balance_keeps_its_residual_whichever_sign_it_has() {
+        let m = CustodyMass::from_ug;
+        let left = |bales, growth| {
+            plant_residual(&[m(70), m(30)], m(bales), m(10), m(growth))
+                .unwrap()
+                .ug()
+        };
+        assert_eq!(left(80, 5), 5);
+        assert_eq!(left(95, 5), -10);
+        // Stock drawn down is mass that came from somewhere.
+        assert_eq!(left(95, -5), 0);
+        assert!(plant_residual(&[], m(1), m(1), m(0)).is_err());
+        assert!(plant_residual(&[m(-1)], m(1), m(1), m(0)).is_err());
+    }
+
+    #[test]
+    fn a_figure_twice_as_old_is_twice_as_far_off() {
+        let r = |n, d| Ratio::new(n, d).unwrap();
+        let off = |gap, life| stale_capacity_error(r(gap, 1), r(1, 10), r(life, 1)).unwrap();
+        assert_eq!(off(4, 8), r(1, 20));
+        assert_eq!(off(8, 8), r(1, 10));
+        assert!(off(0, 8).is_zero());
+        assert!(stale_capacity_error(r(1, 1), r(1, 10), Ratio::ZERO).is_err());
+        // A cubic yard is 27 cubic feet of 0.3048 m.
+        assert_eq!(
+            m3_per_cy().unwrap(),
+            r(27 * 3_048 * 3_048 * 3_048, 1_000_000_000_000)
+        );
     }
 
     #[test]

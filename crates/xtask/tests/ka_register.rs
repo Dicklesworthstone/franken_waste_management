@@ -193,7 +193,7 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
         revisions += row.revision.len();
         fixtures += row.revision.iter().filter(|r| r.runner.is_some()).count();
     }
-    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 53));
+    assert_eq!((reg.rows().len(), revisions, fixtures), (94, 121, 72));
     let mut executable = reg
         .rows()
         .iter()
@@ -212,6 +212,11 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-06",
             "KA-WST-07",
             "KA-WST-08",
+            "KA-WST-09",
+            "KA-WST-10",
+            "KA-WST-11",
+            "KA-WST-12",
+            "KA-WST-13",
             "KA-WST-16",
             "KA-WST-17",
             "KA-WST-19",
@@ -225,13 +230,24 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-27",
             "KA-WST-28",
             "KA-WST-29",
+            "KA-WST-31",
+            "KA-WST-35",
+            "KA-WST-36",
+            "KA-WST-39",
             "KA-WST-40",
             "KA-WST-41",
             "KA-WST-42",
             "KA-WST-43",
             "KA-WST-44",
             "KA-WST-45",
+            "KA-WST-46",
+            "KA-WST-47",
+            "KA-WST-48",
             "KA-WST-49",
+            "KA-WST-51",
+            "KA-WST-52",
+            "KA-WST-53",
+            "KA-WST-57",
             "KA-WST-58",
             "KA-WST-60",
             "KA-WST-61",
@@ -244,12 +260,15 @@ fn the_register_holds_every_appendix_k_row_and_revision_word_for_word() {
             "KA-WST-64c",
             "KA-WST-65",
             "KA-WST-66",
+            "KA-WST-67",
+            "KA-WST-68",
             "KA-WST-69",
             "KA-WST-70",
             "KA-WST-71",
             "KA-WST-72",
             "KA-WST-73",
             "KA-WST-74",
+            "KA-WST-75",
             "KA-WST-76",
             "KA-WST-80",
             "KA-WST-81",
@@ -651,7 +670,7 @@ fn an_inconsistent_register_or_reference_is_refused_with_ref_541() {
             2,
             "undefined reference: KA-WST-66 has no revision 2",
         ),
-        ("KA-WST-10", 1, "KA-WST-10 rev 1 has no executable fixture"),
+        ("KA-WST-30", 1, "KA-WST-30 rev 1 has no executable fixture"),
         ("KA-WST-04", 2, "KA-WST-04 rev 2 is stale: rev 3 is active"),
         ("KA-WST-01", 1, "KA-WST-01 rev 1 is stale: rev 2 is active"),
     ] {
@@ -1142,10 +1161,10 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     let inventory = reg.assignments_at(&root()).unwrap();
     assert_eq!(inventory["M1"]["base_numbers"], 76);
     assert_eq!(inventory["M1"]["cases"], 80);
-    assert_eq!(inventory["M1"]["declared"], 53);
+    assert_eq!(inventory["M1"]["declared"], 72);
     assert_eq!(
         inventory["M1"]["without_runner"].as_array().unwrap().len(),
-        27
+        8
     );
     assert_eq!(inventory["M1"]["without_module"], json!([]));
     assert_eq!(inventory["M1"]["milestone_target"], "2027-05-31");
@@ -1184,7 +1203,7 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
     assert_eq!(assigned("KA-WST-76")["outstanding_provider"], json!(null));
     assert_eq!(assigned("KA-WST-04")["outstanding_provider"], json!(null));
     assert_eq!(
-        assigned("KA-WST-09")["outstanding_provider"],
+        assigned("KA-WST-82")["outstanding_provider"],
         "fwaste-disposal::{lfg,leachate}"
     );
     assert_eq!(assigned("KA-WST-04")["milestone_target"], "2027-05-31");
@@ -1272,7 +1291,7 @@ fn the_register_carries_the_k5_ka_to_module_matrix() {
 }
 
 #[test]
-fn the_fifteen_disposal_fleet_and_gym_cases_run_at_their_active_revision_only() {
+fn the_cases_of_crates_that_open_at_m1_run_at_their_active_revision_only() {
     let started = Instant::now();
     let reg = register();
     let results = reg
@@ -1292,12 +1311,17 @@ fn the_fifteen_disposal_fleet_and_gym_cases_run_at_their_active_revision_only() 
     assert_eq!(actual("KA-WST-72")["mixed_date_refusal"], "FWASTE-REF-123");
     assert_eq!(actual("KA-WST-83")["flow_screen_delta"], "-1");
     assert_eq!(actual("KA-WST-83")["schedule_witness"], "schedule_failed");
+    assert_eq!(actual("KA-WST-11")["minimax"], "A");
+    assert_eq!(actual("KA-WST-39")["residual_ug"], "1006784311400");
+    assert_eq!(actual("KA-WST-57")["us_gaap_within_limit"], "false");
+    assert_eq!(actual("KA-WST-57")["ifrs_within_limit"], "true");
 
     // A superseded revision, and a case another runner owns, are refused.
     for (id, revision) in [
         ("KA-WST-08", Some(1)),
         ("KA-WST-16", Some(1)),
         ("KA-WST-72", Some(1)),
+        ("KA-WST-47", Some(1)),
         ("KA-WST-05", None),
         ("KA-WST-01", None),
     ] {
@@ -1308,9 +1332,87 @@ fn the_fifteen_disposal_fleet_and_gym_cases_run_at_their_active_revision_only() 
 
     let bytes = serde_json::to_vec(&results).unwrap();
     step(
-        "the_fifteen_disposal_fleet_and_gym_cases_run_at_their_active_revision_only",
+        "the_cases_of_crates_that_open_at_m1_run_at_their_active_revision_only",
         started,
         &bytes,
         &[],
     );
+}
+
+/// A fixture that passes whatever its inputs are checks nothing. Change each input in turn, lock the altered case, and
+/// the calculation must still run and give another answer. One factor is not enough for every input: a plant already
+/// large enough for all the gas earns no more at ten times the size.
+#[test]
+fn every_input_of_the_gas_contract_and_survey_cases_reaches_an_answer() {
+    let started = Instant::now();
+    let (raw, lock) = texts();
+    let reg = register();
+    let mut reached = 0;
+    for number in [
+        "09", "10", "11", "12", "13", "31", "35", "36", "39", "46", "47", "48", "51", "52", "53",
+        "57", "67", "68", "75",
+    ] {
+        let id = format!("KA-WST-{number}");
+        let revision = reg.row(&id).unwrap().active().revision;
+        let fixture = reg.fixture(&id, revision).unwrap();
+        let from = raw.find(&format!("id = \"{id}\"\n")).unwrap();
+        let part = format!("r{revision}.fixture");
+        let line = |inputs: &BTreeMap<String, String>| {
+            let runner = format!("fwaste-gaterun ka run {id}");
+            let locked = json!({
+                "id": id, "part": part, "inputs": inputs, "expected": fixture.expected, "runner": runner
+            });
+            let bytes = fwaste_wire::canonical::to_canonical_bytes(&locked).unwrap();
+            let digest = fwaste_verify::digest(xtask::ka::PART_KIND, &bytes);
+            format!("{id} {part} {digest}")
+        };
+        for (key, value) in fixture.inputs {
+            let old = format!("{key} = \"{value}\"");
+            let at = from + raw[from..].find(&old).unwrap();
+            // Ten times, a tenth and 1.1 times.
+            let another_answer = [(10, 0), (1, 1), (11, 1)]
+                .into_iter()
+                .any(|(times, places)| {
+                    let other = scaled(value, times, places);
+                    let mut text = raw.clone();
+                    text.replace_range(at..at + old.len(), &format!("{key} = \"{other}\""));
+                    let mut inputs = fixture.inputs.clone();
+                    inputs.insert(key.clone(), other);
+                    let lock = once(&lock, &line(fixture.inputs), &line(&inputs));
+                    let refused = Register::parse(&text, &lock)
+                        .unwrap_or_else(|r| panic!("{id} {key}: {}", shown(&r)))
+                        .domain_answers(Some((id.as_str(), None)));
+                    // "expected ..., obtained ..." is a wrong answer. An input out of range gives another cause.
+                    refused.is_err_and(|r| {
+                        r.code == RefCode::Ref541 && r.cause.contains(", obtained ")
+                    })
+                });
+            assert!(
+                another_answer,
+                "{id} gives the same answers whatever {key} is"
+            );
+            reached += 1;
+        }
+    }
+    assert_eq!(reached, 120);
+    step(
+        "every_input_of_the_gas_contract_and_survey_cases_reaches_an_answer",
+        started,
+        reached.to_string().as_bytes(),
+        &["FWASTE-REF-541"],
+    );
+}
+
+/// A plain decimal times `times`, over ten to the `places`, exactly.
+fn scaled(value: &str, times: u128, places: usize) -> String {
+    let places = places
+        + value
+            .split_once('.')
+            .map_or(0, |(_, fraction)| fraction.len());
+    let digits: u128 = value.replace('.', "").parse().unwrap();
+    let digits = format!("{:0width$}", digits * times, width = places + 1);
+    match digits.split_at(digits.len() - places) {
+        (whole, "") => whole.to_string(),
+        (whole, fraction) => format!("{whole}.{fraction}"),
+    }
 }

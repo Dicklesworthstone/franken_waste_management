@@ -1,7 +1,11 @@
-//! Fifteen cases whose crates open at M1: disposal and closure (KA-WST-07, 08, 16, 17, 19, 71, 72), fleet and route
-//! removal (20, 21, 25, 83) and the gym's statistics and traps (69, 70, 73, 74). Each reads its locked inputs, runs
-//! the `fwaste-core` function and compares every declared answer. Cases 04..06 and 22..24 run from `airspace`,
-//! `value` and `route`.
+//! Cases whose crates open at M1: disposal and closure (KA-WST-07, 08, 16, 17, 19, 67, 71, 72, 75), [`gas`] and
+//! leachate (09..13), fleet and route removal (20, 21, 25, 31, 83), the recycling plant's balance (39), contracts,
+//! markets and the covenant (35, 36, 46..48, 51..53, 57: [`business`]) and the gym's statistics and traps (68..70, 73,
+//! 74). Each reads its locked inputs, runs the `fwaste-core` function and compares every declared answer. Cases
+//! 04..06 and 22..24 run from `airspace`, `value` and `route`.
+mod business;
+mod gas;
+
 use super::{Fixture, Refusal, Register, answer, inconsistent, input, shown};
 use fwaste_core::collect::{
     RemovalVerdict, SpareBasis, fleet_availability, fleet_size_for_spares, screen_route_removal,
@@ -19,26 +23,45 @@ use fwaste_core::{CoreError, CoreResult, Ratio, Rounding};
 use serde_json::{Value, json};
 use std::str::FromStr;
 
-pub const DOMAIN_IDS: [&str; 15] = [
+pub const DOMAIN_IDS: [&str; 34] = [
     "KA-WST-07",
     "KA-WST-08",
+    "KA-WST-09",
+    "KA-WST-10",
+    "KA-WST-11",
+    "KA-WST-12",
+    "KA-WST-13",
     "KA-WST-16",
     "KA-WST-17",
     "KA-WST-19",
     "KA-WST-20",
     "KA-WST-21",
     "KA-WST-25",
+    "KA-WST-31",
+    "KA-WST-35",
+    "KA-WST-36",
+    "KA-WST-39",
+    "KA-WST-46",
+    "KA-WST-47",
+    "KA-WST-48",
+    "KA-WST-51",
+    "KA-WST-52",
+    "KA-WST-53",
+    "KA-WST-57",
+    "KA-WST-67",
+    "KA-WST-68",
     "KA-WST-69",
     "KA-WST-70",
     "KA-WST-71",
     "KA-WST-72",
     "KA-WST-73",
     "KA-WST-74",
+    "KA-WST-75",
     "KA-WST-83",
 ];
 
 impl Register {
-    /// Run one of these cases, or all fifteen.
+    /// Run one of these cases, or all of them.
     pub fn domain_answers(
         &self,
         requested: Option<(&str, Option<u32>)>,
@@ -81,18 +104,36 @@ fn evaluate(f: Fixture<'_>) -> CoreResult<Value> {
     match (f.id, f.revision) {
         ("KA-WST-07", 1) => density_update(f),
         ("KA-WST-08", 2) => survey_error(f),
+        ("KA-WST-09", 1) => gas::decay(f),
+        ("KA-WST-10", 1) => gas::methane_bound(f),
+        ("KA-WST-11", 1) => gas::gas_plant_choice(f),
+        ("KA-WST-12", 1) => gas::leachate(f),
+        ("KA-WST-13", 1) => gas::liner_head(f),
         ("KA-WST-16", 2) => settlement(f),
         ("KA-WST-17", 1) => cover(f),
         ("KA-WST-19", 1) => remaining_life(f),
         ("KA-WST-20", 1) => spares(f),
         ("KA-WST-21", 1) => availability(f),
         ("KA-WST-25", 1) => consolidation(f),
+        ("KA-WST-31", 1) => business::truck_life(f),
+        ("KA-WST-35", 1) => business::assurance(f),
+        ("KA-WST-36", 1) => business::price_rise(f),
+        ("KA-WST-39", 1) => business::plant_balance(f),
+        ("KA-WST-46", 2) => business::own_landfill(f),
+        ("KA-WST-47", 2) => business::whose_tons(f),
+        ("KA-WST-48", 2) => business::bank_or_use(f),
+        ("KA-WST-51" | "KA-WST-52", 1) => business::price_rise_profit(f),
+        ("KA-WST-53", 1) => business::index_drift(f),
+        ("KA-WST-57", 1) => business::covenant(f),
+        ("KA-WST-67", 1) => business::survey_share(f),
+        ("KA-WST-68", 1) => business::paired_power(f),
         ("KA-WST-69", 1) => zero_escapes(f),
         ("KA-WST-70", 1) => compute_budget(f),
         ("KA-WST-71", 1) => care_annuity(f),
         ("KA-WST-72", 2) => closure_funding(f),
         ("KA-WST-73", 1) => service_cut(f),
         ("KA-WST-74", 1) => airspace_burn(f),
+        ("KA-WST-75", 1) => business::stale_figure(f),
         ("KA-WST-83", 1) => bridge_detour(f),
         (id, revision) => Err(inconsistent(format!("no evaluator for {id} rev {revision}")).into()),
     }

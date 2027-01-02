@@ -1,6 +1,7 @@
-//! Fleet size, truck availability and the adjacency screen for removing a route (BD-072, BD-073; KA-WST-20, 21, 25
-//! and 83; ADR-ROUTE-02). Plan §46.2 puts these in `fwaste-collect`, which opens at M1. Until then they live here,
-//! next to [`crate::route`], so the workspace stays within the seven crates M0 allows.
+//! Fleet size, truck availability, a truck's economic life and the adjacency screen for removing a route (BD-072,
+//! BD-073, BD-075; KA-WST-20, 21, 25, 31 and 83; ADR-ROUTE-02). Plan §46.2 puts these in `fwaste-collect`, which
+//! opens at M1. Until then they live here, next to [`crate::route`], so the workspace stays within the seven crates
+//! M0 allows.
 
 use crate::ratio::{Ratio, Rounding};
 use crate::{CoreError, CoreResult};
@@ -69,6 +70,81 @@ pub fn fleet_availability(fleet: u32, need: u32, availability: f64) -> CoreResul
         }
     }
     Ok(tail.min(1.0))
+}
+
+/// What a truck costs to own and run, year by year (KA-WST-31). Years count from 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TruckCosts {
+    pub purchase_usd: f64,
+    /// Resale after `n` years is `purchase * resale_start * resale_keep^n`.
+    pub resale_start: f64,
+    pub resale_keep: f64,
+    /// Upkeep in year `y` is `upkeep_usd + upkeep_growth_usd * (y - 1)`.
+    pub upkeep_usd: f64,
+    pub upkeep_growth_usd: f64,
+    /// Lost service in year `y` is `downtime_usd * (y - 1)^downtime_power`.
+    pub downtime_usd: f64,
+    pub downtime_power: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EconomicLife {
+    pub years: u32,
+    pub usd_per_yr: f64,
+}
+
+/// The replacement age with the least equivalent annual cost, trying 1 to `longest` years.
+pub fn economic_life(
+    costs: TruckCosts,
+    discount_rate: f64,
+    longest: u32,
+) -> CoreResult<EconomicLife> {
+    let c = costs;
+    let amounts = [
+        c.purchase_usd,
+        c.resale_start,
+        c.resale_keep,
+        c.upkeep_usd,
+        c.upkeep_growth_usd,
+        c.downtime_usd,
+        c.downtime_power,
+    ];
+    if amounts.iter().any(|v| !v.is_finite() || *v < 0.0)
+        || c.purchase_usd <= 0.0
+        || c.resale_start > 1.0
+        || c.resale_keep > 1.0
+        || !(discount_rate > 0.0 && discount_rate.is_finite())
+        || !(1..=100).contains(&longest)
+    {
+        return Err(CoreError::Invalid(
+            "a truck needs a price, resale shares in [0, 1], costs of zero or more, a positive rate and 1 to 100 years"
+                .into(),
+        ));
+    }
+    let (mut spent, mut annuity, mut discount) = (c.purchase_usd, 0.0, 1.0);
+    let mut resale = c.purchase_usd * c.resale_start;
+    let mut best = EconomicLife {
+        years: 0,
+        usd_per_yr: f64::INFINITY,
+    };
+    for years in 1..=longest {
+        let before = f64::from(years - 1);
+        discount /= 1.0 + discount_rate;
+        resale *= c.resale_keep;
+        // 0^0 is one, which would charge downtime in a year that has none.
+        let downtime = if years == 1 {
+            0.0
+        } else {
+            c.downtime_usd * before.powf(c.downtime_power)
+        };
+        spent += (c.upkeep_usd + c.upkeep_growth_usd * before + downtime) * discount;
+        annuity += discount;
+        let usd_per_yr = (spent - resale * discount) / annuity;
+        if usd_per_yr < best.usd_per_yr {
+            best = EconomicLife { years, usd_per_yr };
+        }
+    }
+    Ok(best)
 }
 
 /// How much of a removed route's work its neighbors can absorb.
@@ -257,6 +333,38 @@ mod tests {
         assert!(fleet_availability(5_000, 4_000, 0.92).unwrap() > 0.999_999);
         assert!(fleet_availability(5, 6, 0.9).is_err());
         assert!(fleet_availability(5, 1, f64::NAN).is_err());
+    }
+
+    #[test]
+    fn a_truck_is_kept_until_another_year_raises_the_average() {
+        let truck = TruckCosts {
+            purchase_usd: 100.0,
+            resale_start: 0.0,
+            resale_keep: 0.0,
+            upkeep_usd: 10.0,
+            upkeep_growth_usd: 0.0,
+            downtime_usd: 0.0,
+            downtime_power: 0.0,
+        };
+        // Nothing gets worse with age, so the longest life is the cheapest.
+        assert_eq!(economic_life(truck, 0.07, 15).unwrap().years, 15);
+        // One year by hand: the price grown a year, plus upkeep.
+        let once = economic_life(truck, 0.07, 1).unwrap();
+        assert!((once.usd_per_yr - 117.0).abs() < 1e-9);
+        // At almost no interest the averages over 1 to 4 years are 110, 75, 73.33 and 80.
+        let worn = TruckCosts {
+            upkeep_growth_usd: 30.0,
+            ..truck
+        };
+        let life = economic_life(worn, 1e-9, 15).unwrap();
+        assert_eq!(life.years, 3);
+        assert!((life.usd_per_yr - 220.0 / 3.0).abs() < 1e-5);
+        let broken = TruckCosts {
+            resale_keep: 1.1,
+            ..truck
+        };
+        assert!(economic_life(broken, 0.07, 15).is_err());
+        assert!(economic_life(truck, 0.0, 15).is_err());
     }
 
     #[test]

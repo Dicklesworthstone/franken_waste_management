@@ -203,6 +203,9 @@ text = [
   "**KA-WST-09** (B1). Q(20) = L0·R·(1 − e^{−20k}) for R = 500,000 Mg/yr over 20 yr. CAA: 53,730,248 m³ CH4/yr. Inventory (100, 0.04): 27,533,552. Ratio 1.9514. A single cohort at year 0: ratio 2.125. ∫ = L0·M.",
 ]
 units = "Mg/yr, yr, m³ CH4/yr"
+inputs = { intake_mg_per_yr = "500000", years = "20", caa_l0_m3_per_mg = "170", caa_k_per_yr = "0.05", inventory_l0_m3_per_mg = "100", inventory_k_per_yr = "0.04" }
+expected = { caa_m3_per_yr = "53730248", inventory_m3_per_yr = "27533552", ratio = "1.9514", one_load_ratio = "2.125" }
+runner = "fwaste-gaterun ka run KA-WST-09"
 
 [[ka]]
 id = "KA-WST-10"
@@ -216,6 +219,9 @@ text = [
   "**KA-WST-10** (B1). DOC 0.15, DOCf 0.5, MCF 1, F 0.5 → L0 ≤ 50.0 kg CH4/Mg = 69.75 m³/Mg (0 °C). CAA's 170 is 2.44× that bound.",
 ]
 units = "kg CH4/Mg, m³/Mg, °C"
+inputs = { doc = "0.15", doc_f = "0.5", mcf = "1", methane_fraction = "0.5", ch4_kg_per_m3 = "0.7168", caa_l0_m3_per_mg = "170" }
+expected = { bound_kg_per_mg = "50.0", bound_m3_per_mg = "69.75", caa_over_bound = "2.44" }
+runner = "fwaste-gaterun ka run KA-WST-10"
 
 [[ka]]
 id = "KA-WST-11"
@@ -229,6 +235,9 @@ text = [
   "**KA-WST-11** (B1). KA-09 Q, 50% CH4, 1,012 Btu/scf [U], CE 0.75, $7/MMBtu (E130), annuity 6.7101 (10 yr, 8%); A = 3,000 scfm for $25 M, B = 6,000 scfm for $45 M. Collected 1,440,177 MMBtu/yr (CAA) vs 738,005 (inventory); A's capacity is 797,861. NPV $M: CAA A 12.48, B 22.65; inventory A 9.66, B −10.34. Regret B/inv 20.00, A/CAA 10.17 → minimax A.",
 ]
 units = "scfm, Btu/scf, MMBtu/yr, USD/MMBtu, USD, yr, percent"
+inputs = { intake_mg_per_yr = "500000", years = "20", caa_l0_m3_per_mg = "170", caa_k_per_yr = "0.05", inventory_l0_m3_per_mg = "100", inventory_k_per_yr = "0.04", methane_fraction = "0.5", btu_per_scf = "1012", collection_efficiency = "0.75", usd_per_mmbtu = "7", annuity_years = "10", discount_rate = "0.08", a_scfm = "3000", a_capex_usd = "25000000", b_scfm = "6000", b_capex_usd = "45000000" }
+expected = { annuity = "6.7101", caa_collected_mmbtu = "1440177", inventory_collected_mmbtu = "738005", a_capacity_mmbtu = "797861", caa_a_npv_musd = "12.48", caa_b_npv_musd = "22.65", inventory_a_npv_musd = "9.66", inventory_b_npv_musd = "-10.34", a_worst_regret_musd = "10.17", b_worst_regret_musd = "20.00", minimax = "A" }
+runner = "fwaste-gaterun ka run KA-WST-11"
 
 [[ka]]
 id = "KA-WST-12"
@@ -242,6 +251,9 @@ text = [
   "**KA-WST-12** (B1). 40 in/yr rain. Active 20 ac at 0.30 → 6,517,029 gal ($521,362 at $0.08/gal). Capped 100 ac at 0.02 → 2,172,343 gal. Rain cover on 10 ac (0.30 → 0.05) saves 2,715,429 gal ($217,234/yr).",
 ]
 units = "in/yr, acres, gal, USD/gal, USD, USD/yr"
+inputs = { rain_in_per_yr = "40", active_acres = "20", active_share = "0.30", capped_acres = "100", capped_share = "0.02", covered_acres = "10", covered_share = "0.05", treatment_usd_per_gal = "0.08" }
+expected = { active_gal = "6517029", active_usd = "521362", capped_gal = "2172343", saved_gal = "2715429", saved_usd = "217234" }
+runner = "fwaste-gaterun ka run KA-WST-12"
 
 [[ka]]
 id = "KA-WST-13"
@@ -255,6 +267,9 @@ text = [
   "**KA-WST-13** (B1). Giroud, unmodified [U]: L = 30 m, tanβ = 0.02, q = 1e-8 m/s. t_max is 0.0015 m at k = 1e-2, 0.124 m at 1e-4 and 0.695 m at 1e-5 m/s. Only clogging crosses 30 cm (W2).",
 ]
 units = "m, cm, m/s"
+inputs = { length_m = "30", slope_tan = "0.02", inflow_m_per_s = "0.00000001", clean_m_per_s = "0.01", silted_m_per_s = "0.0001", clogged_m_per_s = "0.00001", limit_m = "0.30" }
+expected = { clean_head_m = "0.0015", silted_head_m = "0.124", clogged_head_m = "0.695", over_limit = "clogged" }
+runner = "fwaste-gaterun ka run KA-WST-13"
 
 [[ka]]
 id = "KA-WST-14"
@@ -528,6 +543,9 @@ text = [
   "**KA-WST-31** (B2). $457k; salv .85·.82ⁿ; O&M 30k+7k(y−1); down 2k(y−1)^1.5; 7% → Min EAC n=7 $133,651; no downtime n=12 $118,448",
 ]
 units = "yr, USD, USD/yr"
+inputs = { purchase_usd = "457000", resale_start = "0.85", resale_keep = "0.82", upkeep_usd = "30000", upkeep_growth_usd = "7000", downtime_usd = "2000", downtime_power = "1.5", discount_rate = "0.07" }
+expected = { years = "7", usd_per_yr = "133651", years_ignoring_downtime = "12", usd_per_yr_ignoring_downtime = "118448" }
+runner = "fwaste-gaterun ka run KA-WST-31"
 
 [[ka]]
 id = "KA-WST-32"
@@ -587,6 +605,9 @@ text = [
   "**KA-WST-35** (B2). $50M; cost $250k + $80k/yr → 0.75%×1.0: +$45k/+$295k; 2%×0.2: −$130k/+$120k",
 ]
 units = "USD, USD/yr, percent"
+inputs = { revenue_usd = "50000000", setup_usd = "250000", annual_usd = "80000", few_flagged = "0.0075", few_collected = "1.0", many_flagged = "0.02", many_collected = "0.2" }
+expected = { few_first_year_usd = "45000", few_later_year_usd = "295000", many_first_year_usd = "-130000", many_later_year_usd = "120000" }
+runner = "fwaste-gaterun ka run KA-WST-35"
 
 [[ka]]
 id = "KA-WST-36"
@@ -600,6 +621,9 @@ text = [
   "**KA-WST-36** (B2). E116: 1,000 × $300/mo, +8%, 4% churn → $3,600,000 → $3,732,480 (+3.68%)",
 ]
 units = "accounts, USD/month, USD, percent"
+inputs = { accounts = "1000", usd_per_month = "300", price_rise = "0.08", churn = "0.04" }
+expected = { before_usd_per_yr = "3600000", after_usd_per_yr = "3732480", change_pct = "3.68" }
+runner = "fwaste-gaterun ka run KA-WST-36"
 
 [[ka]]
 id = "KA-WST-37"
@@ -637,6 +661,9 @@ text = [
   "**KA-WST-39** (B2). In 29,840+31,220+27,660 lb; bales 61,000 lb; residue 11,340 kg; Δinv +500 lb → +1,006,784,311,400 µg",
 ]
 units = "lb, kg, µg"
+inputs = { inbound_1_lb = "29840", inbound_2_lb = "31220", inbound_3_lb = "27660", bales_lb = "61000", residue_kg = "11340", stock_growth_lb = "500" }
+expected = { residual_ug = "1006784311400" }
+runner = "fwaste-gaterun ka run KA-WST-39"
 
 [[ka]]
 id = "KA-WST-40"
@@ -798,6 +825,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
 units = "USD/st, st/cy, USD/cy"
+inputs = { tip_avoided_usd_per_st = "70", operating_usd_per_st = "15", cell_and_closure_usd_per_st = "12", airspace_usd_per_st = "10", auf_st_per_cy = "0.65" }
+expected = { benefit_usd_per_st = "33", airspace_usd_per_cy = "6.50" }
+runner = "fwaste-gaterun ka run KA-WST-46"
 
 [[ka]]
 id = "KA-WST-47"
@@ -818,6 +848,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
 units = "USD/st, st/cy, USD/cy"
+inputs = { cost_usd_per_st = "27", own_usd_per_st = "70", third_party_usd_per_st = "80", msw_st_per_cy = "0.65", special_usd_per_st = "75", special_st_per_cy = "0.40" }
+expected = { own_usd_per_cy = "27.95", third_party_usd_per_cy = "34.45", internalizing_cost_usd_per_cy = "6.50", special_usd_per_cy = "19.20", own_before_special = "true" }
+runner = "fwaste-gaterun ka run KA-WST-47"
 
 [[ka]]
 id = "KA-WST-48"
@@ -838,6 +871,9 @@ text = [
   "**Units restatement: KA-WST-04, 40–49, 58, 60–62 and 76, rev 2** (review R-A H1). Every \"/t\" and \"t/cy\" in these rows is a short ton. Values are unchanged. E124's robust-accept price is $61.78/st.",
 ]
 units = "USD, yr, percent"
+inputs = { now_usd_per_cy = "23", later_usd_per_cy = "63", discount_rate = "0.07", short_wait_yr = "11", long_wait_yr = "19" }
+expected = { short_wait_usd_per_cy = "29.93", bank_short_wait = "true", long_wait_usd_per_cy = "17.42", bank_long_wait = "false", threshold_yr = "14.89" }
+runner = "fwaste-gaterun ka run KA-WST-48"
 
 [[ka]]
 id = "KA-WST-49"
@@ -892,6 +928,9 @@ text = [
   "**KA-WST-51** (B3). 960 × $324 × 12 = $3,732,480 (+3.68%) → scattered +$161,280; concentrated +$381,280; average-cost +$205,280.",
 ]
 units = "accounts, USD/month, USD, percent"
+inputs = { accounts = "1000", usd_per_month = "300", price_rise = "0.08", churn = "0.04", account_usd_per_month = "60", route_usd_per_yr = "220000", routes = "5" }
+expected = { after_usd_per_yr = "3732480", scattered_usd = "161280", concentrated_usd = "381280", average_cost_usd = "205280" }
+runner = "fwaste-gaterun ka run KA-WST-51"
 
 [[ka]]
 id = "KA-WST-52"
@@ -905,6 +944,9 @@ text = [
   "**KA-WST-52** (B3). 940 × $315 × 12 = $3,553,200 → average +$62,400; scattered −$3,600; concentrated +$216,400.",
 ]
 units = "accounts, USD/month, USD, percent"
+inputs = { accounts = "1000", usd_per_month = "300", price_rise = "0.05", churn = "0.06", account_usd_per_month = "60", route_usd_per_yr = "220000", routes = "5" }
+expected = { after_usd_per_yr = "3553200", scattered_usd = "-3600", concentrated_usd = "216400", average_cost_usd = "62400" }
+runner = "fwaste-gaterun ka run KA-WST-52"
 
 [[ka]]
 id = "KA-WST-53"
@@ -918,6 +960,9 @@ text = [
   "**KA-WST-53** (B3). Index 4.20% vs own 7.95%; $10M revenue, $8.5M cost → margin 11.94%, 8.77%, 5.49% (yr 1–3).",
 ]
 units = "USD, percent, yr"
+inputs = { revenue_usd = "10000000", cost_usd = "8500000", index = "0.042", own_cost_growth = "0.0795" }
+expected = { margin_pct_yr1 = "11.94", margin_pct_yr2 = "8.77", margin_pct_yr3 = "5.49" }
+runner = "fwaste-gaterun ka run KA-WST-53"
 
 [[ka]]
 id = "KA-WST-54"
@@ -967,6 +1012,9 @@ text = [
   "**KA-WST-57** (B3). Debt $330M; EBITDA $100M; accretion $6M; limit 3.40× → US GAAP **3.5106× (breach)**; IFRS **3.30× (pass)**; shortfall $3,058,824.",
 ]
 units = "USD, debt multiple"
+inputs = { debt_usd = "330000000", ebitda_usd = "100000000", accretion_usd = "6000000", limit = "3.40" }
+expected = { us_gaap_multiple = "3.5106", us_gaap_within_limit = "false", us_gaap_shortfall_usd = "3058824", ifrs_multiple = "3.30", ifrs_within_limit = "true" }
+runner = "fwaste-gaterun ka run KA-WST-57"
 
 [[ka]]
 id = "KA-WST-58"
@@ -1224,6 +1272,9 @@ text = [
   "**KA-WST-67** (B4). 5 cm × 100 acres; 1.43 Mcy/yr → 20,234.3 m³ = 26,465 cy; 1.85%",
 ]
 units = "cm, acres, m³, cy, Mcy/yr, percent"
+inputs = { vertical_error_cm = "5", area_acres = "100", annual_cy = "1430000" }
+expected = { volume_m3 = "20234.3", volume_cy = "26465", pct_of_a_year = "1.85" }
+runner = "fwaste-gaterun ka run KA-WST-67"
 
 [[ka]]
 id = "KA-WST-68"
@@ -1237,6 +1288,9 @@ text = [
   "**KA-WST-68** (B4). α 0.025 / 0.05/6 / 0.05/110; power 0.8; σ_d/δ 2 / 4.47 → n 32/157; 42/210; 70/346",
 ]
 units = "trials, probability"
+inputs = { single_alpha = "0.025", family_alpha = "0.05", few_tests = "6", many_tests = "110", power = "0.8", low_noise = "2", high_noise = "4.47" }
+expected = { single_low_noise = "32", single_high_noise = "157", few_low_noise = "42", few_high_noise = "210", many_low_noise = "70", many_high_noise = "346" }
+runner = "fwaste-gaterun ka run KA-WST-68"
 
 [[ka]]
 id = "KA-WST-69"
@@ -1347,6 +1401,9 @@ text = [
   "**KA-WST-75** (B4). No data k = 5 yr, σ_A 10%, life 10 / 15 yr → R error 5.0% / 3.3%",
 ]
 units = "yr, percent"
+inputs = { years_without_data = "5", intake_rel_sd = "0.10", short_life_yr = "10", long_life_yr = "15" }
+expected = { short_life_error_pct = "5.0", long_life_error_pct = "3.3" }
+runner = "fwaste-gaterun ka run KA-WST-75"
 
 [[ka]]
 id = "KA-WST-76"

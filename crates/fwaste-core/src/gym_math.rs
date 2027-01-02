@@ -1,5 +1,5 @@
-//! Checks an evaluation run must pass before its score means anything (BD-103, BD-105, BD-107 and BD-119;
-//! KA-WST-69, 70, 73 and 74). Plan §46.2 puts these in `fwaste-gym`, which opens at M1. Until then they live here
+//! Checks an evaluation run must pass before its score means anything (BD-103, BD-105..107 and BD-119;
+//! KA-WST-68, 69, 70, 73 and 74). Plan §46.2 puts these in `fwaste-gym`, which opens at M1. Until then they live here
 //! so the workspace stays within the seven crates M0 allows.
 
 use crate::ratio::Ratio;
@@ -14,6 +14,51 @@ pub fn zero_escape_upper_bound(trials: u64, alpha: f64) -> CoreResult<f64> {
         ));
     }
     Ok(1.0 - alpha.powf(1.0 / (trials as f64)))
+}
+
+/// `P(Z <= x)` for a standard normal: `1/2 + φ(x) (x + x³/3 + x⁵/(3·5) + ...)`, for the `|x| <= 8` used here.
+fn normal_cdf(x: f64) -> f64 {
+    let (mut term, mut sum) = (x, x);
+    let mut odd = 3.0;
+    while term.abs() > 1e-17 * sum.abs() {
+        term *= x * x / odd;
+        sum += term;
+        odd += 2.0;
+    }
+    0.5 + sum * (-0.5 * x * x).exp() / (2.0 * std::f64::consts::PI).sqrt()
+}
+
+/// The `p` quantile of a standard normal, by bisection.
+fn normal_quantile(p: f64) -> f64 {
+    let (mut lo, mut hi) = (-8.0_f64, 8.0_f64);
+    for _ in 0..64 {
+        let mid = 0.5 * (lo + hi);
+        if normal_cdf(mid) < p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// How many paired worlds show an improvement `delta` with probability `power` in a one-sided test at `alpha`, when
+/// the paired differences have standard deviation `sd_over_delta * delta` (KA-WST-68, Appendix D.10). A normal
+/// approximation for planning. A confirmation uses the variance it measures.
+pub fn paired_worlds(alpha: f64, power: f64, sd_over_delta: f64) -> CoreResult<u64> {
+    if !((1e-9..0.5).contains(&alpha)
+        && (0.5..=0.999_999).contains(&power)
+        && sd_over_delta > 0.0
+        && sd_over_delta <= 1e4)
+    {
+        return Err(CoreError::Invalid(
+            "power needs alpha in [1e-9, 0.5), power in [0.5, 0.999999] and a noise ratio up to 10,000"
+                .into(),
+        ));
+    }
+    let n = ((normal_quantile(1.0 - alpha) + normal_quantile(power)) * sd_over_delta).powi(2);
+    // At most about (11 * 10^4)^2, far inside the whole numbers an f64 holds exactly.
+    Ok(n.ceil() as u64)
 }
 
 /// Exact simulation compute-budget arithmetic (`KA-WST-70`).
@@ -160,6 +205,25 @@ mod tests {
         r.to_decimal(places, Rounding::HalfEven)
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn the_normal_quantiles_match_the_printed_tables() {
+        for (p, z) in [
+            (0.5, 0.0),
+            (0.8, 0.841_621_233_6),
+            (0.975, 1.959_963_984_5),
+            (0.999, 3.090_232_306_2),
+            (0.000_1, -3.719_016_485_5),
+        ] {
+            assert!((normal_quantile(p) - z).abs() < 1e-9, "{p}");
+        }
+        assert_eq!(paired_worlds(0.025, 0.8, 2.0).unwrap(), 32);
+        // A hundred times the noise takes ten thousand times the worlds, before rounding up.
+        assert_eq!(paired_worlds(0.025, 0.8, 200.0).unwrap(), 313_956);
+        assert!(paired_worlds(0.5, 0.8, 2.0).is_err());
+        assert!(paired_worlds(0.025, 1.0, 2.0).is_err());
+        assert!(paired_worlds(0.025, 0.8, f64::NAN).is_err());
     }
 
     #[test]
