@@ -853,6 +853,23 @@
   .stage-strip .when {
     min-width: 19rem;
   }
+  /* Wide enough for a wet day's figures, and for the machine's at full throttle, so that the timeline keeps its width
+     as the year or the passes play. */
+  #storm .stage-strip .when {
+    width: 21.5rem;
+  }
+  #storm .when dd {
+    min-width: 7ch;
+  }
+  #pack .stage-strip .when {
+    width: 22.5rem;
+  }
+  #pack [data-speed] {
+    min-width: 8ch;
+  }
+  #pack [data-fuel] {
+    min-width: 10ch;
+  }
   /* Leave the day slider in place through a two-digit date or a full tank. */
   #storm [data-date] {
     min-width: 3.4em;
