@@ -487,7 +487,8 @@ pub fn sum_masses(items: &[MassMeasurement]) -> CoreResult<Option<(CustodyMass, 
 
 // -------------------------------------------------------------------------------------------------- moisture
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MoistureBasis {
     /// Water per as-received mass.
     Wet,

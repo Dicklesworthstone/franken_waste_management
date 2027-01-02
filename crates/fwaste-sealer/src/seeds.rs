@@ -60,6 +60,11 @@ impl BlockSeed {
         hex(&hmac_sha256(&self.0, &[b"fwaste-sealer/terminal-marks/1"]))
     }
 
+    /// A separate private domain for persisted world-opening commitments.
+    pub(crate) fn world_salt(&self) -> String {
+        hex(&hmac_sha256(&self.0, &[b"fwaste-sealer/world-open/1"]))
+    }
+
     pub(crate) fn derive(key: &[u8; 32], family: &str, index: u64) -> BlockSeed {
         BlockSeed(hmac_sha256(
             key,

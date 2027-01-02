@@ -26,6 +26,7 @@ pub const KEY: &str = "sealer.key";
 pub const DRAWS: &str = "draws.log";
 pub const TRUTH: &str = "truth";
 pub const MARKS: &str = "marks";
+pub const WORLDS: &str = "worlds";
 /// Reserved negative control. No valid store has this entry, even as a dangling link.
 pub(crate) const ABSENT: &str = "absent-control";
 
@@ -57,7 +58,7 @@ pub(crate) fn private(path: &Path, md: &fs::Metadata) -> Result<(), SealerError>
 }
 
 /// A world id: the same rule as a family name, 1–64 characters of `[a-z0-9-]`, so it is a safe file name.
-fn check_world(world: &str) -> Result<(), SealerError> {
+pub(crate) fn check_world(world: &str) -> Result<(), SealerError> {
     check_family(world).map_err(|_| {
         SealerError::Usage(format!(
             "world {world:?} is not 1-64 characters of [a-z0-9-]"

@@ -1507,6 +1507,24 @@ replay checks, run `python3 -I -B tests/e2e/gate-seal-01/marks.py "$new_private_
 with both binaries on PATH. GATE-SEAL-01 still needs the deployed agent account's
 denied-read witness and equivalent timing traces.
 
+### Open a sealed world
+
+`open-world` seals a world's true parcels under a block you have drawn and publishes only
+what an agent may see: a scale reading, moisture, a dry-mass sort and degradable carbon,
+each with an interval that contains the sealed value. Write the private input as
+`fwaste.world_open.v1` with mode 0600
+([example](crates/fwaste-sealer/tests/world_observe.rs)) and choose a new public directory
+outside the store.
+
+```bash
+fwaste-sealer open-world --store "$store" --input "$private_world" --out "$world_bundle"
+fwaste-sealer replay-world --store "$store" --bundle "$world_bundle" --receipt "$receipt_digest"
+```
+
+The same input gives the same receipt, in any parcel order. A world that is already open,
+or whose name already has other sealed truth, is refused. Replay derives the seed again,
+checks the sealed truth and repeats every observation. A mismatch returns FWASTE-REF-605.
+
 ## Working with the plan and beads
 
 The beads are tracked with [br](https://github.com/Dicklesworthstone/beads_rust) and triaged with bv:

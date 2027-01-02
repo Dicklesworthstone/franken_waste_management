@@ -20,6 +20,8 @@ const USAGE: &str = "usage: fwaste-sealer init --store DIR
        fwaste-sealer replay --store DIR --family F --index N
        fwaste-sealer seal-marks --store DIR --input PRIVATE_FILE --out RECEIPT_DIR
        fwaste-sealer replay-marks --store DIR --bundle RECEIPT_DIR --receipt sha256:HEX
+       fwaste-sealer open-world --store DIR --input PRIVATE_FILE --out RECEIPT_DIR
+       fwaste-sealer replay-world --store DIR --bundle RECEIPT_DIR --receipt sha256:HEX
        fwaste-sealer witness --store DIR";
 
 type Flags = BTreeMap<String, String>;
@@ -49,8 +51,8 @@ fn run(verb: &str, flags: &Flags) -> Result<(Value, u8), SealerError> {
         "init" | "witness" => &["store"],
         "draw" => &["store", "family", "request"],
         "replay" => &["store", "family", "index"],
-        "seal-marks" => &["store", "input", "out"],
-        "replay-marks" => &["store", "bundle", "receipt"],
+        "seal-marks" | "open-world" => &["store", "input", "out"],
+        "replay-marks" | "replay-world" => &["store", "bundle", "receipt"],
         _ => {
             return Err(SealerError::Usage(format!(
                 "unknown verb {verb:?}\n{USAGE}"
@@ -88,6 +90,24 @@ fn run(verb: &str, flags: &Flags) -> Result<(Value, u8), SealerError> {
             };
             (
                 json!({"ok":true,"block":pin.block,"receipt_digest":pin.receipt_digest}),
+                0,
+            )
+        }
+        "open-world" | "replay-world" => {
+            let s = SealedStore::open(&store)?;
+            let pin = if verb == "open-world" {
+                s.open_world(get("input")?.as_ref(), get("out")?.as_ref())?
+            } else {
+                s.replay_world(get("bundle")?.as_ref(), get("receipt")?)?.0
+            };
+            (
+                json!({
+                    "ok": true,
+                    "world": pin.world,
+                    "block": pin.block,
+                    "truth_digest": pin.truth_digest,
+                    "receipt_digest": pin.receipt_digest
+                }),
                 0,
             )
         }
