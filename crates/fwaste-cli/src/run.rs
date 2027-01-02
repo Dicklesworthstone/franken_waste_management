@@ -621,6 +621,11 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         let out = receipt_export(&call, &globals, loaded_mandate.as_ref(), &as_of);
         return stamp(out, world, principal_opt, mandate_id);
     }
+    if verb.id == "units.convert" {
+        // Only a W0-originated refusal should offer reference-pack recovery.
+        let out = units_convert(&call, context);
+        return stamp(out, world, principal_opt, mandate_id);
+    }
     if let Some(mut out) = evidence_read(&call, context, world) {
         w0::bind_recovery(&mut out, context, false);
         return stamp(out, world, principal_opt, mandate_id);
@@ -716,10 +721,6 @@ pub fn run(argv: &[String], now: TxTime) -> Envelope {
         "forecast.score" => forecast_score(&call, &globals, caller, now, &as_of, None),
         "forecast.leaderboard" => forecast_leaderboard(&call, context),
         "gate.status" => gate_status(&call, &as_of),
-        "units.convert" => {
-            let out = units_convert(&call, context);
-            return stamp(out, world, principal_opt, mandate_id);
-        }
         "quote.special" => quote_special(&call, &as_of, globals.plan),
         "robot-docs.units" => envelope(call.verb.id, &as_of, ExitCode::Ok, Some(units::docs())),
         "wastedb.pack" => wastedb_result(call.verb.id, &as_of, wastedb_cmd::pack()),
@@ -818,7 +819,11 @@ fn evidence_plan(call: &Call, globals: &Globals, as_of: &str) -> Envelope {
         globals,
         Some(as_of),
         false,
-        "Recheck the pins and read the same evidence at this cut.",
+        if verb == "units.convert" && !call.has("--density") {
+            "Convert the stated quantity on the checked basis."
+        } else {
+            "Recheck the pins and read the same evidence at this cut."
+        },
     ));
     env
 }
@@ -1307,20 +1312,41 @@ fn receipt_export(
     }
 }
 
-/// `fwaste units convert --from <q> --to <basis> [--density <claim>]` (§9.6): an exact conversion, returned as a
-/// `value` claim, or the refusal for the basis it would cross.
+/// Evaluate the conversion even for a preview. Bind the next read to
+/// the very bundle that supplied the density and its uncertainty.
 fn units_convert(call: &Call, context: ReadContext<'_>) -> Envelope {
     let as_of = context.as_of;
     let id = call.verb.id;
     let from = call.flag("--from").expect("--from is a required flag");
     let to = call.flag("--to").expect("--to is a required flag");
-    let out = units::parse_quantity(from)
-        .map_err(units::ConvertError::Core)
-        .and_then(|q| {
-            let to_basis = units::parse_basis(to).map_err(units::ConvertError::Core)?;
-            units::convert_with_wastedb(&q, to_basis, call.flag("--density"))
-        });
+    let density = call.flag("--density");
+    let pin = call.flag("--pin");
+    if pin.is_some() && density.is_none() {
+        return usage(id, as_of, "--pin requires --density".into(), vec![]);
+    }
+    if let Err(why) = w0::check_pin(pin) {
+        return usage(id, as_of, why.into(), vec![]);
+    }
+    let operands =
+        units::parse_quantity(from).and_then(|q| units::parse_basis(to).map(|basis| (q, basis)));
+    let mut request = call.clone();
+    let out = match (operands, density) {
+        (Err(e), _) => Err(units::ConvertError::Core(e)),
+        (Ok((q, basis)), Some(claim)) if q.unit.needs_density(basis.0) => {
+            let bundle = match w0::load_for_read(id, context, pin) {
+                Ok(bundle) => bundle,
+                Err(env) => return *env,
+            };
+            let result = units::convert_via_wastedb_density(&q, basis, claim, &bundle);
+            request.flags.insert("--pin", Some(bundle.bundle_digest));
+            result
+        }
+        (Ok((q, basis)), _) => {
+            units::convert(&q, basis, density).map_err(units::ConvertError::Core)
+        }
+    };
     let env = match out {
+        Ok(_) if context.globals.plan => return evidence_plan(&request, context.globals, as_of),
         Ok(claim) => envelope(id, as_of, ExitCode::Ok, Some(claim)),
         Err(units::ConvertError::Core(CoreError::Refused(r))) => r.envelope(id, as_of),
         // A core qualifier error and a rejected W0 row can share a refusal

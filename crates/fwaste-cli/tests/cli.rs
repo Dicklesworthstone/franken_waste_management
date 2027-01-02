@@ -921,7 +921,7 @@ fn units_convert_refuses_every_conversion_that_crosses_a_basis() {
     assert_eq!(next, [vec!["fwaste", "robot-docs", "units"]]);
     let (exit, env) = fwaste("ref-906-next-action", &argv_of(&next[0]));
     assert_eq!(exit, 0, "{}", why(&env));
-    // With a density claim named, this build says it has no claim store to read it from.
+    // A W0 miss cannot fall back to an unrelated claim store.
     let (exit, env) = convert(
         "density-claim",
         "10 t",
@@ -943,6 +943,51 @@ fn units_convert_refuses_every_conversion_that_crosses_a_basis() {
     let (exit, env) = fwaste("no-to", &["units", "convert", "--from", "12.5 st"]);
     assert_eq!(exit, 2);
     assert!(why(&env).contains("--to"), "{}", why(&env));
+}
+
+#[test]
+fn conversion_preview_uses_the_same_physical_checks_and_preserves_thousands() {
+    for (step, from, to, expected) in [
+        ("ambiguous-kt", "500 kt", "st", "FWASTE-REF-100"),
+        ("target-kt", "500000 t", "KT dry", "FWASTE-REF-100"),
+        ("bare", "500 ton", "t", "FWASTE-REF-100"),
+        ("state", "2 cy loose", "m3 baled", "FWASTE-REF-101"),
+        ("basis", "10 t dry", "st as_received", "FWASTE-REF-103"),
+        ("density", "1 t", "cy loose", "FWASTE-REF-906"),
+    ] {
+        let (exit, read) = convert(&format!("unit-read-{step}"), from, to, &[]);
+        assert_eq!(exit, 3);
+        assert_eq!(read.refusals[0].code, expected);
+        let (exit, plan) = convert(&format!("unit-plan-{step}"), from, to, &["--plan"]);
+        assert_eq!(exit, 3);
+        assert!(plan.result.is_none());
+        assert_eq!(plan.refusals, read.refusals);
+        assert_eq!(plan.next_actions, read.next_actions);
+        if step.ends_with("-kt") {
+            assert!(why(&plan).contains("1000"));
+        }
+    }
+    for (unit, kg) in [("st", "453592370"), ("t", "500000000")] {
+        let from = format!("500000 {unit}");
+        let (exit, preview) = convert(&format!("explicit-plan-{unit}"), &from, "kg", &["--plan"]);
+        assert_eq!(exit, 0);
+        let report = preview.result.as_ref().unwrap();
+        assert_eq!(report["plan"]["ready"], true);
+        assert_eq!(report["plan"]["effects"], json!([]));
+        assert_eq!(report["plan"]["commit_supported"], false);
+        assert!(report.get("representation").is_none());
+        let actions = cmd_argvs(&preview);
+        assert_eq!(actions.len(), 1);
+        let args = argv_of(&actions[0]);
+        assert!(!args.contains(&"--plan") && !args.contains(&"--pin"));
+        let (exit, read) = fwaste(&format!("explicit-follow-{unit}"), &args);
+        assert_eq!(exit, 0);
+        assert_eq!(read.as_of, preview.as_of);
+        let claim = read.result.unwrap();
+        assert_eq!(claim["representation"]["value"]["unit"], "kg");
+        assert_eq!(claim["representation"]["value"]["amount"], kg);
+        assert!(fwaste_wire::claimcheck::check_result(&claim).is_empty());
+    }
 }
 
 #[test]

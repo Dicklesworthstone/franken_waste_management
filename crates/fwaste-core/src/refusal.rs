@@ -478,9 +478,9 @@ impl RefCode {
     /// codes keep hand-written human steps that spell out the registry's terse text (a test holds them to it).
     pub fn next(self) -> NextAction {
         match self {
-            RefCode::Ref100 => {
-                NextAction::human("name the basis: st or t for mass, HHV or LHV for energy")
-            }
+            RefCode::Ref100 => NextAction::human(
+                "Name the basis, st or t for mass, HHV or LHV for energy. For kt, confirm the basis and multiply the quantity by 1000 before entering st or t.",
+            ),
             RefCode::Ref101 => {
                 NextAction::human("restate the volume with its VolumeState, or use mass")
             }

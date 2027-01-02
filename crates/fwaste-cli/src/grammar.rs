@@ -82,7 +82,7 @@ fn global_flag(name: &str) -> Option<(&'static str, bool)> {
 }
 
 /// The command line a verb is called with: `fwaste effect status <key>`, `fwaste units convert --from <q> --to
-/// <basis> [--density <claim>]`.
+/// <basis> [--density <claim> [--pin <digest>]]`.
 pub fn synopsis(v: &VerbDef) -> String {
     let mut parts = vec!["fwaste".to_string()];
     parts.extend(v.words.iter().map(|w| w.to_string()));

@@ -3,8 +3,8 @@
 
 use super::ReadContext;
 use crate::grammar::Call;
-use crate::run::{envelope, evidence_plan, is_sha256_digest, repeat_action, usage, wastedb_result};
-use crate::wastedb_cmd::{load_bundle, source_estimate, source_reference};
+use crate::run::{envelope, evidence_plan, repeat_action, usage, wastedb_result};
+use crate::wastedb_cmd::{source_estimate, source_reference};
 use fwaste_core::claim::{
     Estimation, EvidenceClass, IntervalKind, KnowledgeStatus, Representation,
 };
@@ -250,14 +250,8 @@ fn conditions(context: ReadContext<'_>, states: bool, pin: Option<&str>) -> Next
 pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Envelope {
     let (id, at) = (call.verb.id, context.as_of);
     let pin = call.flag("--pin");
-    if pin.is_some_and(|p| !is_sha256_digest(p)) {
-        return usage(
-            id,
-            at,
-            "--pin requires the W0 bundle digest, sha256: followed by 64 lowercase hex digits."
-                .into(),
-            vec![],
-        );
+    if let Err(why) = super::check_pin(pin) {
+        return usage(id, at, why.into(), vec![]);
     }
     let request = match parse(call) {
         Ok(r) => r,
@@ -274,26 +268,10 @@ pub(in crate::run) fn run(call: &Call, context: ReadContext<'_>) -> Envelope {
             })),
         );
     }
-    let bundle = match load_bundle() {
+    let bundle = match super::load_for_read(id, context, pin) {
         Ok(bundle) => bundle,
-        Err(e) => {
-            let mut out = e.envelope(id, at);
-            super::bind_recovery(&mut out, context, false);
-            return out;
-        }
+        Err(env) => return *env,
     };
-    // An argv pin is additional to both operator pins checked by load_bundle.
-    if let Some(pin) = pin
-        && let Err(e) = bundle.verify_binding(pin, &bundle.sidecar_root_digest)
-    {
-        let mut out = e.envelope(id, at);
-        let next = NextAction::human(
-            "Restore the reviewed W0 bundle and sidecar matching --pin. Check the installation pins with the release owner before retrying.",
-        );
-        out.refusals[0].next = next.clone();
-        out.next_actions = vec![next];
-        return out;
-    }
     let mut out = match request {
         Request::Discover {
             material,

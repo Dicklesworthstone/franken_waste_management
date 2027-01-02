@@ -685,6 +685,23 @@ the conversion with a lookup, match `result.evidence.from` in both replies.
 It identifies the exact claim, so revising a bound changes the reference
 even when the claim ID and point estimate stay the same.
 
+To review the conversion first, add `--plan`. The preview checks the evidence
+and gives you a command pinned to that release. It withholds the converted value.
+
+```bash
+fwaste --plan units convert --from "133.5 kg" --to "m3 loose" --density bd.msw.loose |
+  jq '{pin: .result.plan.pin, command: .next_actions[0].argv}'
+```
+
+Pass the printed `argv` as separate arguments. The command carries the bundle digest
+in `--pin`. If any part of the release changes, even an unrelated prior, the request
+stops with FWASTE-REF-513. Restore the reviewed release or inspect the replacement
+before preparing another conversion. A pin requires `--density`.
+
+For a quantity reported as “500 kt”, establish which ton the source used before
+converting. Enter `500000 t` for metric tons or `500000 st` for short tons. The
+ambiguous abbreviation yields FWASTE-REF-100 even in a preview.
+
 For a load of 10 metric tons of loose municipal waste, inspect the numerical
 precision of the volume and the uncertainty of the density separately.
 

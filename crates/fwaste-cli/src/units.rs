@@ -1,4 +1,4 @@
-//! `fwaste units convert --from <q> --to <basis> [--density <claim>]` and `fwaste robot-docs units` (§9.6;
+//! `fwaste units convert --from <q> --to <basis> [--density <claim> [--pin <digest>]]` and `fwaste robot-docs units` (§9.6;
 //! ADR-CORE-01..05).
 //!
 //! A quantity is written `<literal> <unit> [<qualifier>]`, and a target basis `<unit> [<qualifier>]`:
@@ -117,6 +117,13 @@ pub enum Unit {
 }
 
 impl Unit {
+    pub(crate) fn needs_density(self, to: Unit) -> bool {
+        matches!(
+            (self, to),
+            (Unit::Mass(_), Unit::Volume(_)) | (Unit::Volume(_), Unit::Mass(_))
+        )
+    }
+
     pub fn symbol(self) -> &'static str {
         match self {
             Unit::Mass(m) => m.symbol(),
@@ -234,9 +241,8 @@ fn exact(
     unit: &str,
     basis: &str,
 ) -> Result<Exact, CoreError> {
-    let scaled = r.checked_mul(Ratio::int(pow10(scale))?)?;
     Ok(Exact::from_quanta(
-        scaled.round(rounding),
+        r.to_decimal(scale, rounding)?.mantissa(),
         Decimal::new(1, scale)?,
         unit,
         basis,
@@ -246,7 +252,9 @@ fn exact(
 /// The value `r` in `unit`: a point when it terminates within 10⁻¹², else the certified enclosure one quantum wide.
 pub fn represent(r: Ratio, unit: &str, basis: &str) -> Result<Representation, CoreError> {
     for scale in 0..=SCALE {
-        if r.checked_mul(Ratio::int(pow10(scale))?)?.is_integer() {
+        // The ratio is reduced. Testing divisibility avoids overflowing
+        // the scaled numerator of a perfectly displayable present value.
+        if pow10(scale) % r.den() == 0 {
             return Ok(Representation::Point {
                 value: exact(r, scale, Rounding::HalfEven, unit, basis)?,
             });
@@ -417,23 +425,21 @@ fn density_prior(
     })
 }
 
-fn convert_via_wastedb_density(
+pub(crate) fn convert_via_wastedb_density(
     from: &Quantity,
     to: (Unit, Option<Qualifier>),
     claim_id: &str,
+    bundle: &WasteMaterialBundle,
 ) -> Result<Value, ConvertError> {
     let (to_unit, to_q) = to;
-    // A discovered root has the same binding and pin requirements as an explicit one.
-    let bundle = wastedb_cmd::load_bundle()?;
     let Some(claim) = bundle.claims.get(claim_id) else {
         return Err(invalid(format!(
-            "density claim {claim_id:?} is not in the W0 wastedb bundle, and this build has no claim store to read \
-             it from (BD-013); pass a wastedb density claim (e.g. bd.msw.loose) or wait for a claim store"
+            "density claim {claim_id:?} is absent from the selected W0 bundle. This conversion has no claim store fallback. Supply a W0 bulk density such as bd.msw.loose"
         ))
         .into());
     };
 
-    let prior = density_prior(&bundle, claim)?;
+    let prior = density_prior(bundle, claim)?;
     let claim_state = prior.state;
     let rho_kg_per_m3 = Ratio::from_decimal(prior.density.amount())?;
 
@@ -614,13 +620,12 @@ pub fn convert_with_wastedb(
     to: (Unit, Option<Qualifier>),
     density: Option<&str>,
 ) -> Result<Value, ConvertError> {
-    match (from.unit, to.0, density) {
-        (Unit::Mass(_), Unit::Volume(_), Some(claim_id))
-        | (Unit::Volume(_), Unit::Mass(_), Some(claim_id)) => {
-            convert_via_wastedb_density(from, to, claim_id)
-        }
-        _ => convert(from, to, density).map_err(ConvertError::Core),
+    if let Some(claim_id) = density
+        && from.unit.needs_density(to.0)
+    {
+        return convert_via_wastedb_density(from, to, claim_id, &wastedb_cmd::load_bundle()?);
     }
+    convert(from, to, density).map_err(ConvertError::Core)
 }
 
 /// Convert `from` into the basis `to`. The result is a `value` claim: the exact conversion of a stated operand.
@@ -630,6 +635,11 @@ pub fn convert(
     density: Option<&str>,
 ) -> Result<Value, CoreError> {
     let (to_unit, to_q) = to;
+    if density.is_some() && !from.unit.needs_density(to_unit) {
+        return Err(invalid(
+            "--density applies only to conversions between mass and volume".into(),
+        ));
+    }
     let (value, measurand, qualifier, identity) = match (from.unit, to_unit) {
         (Unit::Mass(f), Unit::Mass(t)) => {
             let qualifier = match (from.qualifier, to_q) {
@@ -695,8 +705,7 @@ pub fn convert(
         _ => {
             if let Some(claim) = density {
                 return Err(invalid(format!(
-                    "this build has no claim store to read the density claim {claim:?} from (BD-013); a mass ↔ \
-                     volume conversion needs one"
+                    "the exact unit converter has no claim store. Use convert_with_wastedb to resolve density {claim:?}"
                 )));
             }
             return Err(Refusal::new(
@@ -773,17 +782,18 @@ pub fn docs() -> Value {
         "quantity": "<literal> <unit> [<qualifier>]",
         "basis": "<unit> [<qualifier>]",
         "mass_units": mass,
-        "refused_mass_spellings": ["ton", "tons", "tn"],
+        "refused_mass_spellings": ["ton", "tons", "tn", "kt"],
         "mass_bases": MASS_BASES.iter().map(|b| b.as_str()).collect::<Vec<_>>(),
         "volume_units": volume,
         "volume_states": STATES.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
         "rules": [
-            {"code": "FWASTE-REF-100", "rule": "a bare ton is refused: write st (short ton) or t (tonne)"},
+            {"code": "FWASTE-REF-100", "rule": "confirm short tons (st) or metric tonnes (t). Expand thousands, e.g. 500 kt requires 500000 st or 500000 t"},
             {"code": "FWASTE-REF-101", "rule": "a volume names its state, and converts only within it"},
             {"code": "FWASTE-REF-103", "rule": "a change of mass basis (as_received to dry) is not a unit conversion"},
             {"code": "FWASTE-REF-212", "rule": "solid intrinsic crystal density (e.g. bd.al.solid_ref) is refused for bulk/in-place conversion (G-FALSE-FRIEND-W)"},
             {"code": "FWASTE-REF-906", "rule": "mass and volume convert only through a density claim at a named state (e.g. --density bd.msw.loose)"},
         ],
+        "preview": "--plan checks the conversion. A density lookup binds the next command to the selected W0 bundle with --pin, in addition to any installation pins.",
         "results": "exact: a point when the value terminates within 10^-12 of the target unit, else a certified enclosure one quantum wide",
         "examples": [
             ["fwaste", "units", "convert", "--from", "12.5 st", "--to", "t"],

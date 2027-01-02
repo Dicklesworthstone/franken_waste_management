@@ -431,6 +431,118 @@ fn discovered_pins_and_explicit_mass_bases_stay_distinct_from_usage_errors() {
 }
 
 #[test]
+fn density_preview_binds_the_checked_bundle_and_rechecks_the_callers_grant() {
+    let t = PackRun::new();
+    let (root, file, source) = installed(&t);
+    let grant = "density reviewer.json";
+    t.allow_review(grant, &["units.convert"]);
+    let args = [CONTEXT, &["--mandate", grant], DENSITY].concat();
+    let preview = [args.as_slice(), &["--plan"]].concat();
+    let first = t.call(Path::new(""), &[], &preview, 0);
+    let result = first.result.unwrap();
+    let pin = result["plan"]["pin"].as_str().unwrap();
+    assert_eq!(result["plan"]["ready"], true);
+    assert!(result.get("representation").is_none());
+    let [action] = first.next_actions.as_slice() else {
+        panic!("expected one conversion")
+    };
+    assert_eq!(action.kind, NextActionKind::Cmd);
+    assert_eq!(action.argv[0], "fwaste");
+    let follow: Vec<_> = action.argv[1..].iter().map(String::as_str).collect();
+    assert!(follow.windows(2).any(|p| p == ["--pin", pin]));
+    assert!(!follow.contains(&"--plan"));
+    let read = t.call(&root, &[], &follow, 0);
+    assert_eq!(read.mandate.as_deref(), Some("grant.w0"));
+    assert_eq!(
+        (read.world, read.principal, read.as_of),
+        (first.world, first.principal, first.as_of)
+    );
+    let claim = read.result.unwrap();
+    assert_eq!(claim["density_claim"]["bundle_digest"], pin);
+    assert_eq!(claim["density_claim"]["claim_id"], "bd.msw.loose");
+    let again = [follow.as_slice(), &["--plan"]].concat();
+    assert_eq!(
+        t.call(&root, &[], &again, 0).next_actions,
+        first.next_actions
+    );
+
+    for key in [
+        "FWASTE_WASTEDB_EXPECTED_BUNDLE",
+        "FWASTE_WASTEDB_EXPECTED_SIDECAR",
+    ] {
+        let bad = t.call(&root, &[(key, "wrong")], &follow, 8);
+        assert_eq!(bad.refusals[0].code, "FWASTE-REF-513");
+        assert!(bad.result.is_none());
+    }
+    t.allow_review(grant, &["wastedb.query"]);
+    for input in [&preview, &follow] {
+        let revoked = t.call(&root, &[], input, 7);
+        assert_eq!(revoked.refusals[0].code, "FWASTE-REF-301");
+        assert!(revoked.result.is_none());
+    }
+    t.allow_review(grant, &["units.convert"]);
+    // Revise an unrelated prior. The same number no longer identifies
+    // the same evidence bundle, even if its own row stayed byte-identical.
+    fs::write(
+        &file,
+        changed_row(
+            &source,
+            "bd.occ.baled",
+            "axis",
+            "volume_state=baled;grade=OCC-11",
+        ),
+    )
+    .unwrap();
+    let current = t.call(&root, &[], &args, 0).result.unwrap();
+    assert_eq!(current["representation"], claim["representation"]);
+    assert_eq!(
+        current["density_claim"]["claim_digest"],
+        claim["density_claim"]["claim_digest"]
+    );
+    assert_ne!(current["density_claim"]["bundle_digest"], pin);
+    for input in [&again, &follow] {
+        let stale = t.call(&root, &[], input, 8);
+        assert_eq!(stale.refusals[0].code, "FWASTE-REF-513");
+        assert_eq!(stale.refusals[0].next, stale.next_actions[0]);
+        assert_eq!(stale.next_actions[0].kind, NextActionKind::Human);
+        assert!(stale.next_actions[0].why.contains("--pin"));
+        assert!(stale.result.is_none());
+    }
+}
+
+#[test]
+fn conversion_plans_cannot_ignore_density_or_pin_options_or_skip_a_refusal() {
+    let t = PackRun::new();
+    let root = repo_root().join("wastedb");
+    let missing = t.0.join("missing");
+    let pin = format!("sha256:{}", "0".repeat(64));
+    let mass = &["units", "convert", "--from", "1 st", "--to", "t"][..];
+    for extra in [&[][..], &["--plan"]] {
+        for args in [
+            [mass, &["--pin", &pin], extra].concat(),
+            [mass, &DENSITY[6..], extra].concat(),
+            [DENSITY, &["--pin", "bad"], extra].concat(),
+        ] {
+            assert!(t.call(&missing, &[], &args, 2).result.is_none());
+        }
+        let absent = t.call(&missing, &[], &[DENSITY, extra].concat(), 8);
+        assert_eq!(absent.refusals[0].code, "FWASTE-REF-205");
+        assert!(absent.result.is_none());
+        for (index, value, code) in [
+            (7, "bd.al.solid_ref", "FWASTE-REF-212"),
+            (5, "m3 baled", "FWASTE-REF-101"),
+            (3, "133.5 kg dry", "FWASTE-REF-103"),
+        ] {
+            let mut args = [DENSITY, extra].concat();
+            args[index] = value;
+            let rejected = t.call(&root, &[], &args, 3);
+            assert_eq!(rejected.refusals[0].code, code);
+            assert!(rejected.result.is_none());
+        }
+    }
+}
+
+#[test]
 fn a_density_recovery_read_needs_its_own_grant_at_use_time() {
     let t = PackRun::new();
     let (active, file, source) = installed(&t);

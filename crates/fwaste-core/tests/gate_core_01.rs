@@ -411,6 +411,13 @@ mod refusals {
         let hhv = Energy::from_source("1", Some("HHV")).unwrap();
         let lhv = Energy::from_source("1", Some("lhv")).unwrap();
         assert_eq!(refused(hhv.checked_add(lhv)).code, RefCode::Ref100);
+        for unit in ["kt", " KT ", "kT"] {
+            let ambiguous = refused(SourceQuantity::parse("500", unit));
+            assert_eq!(ambiguous.code, RefCode::Ref100);
+            assert!(ambiguous.cause.contains("500000 st or 500000 t"));
+            assert!(ambiguous.next().why.contains("1000"));
+        }
+        assert!(matches!(MassUnit::parse("kty"), Err(CoreError::Invalid(_))));
         let r = refused(SourceQuantity::parse("12", "tons"));
         check_envelope(
             "refusals::ref_100_bare_ton_or_missing_energy_basis",
@@ -873,7 +880,7 @@ mod invariants {
         );
     }
 
-    const ACCEPTED_UNITS: [&str; 22] = [
+    const ACCEPTED_UNITS: [&str; 23] = [
         "lb",
         "lbs",
         "pound",
@@ -896,13 +903,14 @@ mod invariants {
         "ton",
         "tons",
         "tn",
+        "kt",
     ];
 
     /// INV-CORE-3: no "ton" without t vs st. A bare ton refuses with REF-100; nothing outside the listed spellings
     /// parses.
     fn inv_core_3(s: &str, res: &CoreResult<MassUnit>) -> bool {
         let norm = s.trim().to_ascii_lowercase();
-        let bare = matches!(norm.as_str(), "ton" | "tons" | "tn");
+        let bare = matches!(norm.as_str(), "ton" | "tons" | "tn" | "kt");
         match res {
             Ok(_) => !bare && ACCEPTED_UNITS.contains(&norm.as_str()),
             Err(_) => bare == (code_of(res) == Some(RefCode::Ref100)),

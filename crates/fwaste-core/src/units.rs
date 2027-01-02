@@ -116,8 +116,8 @@ impl MassUnit {
         }
     }
 
-    /// Parse a unit as a source writes it. A bare "ton" is refused (INV-CORE-3, FWASTE-REF-100): it is 10.2% apart
-    /// between its two meanings.
+    /// Parse a source unit. Neither "ton" nor "kt" identifies st versus t
+    /// (INV-CORE-3, KA-WST-04). Never infer the basis from the magnitude.
     pub fn parse(s: &str) -> CoreResult<MassUnit> {
         match s.trim().to_ascii_lowercase().as_str() {
             "lb" | "lbs" | "pound" | "pounds" => Ok(MassUnit::Lb),
@@ -125,6 +125,13 @@ impl MassUnit {
             "st" | "short ton" | "short tons" | "short_ton" | "short_tons" => Ok(MassUnit::St),
             "t" | "tonne" | "tonnes" | "metric ton" | "metric tons" | "metric_ton"
             | "metric_tons" => Ok(MassUnit::T),
+            "kt" => Err(Refusal::new(
+                RefCode::Ref100,
+                format!(
+                    "mass unit {s:?} leaves the ton basis ambiguous. Confirm it and expand thousands, e.g. 500 kt means either 500000 st or 500000 t"
+                ),
+            )
+            .into()),
             "ton" | "tons" | "tn" => Err(Refusal::new(
                 RefCode::Ref100,
                 format!("mass unit {s:?} is a bare ton: short ton (st) or metric tonne (t)?"),
