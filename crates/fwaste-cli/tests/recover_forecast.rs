@@ -411,9 +411,11 @@ fn verify(
             Value::Null,
         ),
         ("same-added-table", "/step", json!("duplicate")),
+        ("same-added-table", "/step", json!("same-table")),
     ] {
         visit.alter(name, field, replacement);
     }
+    assert_eq!(visit.replay(), Ok(count));
     if env::var_os("FWASTE_E2E_RUN_ID").is_some() {
         visit.relay(if registry {
             "BD016-OUTPUT"
