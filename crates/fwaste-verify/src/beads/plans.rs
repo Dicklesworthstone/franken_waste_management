@@ -241,6 +241,31 @@ mod tests {
     }
 
     #[test]
+    fn a_forecast_recovery_requires_both_runtime_gates_and_a_separate_registry_run() {
+        let spec = REVIEWED.iter().find(|s| s.task == "BD-202").unwrap();
+        assert_eq!(
+            requirements_for("BD-017"),
+            ["GATE-SUB-ADMIT-01", "GATE-SUB-STABLE-01"]
+        );
+        assert_eq!(requirements_for("BD-016"), ["e2e:bd-016"]);
+        let mut all = vec![(spec.task.to_owned(), spec.command.to_owned())];
+        for &(task, check) in spec.prerequisites {
+            assert!(requirements_for(task).iter().any(|k| k == check));
+            all.push((task.to_owned(), check.to_owned()));
+        }
+        assert!(supported(all.clone(), REVIEWED).contains(&all[0]));
+        for omitted in 1..all.len() {
+            let mut missing = all.clone();
+            missing.remove(omitted);
+            assert!(
+                !supported(missing, REVIEWED).contains(&all[0]),
+                "accepted without {:?}",
+                all[omitted]
+            );
+        }
+    }
+
+    #[test]
     fn the_installation_needs_both_refusal_gates_and_all_known_answers() {
         assert_eq!(requirements_for("BD-014"), ["GATE-CORE-02", "GATE-CORE-03"]);
         assert_eq!(requirements_for("BD-084a"), ["GATE-DECIDE-01 (M0 arm)"]);

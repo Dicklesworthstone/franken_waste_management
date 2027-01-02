@@ -8,6 +8,7 @@ use fwaste_wire::canonical::from_strict_json;
 use serde_json::{Value, json};
 
 pub(super) mod atlas;
+pub(super) mod forecast;
 pub(super) mod install;
 pub(super) mod paid_stop;
 pub(super) mod quotes;
@@ -29,6 +30,47 @@ const CASES: &str = "tests/e2e/bd-239/insertion.py";
 const REFUSALS: &str = "registries/refusals.toml";
 
 pub(crate) static REVIEWED: &[Scenario] = &[
+    Scenario {
+        task: "BD-016",
+        command: "e2e:bd-016",
+        gate: "GATE-LEDGER-01",
+        milestone: "M0",
+        inputs: &[
+            "registries/verbs.toml",
+            REFUSALS,
+            "tests/e2e/bd-202/case.json",
+            "tests/e2e/bd-202/check.py",
+            "tests/e2e/step_log.py",
+            "tests/e2e/bd-027/cargo_wait.sh",
+            "tests/e2e/bd-202/run.sh",
+        ],
+        prerequisites: &[("BD-015", "GATE-LEDGER-01")],
+    },
+    Scenario {
+        task: "BD-202",
+        command: "e2e:bd-202",
+        gate: "GATE-LEDGER-01",
+        milestone: "M0",
+        inputs: &[
+            "registries/verbs.toml",
+            REFUSALS,
+            "tests/e2e/bd-202/case.json",
+            "tests/e2e/bd-202/check.py",
+            "tests/e2e/step_log.py",
+            "tests/e2e/bd-027/cargo_wait.sh",
+        ],
+        prerequisites: &[
+            ("BD-011", "GATE-CORE-03"),
+            ("BD-012", "GATE-CORE-01"),
+            ("BD-013", "GATE-CLAIM-01"),
+            ("BD-015", "GATE-LEDGER-01"),
+            ("BD-016", "e2e:bd-016"),
+            ("BD-017", "GATE-SUB-ADMIT-01"),
+            ("BD-017", "GATE-SUB-STABLE-01"),
+            ("BD-018", "GATE-DATA-02"),
+            ("BD-033", "GATE-AUTH-01"),
+        ],
+    },
     Scenario {
         task: "BD-027",
         command: "e2e:bd-027",
@@ -154,14 +196,18 @@ pub fn check_selection(
         return Ok(());
     };
     let script = format!("tests/e2e/{}/run.sh", spec.task.to_ascii_lowercase());
-    if gate != spec.gate
-        || milestone != spec.milestone
-        || argv != ["bash", &script]
-        || inputs != spec.inputs
-    {
+    let mut launch = vec!["bash", script.as_str()];
+    if spec.task == "BD-016" {
+        // The no-argument reader checks several different historical gates.
+        launch.push("--registered");
+    }
+    if gate != spec.gate || milestone != spec.milestone || argv != launch || inputs != spec.inputs {
         return Err(format!(
-            "{command} needs {} at {} with bash {script} and inputs {:?}",
-            spec.gate, spec.milestone, spec.inputs
+            "{command} needs {} at {} with {} and inputs {:?}",
+            spec.gate,
+            spec.milestone,
+            launch.join(" "),
+            spec.inputs
         ));
     }
     let expected = spec.steps()?;
@@ -183,6 +229,7 @@ pub fn check_selection(
 impl Scenario {
     pub fn steps(&self) -> Result<Vec<ExpectedStep>, String> {
         let rows = match self.task {
+            "BD-016" | "BD-202" => forecast::steps(self.task)?,
             "BD-240" => site::steps(),
             "BD-241" => atlas::steps(),
             "BD-239" => paid_stop(),

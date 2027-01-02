@@ -1,85 +1,12 @@
 //! Exercise the installed binary and hand the original responses to the same
 //! verifier used before a registered PASS. Only the full run adds BD-027.
-use fwaste_verify::e2e::{ExpectedStep, check_registered, expectations, scenarios};
+#[path = "support/capture.rs"]
+mod capture;
+use capture::Visit;
+use fwaste_verify::e2e::{ExpectedStep, expectations, scenarios};
 use fwaste_wire::canonical::from_strict_json;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
-use std::{collections::BTreeMap, env, fmt::Write, path::Path, process::Command};
-
-struct Visit {
-    run: String,
-    lines: Vec<String>,
-    steps: Vec<ExpectedStep>,
-    outputs: BTreeMap<String, String>,
-}
-
-impl Visit {
-    fn replay(&self) -> Result<usize, String> {
-        let captures: BTreeMap<_, _> = self
-            .lines
-            .iter()
-            .map(|line| {
-                let row: Value = serde_json::from_str(line).unwrap();
-                let name = row["step"].as_str().unwrap().to_owned();
-                let body = format!("{line}\n{}", self.outputs[&name]);
-                (name, body.into_bytes())
-            })
-            .collect();
-        check_registered(
-            &self.lines.join("\n"),
-            &self.run,
-            "GATE-SCOPE-02",
-            &self.steps,
-            |name| captures.get(name).cloned().ok_or("missing reply".into()),
-        )
-    }
-
-    fn alter(&mut self, name: &str, field: &str, value: Value) {
-        let i = self
-            .lines
-            .iter()
-            .position(|line| serde_json::from_str::<Value>(line).unwrap()["step"] == name)
-            .unwrap();
-        let mut step: Value = serde_json::from_str(&self.lines[i]).unwrap();
-        let body = &self.outputs[name];
-        let mut env: Value = serde_json::from_str(body).unwrap();
-        let old = if let Some(path) = field.strip_prefix("response") {
-            let slot = env.pointer_mut(path).unwrap();
-            assert_ne!(*slot, value);
-            *slot = value;
-            let updated = format!("{env}\n");
-            step["envelope_digest"] =
-                json!(format!("sha256:{:x}", Sha256::digest(updated.as_bytes())));
-            self.outputs.insert(name.to_owned(), updated)
-        } else {
-            let slot = step.pointer_mut(field).unwrap();
-            assert_ne!(*slot, value);
-            *slot = value;
-            None
-        };
-        let original = std::mem::replace(&mut self.lines[i], step.to_string());
-        assert!(self.replay().is_err(), "accepted {name} {field}");
-        self.lines[i] = original;
-        if let Some(body) = old {
-            self.outputs.insert(name.to_owned(), body);
-        }
-    }
-
-    fn relay(&self) {
-        // Cargo prints a test name on the first line. Keep it out of the packet.
-        let mut relay = String::new();
-        for line in &self.lines {
-            let row: Value = serde_json::from_str(line).unwrap();
-            let name = row["step"].as_str().unwrap();
-            write!(relay, "BD203-OUTPUT {name} ").unwrap();
-            for byte in self.outputs[name].bytes() {
-                write!(relay, "{byte:02x}").unwrap();
-            }
-            relay.push('\n');
-        }
-        println!("\n{relay}{}", self.lines.join("\n"));
-    }
-}
+use std::{env, path::Path, process::Command};
 
 #[test]
 fn an_empty_installation_recovers_the_quoted_offer_and_rejects_changed_provenance() {
@@ -128,6 +55,7 @@ fn an_empty_installation_recovers_the_quoted_offer_and_rejects_changed_provenanc
     steps.truncate(31);
     assert!(select(&inputs, &steps).is_err(), "missing ledger");
     let mut visit = Visit {
+        gate: "GATE-SCOPE-02",
         run,
         steps,
         lines: serde_json::from_value(packet["lines"].clone()).unwrap(),
@@ -193,6 +121,6 @@ fn an_empty_installation_recovers_the_quoted_offer_and_rejects_changed_provenanc
     }
     assert_eq!(visit.replay(), Ok(31));
     if env::var_os("FWASTE_E2E_CARD_STEP").is_some() {
-        visit.relay();
+        visit.relay("BD203-OUTPUT");
     }
 }

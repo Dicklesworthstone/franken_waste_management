@@ -1,0 +1,119 @@
+{
+  "record": {
+    "baseline": "ref",
+    "cut": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "dist": {
+      "kind": "quantiles",
+      "points": [
+        {
+          "level": "0.5",
+          "value": "9007199254740993.01"
+        }
+      ]
+    },
+    "estimand": "tonnage.monthly",
+    "horizon_end": "2098-03-01",
+    "horizon_start": "2098-02-01",
+    "model": "model",
+    "publication_by": "2098-03-15",
+    "purpose": "prospective",
+    "resolution_source": "scale",
+    "rule": {
+      "kind": "crps"
+    },
+    "subject": "north",
+    "target_vintage": {
+      "kind": "first_release"
+    }
+  },
+  "grant": {
+    "id": "mandate.forecast",
+    "principal": "forecast",
+    "desk": "disposal",
+    "world": "sim",
+    "allowed_verbs": [
+      "forecast.register",
+      "forecast.score",
+      "forecast.show",
+      "forecast.leaderboard",
+      "forecast.monitor",
+      "effect.status",
+      "receipt.export"
+    ],
+    "exposure_limits": [],
+    "expires_at_secs": 4070908800,
+    "granted_by": "example",
+    "policy_id": "policy.example",
+    "policy_quarantined": false
+  },
+  "monitor": {
+    "model": "model",
+    "baseline": "ref",
+    "vintage": {
+      "kind": "first_release"
+    },
+    "min_pairs": 1,
+    "threshold": "0"
+  },
+  "claim": {
+    "id": "claim.month",
+    "world": "sim",
+    "subject": "north",
+    "measurand": {
+      "id": "tonnage.monthly",
+      "family": {
+        "family": "world",
+        "operator": "op.scale"
+      }
+    },
+    "support": "month.2098-02",
+    "valid_from": "2098-02-01",
+    "valid_to": "2098-03-01",
+    "as_of": "2098-01-31T00:00:00Z",
+    "cut": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "value": {
+      "kind": "point",
+      "value": {
+        "amount": "9007199254740993.01",
+        "quantum": "0.01",
+        "unit": "st",
+        "basis": "as_received"
+      }
+    },
+    "evidence": {
+      "class": "modelled_calibrated",
+      "model": "model",
+      "calibration": "cal.trial"
+    },
+    "knowledge": {
+      "availability": {
+        "state": "observed"
+      },
+      "freshness": {
+        "state": "current"
+      },
+      "consistency": {
+        "state": "consistent"
+      },
+      "visibility": {
+        "state": "visible"
+      },
+      "estimation": "known"
+    },
+    "lineage": [
+      {
+        "event": "obs.trial",
+        "citations": [
+          "src.example"
+        ],
+        "shared_errors": []
+      }
+    ],
+    "ancestry": [],
+    "verification": null,
+    "basis": {
+      "mass": "as_received"
+    },
+    "supersedes": null
+  }
+}

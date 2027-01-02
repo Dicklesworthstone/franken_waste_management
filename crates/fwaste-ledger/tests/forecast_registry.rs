@@ -1060,6 +1060,32 @@ fn a_retry_cannot_restore_collected_data_or_conceal_changed_bytes() {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig { cases: 32, ..ProptestConfig::default() })]
+
+    // Float conversion would lose both adjacent hundredths here.
+    #[test]
+    fn a_new_hundredth_cannot_reuse_an_occurrence(
+        whole in 9_007_199_254_740_993_i64..9_007_199_254_840_993_i64,
+        fraction in 0_u8..99,
+    ) {
+        let (mut w, dir) = open("changed-quantity");
+        let offered = |part: u8| ForecastRecord {
+            dist: Distribution::Quantiles {
+                points: vec![QuantilePoint {level: dec("0.5"), value: dec(&format!("{whole}.{part:02}"))}],
+            },
+            ..february()
+        };
+        let rec = offered(fraction);
+        let saved = register(&mut w, occ(1), World::Sim, &rec, at(0)).unwrap();
+        let denied = refusal(registration_retry(&dir, occ(1), World::Sim, &offered(fraction+1)));
+        prop_assert_eq!(denied.code, RefCode::Ref532);
+        prop_assert!(!denied.cause.contains(&saved.forecast.payload.0.to_string()));
+        prop_assert_eq!(registration_retry(&dir, occ(1), World::Sim, &rec).unwrap(), Some(saved));
+        prop_assert_eq!(journal::records(&dir).unwrap().len(), 1);
+    }
+}
+
+proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     /// A prospective registration made on day D is refused with REF-206 exactly when its horizon starts on or before

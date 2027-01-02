@@ -207,7 +207,7 @@ pub struct Mandate {
     pub principal: String,
     pub allowed_verbs: Vec<String>,
     pub exposure_limits: Vec<ExposureLimit>,
-    /// Unix epoch seconds after which this mandate is expired.
+    /// First Unix second at which this mandate can no longer authorize a request.
     pub expires_at_secs: i64,
     pub granted_by: String,
     pub policy_id: String,
@@ -402,11 +402,13 @@ pub fn authorize(req: &AuthzRequest<'_>) -> AuthzResult<AuthzDecision> {
         ));
     }
     if req.now_secs >= mandate.expires_at_secs {
+        // Even a backdated read is checked at invocation. Disclose only
+        // the grant's own deadline, never the wall clock of a status probe.
         return Err(AuthzRefusal::new(
             codes::REF_MANDATE_EXCEEDED,
             format!(
-                "mandate {:?} expired at {} (now={})",
-                mandate.id, mandate.expires_at_secs, req.now_secs
+                "mandate {:?} expired at {}",
+                mandate.id, mandate.expires_at_secs
             ),
         ));
     }

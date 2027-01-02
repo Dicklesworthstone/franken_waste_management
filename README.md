@@ -191,9 +191,9 @@ gaps and how to build and verify the current edition.
 >   tools and their prerequisites from §57, adds the day-one capture and checks these 11 tasks against
 >   the offline verifier's list. See `result.bootstrap_tasks` for their IDs. The checker pairs
 >   all 46 integration rows in §57.21 with their scenario sections and required commands.
->   `result.scenario_commands` lists the assignments. BD-203 and BD-238 through BD-241 have compiled
+>   `result.scenario_commands` lists the assignments. BD-202, BD-203 and BD-238 through BD-241 have compiled
 >   step inventories. Run `fwaste-verify plan check | jq '.result.scenarios_without_steps'`
->   to see which scenarios still need one (currently 41). `fwaste-gaterun`
+>   to see which scenarios still need one (currently 40). `fwaste-gaterun`
 >   registers commands for every register milestone (M1.5, Week 1 and standing included), and a gate's own
 >   command only with a class, rung and milestone the register holds.
 > - **BD-022** (the bead-closure audit, GATE-VERIFY-02) is in progress.
@@ -1242,6 +1242,32 @@ Bare triage with `FWASTE_TRIAGE_LEDGER` and `--as-of` uses the same target and
 counts outstanding forecasts past their publication day. At the ledger head
 `deadline_passed` is null because a simulation can hold future releases.
 A local sequence witness alone cannot support a public prospective claim.
+
+To run the synthetic comparison and lost-reply exercises from the repository root, use
+
+```bash
+bash tests/e2e/bd-016/run.sh --registration
+bash tests/e2e/bd-016/run.sh --registered
+bash tests/e2e/bd-202/run.sh --registration
+bash tests/e2e/bd-202/run.sh
+```
+
+The 19-step registry check compares a forecast of 110 and a baseline of 100
+against an observation of 100. The excess loss is 10. A second eligible baseline
+of 130 makes the pairing ambiguous even before its score arrives. Using a
+different observation for the baseline also withholds the comparison. Reversing
+the order of registration must leave these conclusions unchanged.
+
+The 32-step recovery check closes the output pipe before the CLI can deliver
+its receipt. After restarting the writer it races two retries with a status read,
+then checks the single durable effect. An expired mandate gets the same refusal
+for an existing and a missing occurrence, even with an earlier query date.
+A later correction changes the available scores. The original dated response and
+the earlier claim’s evidence must remain reproducible.
+
+For the closure audit keep both GATE-LEDGER-01 scenarios, `e2e:bd-016` and
+`e2e:bd-202`, and each prerequisite’s own evidence. A local run exercises the
+commands and offline checks. Only an authorized runner can sign the record.
 
 ### Check a forecast-backed claim after a breach
 
