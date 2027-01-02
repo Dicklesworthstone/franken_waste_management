@@ -263,9 +263,12 @@ def open_release(raw, expected, doc, receipt_pin, registered_by, as_of):
     return release, ranks
 
 
-def join(predictions, receipt, read_labels, *, receipt_pin, registered_by, labels_pin, as_of):
+def join(predictions, receipt, read_labels, *, receipt_pin, registered_by, labels_pin, as_of, scope=None):
     """Open the separately retained release only after validating the trusted receipt."""
     doc, request = freeze(predictions)
+    if scope is not None and request["scope"] != scope:
+        raise Refusal(250, 7, "Prediction file does not match the requested evidence class.",
+                      "Use the witnessed predictions for the selected review class.")
     try:
         authority = authorize(request, receipt, receipt_pin, registered_by, as_of)
         release, ranks = open_release(read_labels(), labels_pin, doc, receipt_pin, registered_by, as_of)

@@ -149,6 +149,37 @@ def review(doc, request, binding, mirror_reply, *, policy_markets=None):
                 execution_authorized=False, **evidence, **audit)
 
 
+def compare(first, second, markets, reordered, review_pin):
+    """Challenge a checked review by changing only the order of the submitted markets."""
+    check(first["format"] == second["format"] == "fwaste.f3_policy_review.v1",
+          "Both replays must use the registered policy comparison.", REPLAY)
+    # Both files already matched the same joined roster row for row.
+    # A different indentation alone is not a permutation challenge.
+    ids = [row["market_id"] for row in wire.parse(markets)]
+    other = [row["market_id"] for row in wire.parse(reordered)]
+    check(ids != other and sorted(ids) == sorted(other),
+          "Expected a different ordering of the same market IDs.",
+          "Permute complete rows of the joined roster and rerun the installed mirror.")
+    files = ("markets_sha256", "mirror_sha256")
+    for key in files:
+        check(first[key] != second[key], "Expected distinct input and report digests.", REPLAY)
+
+    def normalized(record):
+        return canonical({k: v for k, v in record.items() if k not in files})
+
+    check(normalized(first) == normalized(second),
+          "The cap decision or its supporting evidence changed under permutation.", REPLAY)
+    gate = first["report"]["gate_outcome"]
+    binding = first["binding"]
+    return dict(format="fwaste.f3_permutation.v1", scope=binding["scope"], as_of=binding["as_of"],
+                review_sha256=review_pin, receipt_sha256=binding["receipt_sha256"],
+                original={k: first[k] for k in files}, reordered={k: second[k] for k in files},
+                decision_digest=first["decision_digest"], outcome=gate["outcome"],
+                sensitivity_outcome=first["sensitivity_outcome"]["outcome"],
+                fallback_digest=gate.get("fallback", {}).get("fallback_digest"),
+                publication_authorized=False, execution_authorized=False)
+
+
 def check_copy(raw, expected):
     try:
         submitted = wire.parse(raw)

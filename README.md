@@ -3328,6 +3328,26 @@ A supported query returns the decision and fallback digests without authorizing
 publication or execution. Changing the diagnostic trigger cannot restore a
 withdrawn output.
 
+To check that the order of the rows did not decide the outcome, reverse the
+rows, run the mirror again and compare the two reviews. `compare` needs a
+different order of the same market IDs, and refuses (531) unless everything
+but the two file digests is equal. `--scope` names the evidence class you
+expect. A mismatch is refused (250) before the ranks are opened.
+
+```bash
+jq -ce reverse "$bundle/markets" > "$bundle/reordered"
+fwaste-mirror twin-f3-eval --markets "$bundle/reordered" --compare-policies > "$bundle/reordered-report"
+"${reader[@]}" compare "${evidence[@]}" --check-review "$bundle/review" \
+  --review-pin "$review_pin" --scope synthetic \
+  --reordered-markets "$bundle/reordered" --reordered-report "$bundle/reordered-report"
+```
+
+`bash tests/e2e/bd-233/run.sh --synthetic`, with `FWASTE_MIRROR` set to the
+absolute path of the installed mirror, does this on five synthetic releases
+with known answers: four separate errors, four errors on one market, one large
+tie, a severe miss and a pass. It also changes one input at a time and checks
+each refusal. `fwaste-gaterun` does not offer this exercise yet.
+
 #### Check the installed regional review
 
 This 27-step exercise uses only synthetic markets. Install the reviewed

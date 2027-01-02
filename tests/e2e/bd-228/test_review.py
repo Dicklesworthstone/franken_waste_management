@@ -152,5 +152,58 @@ class PolicyReview(unittest.TestCase):
                 self.assertIn("frozen join", str(err.exception))
 
 
+class PermutationReview(unittest.TestCase):
+    def test_scope_mismatch_precedes_labels(self):
+        with self.assertRaises(reg.Refusal) as err:
+            reg.join(encoded(data.predictions("MI")), encoded(archives.receipt("MI")),
+                     lambda: self.fail("opened the wrong class of labels"), scope="pilot",
+                     receipt_pin=archives.PINS["MI"][2], registered_by=archives.ARCHIVE_CUT,
+                     labels_pin=archives.PINS["MI"][3], as_of=archives.REVIEW_CUT)
+        self.assertEqual((err.exception.code, err.exception.status), (250, 7))
+
+    def test_normalization_drops_only_the_two_file_pins(self):
+        # Pure comparison of ordinal evidence. The integration challenge
+        # separately requires the actual responses from both mirror calls.
+        binding = admitted("NC")[2]
+        rows = binding["markets"]
+        result = reference.decision("NC")
+        effects = audit.policy_effects(rows, result["report"], result["exact"])
+        record = dict(format="fwaste.f3_policy_review.v1", binding=binding, **effects, **result)
+        record["decision_digest"] = reg.commitment("decision", record)
+
+        def files(markets):
+            return dict(record, markets_sha256=reg.digest(markets),
+                        mirror_sha256=reg.digest(b"ordinal-unit-test/" + markets))
+
+        raw, permuted = encoded(rows), encoded(rows[::-1])
+        first, second = files(raw), files(permuted)
+        pin = reg.digest(encoded(first))
+        result = audit.compare(first, second, raw, permuted, pin)
+        self.assertEqual(result["outcome"], "kill_twin_cap_triggered")
+        self.assertEqual(result["sensitivity_outcome"], "failed_cap_no_kill")
+        self.assertEqual(result["scope"], "synthetic")
+        self.assertEqual(result["fallback_digest"], first["report"]["gate_outcome"]["fallback"]["fallback_digest"])
+        self.assertIs(result["publication_authorized"], False)
+        self.assertIs(result["execution_authorized"], False)
+        for changed in (raw, raw + b" ", encoded(rows[:-1])):
+            with self.assertRaises(reg.Refusal):
+                audit.compare(first, files(changed), raw, changed, pin)
+        for field in ("markets_sha256", "mirror_sha256", "report", "supported_outputs", "draws", "sensitivity"):
+            edited = deepcopy(second)
+            if field.endswith("sha256"):
+                edited[field] = first[field]
+            elif field == "report":
+                edited["report"]["gate_outcome"]["outcome"] = "passed"
+            elif field == "supported_outputs":
+                edited["supported_outputs"]["11"].append("scarcity_ranking")
+            elif field == "draws":
+                edited["draws"].reverse()
+            else:
+                edited["sensitivity_outcome"] = first["report"]["gate_outcome"]
+            with self.assertRaises(reg.Refusal) as err:
+                audit.compare(first, edited, raw, permuted, pin)
+            self.assertEqual((err.exception.code, err.exception.status), (531, 8))
+
+
 if __name__ == "__main__":
     unittest.main()
