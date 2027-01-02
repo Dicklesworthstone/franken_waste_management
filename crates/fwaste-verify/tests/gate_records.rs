@@ -222,6 +222,46 @@ fn a_runner_signed_record_verifies_and_only_a_pass_counts() {
 }
 
 #[test]
+fn a_signed_private_subset_cannot_stand_in_for_an_unreviewed_scenario() {
+    let dir = fresh("reserved-name");
+    let mut policy = trust_json();
+    policy["commands"] = json!(["e2e:bd-205", "e2e:version-only"]);
+    let trust = Trust::parse(&serde_json::to_vec(&policy).unwrap()).unwrap();
+    for (name, result, counts) in [
+        ("e2e:bd-205", json!({"kind":"pass"}), true),
+        (
+            "e2e:bd-205",
+            json!({"kind":"fail","detail":"one check failed"}),
+            false,
+        ),
+        (
+            "e2e:bd-205",
+            json!({"kind":"pending","reason":"FWASTE-REF-536"}),
+            false,
+        ),
+        ("e2e:bd-205", json!({"kind":"pass_self_verified"}), false),
+        ("e2e:version-only", json!({"kind":"pass"}), true),
+    ] {
+        let mut record = body(result);
+        record["command"] = json!(name);
+        write_signed(&dir, &record, RUNNER_SEED, LOG_BYTES);
+        let raw = verify_record(&dir, GATE, CHECKOUT, &trust).unwrap();
+        assert_eq!(raw.counts, counts);
+        let pin = gates::candidate_digest(&raw.body, &raw.signer).unwrap();
+        for outcome in [
+            gates::verify_registered(&dir, GATE, CHECKOUT, &trust),
+            gates::verify_candidate(&dir, GATE, CHECKOUT, &trust, &pin),
+        ] {
+            if counts && name == "e2e:bd-205" {
+                refused(outcome, "No reviewed step inventory");
+            } else {
+                assert_eq!(outcome.unwrap().counts, counts);
+            }
+        }
+    }
+}
+
+#[test]
 fn candidate_matches_the_selected_parameters_and_actual_signer_for_any_outcome() {
     let start = Instant::now();
     let d = fresh("selected");

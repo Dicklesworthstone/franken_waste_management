@@ -3907,6 +3907,11 @@ approving its digest. A command named for a task, such as `e2e:bd-239` or
 their own task IDs. The count alone cannot tell you whether the last step checks custody.
 Changing a step invalidates the original approval.
 
+The integration names assigned by §57.21 are reserved. Until a particular
+step list has been reviewed, a private registration cannot run under that
+required name or earn a passing record for it. Give an exploratory command
+its own name. An earlier signed attempt can still document a failure.
+
 On a runner invocation, the harness reserves a private file for each step before starting it.
 Scripts relaying remote outputs first match the entire sequence to the original bytes,
 then create one private file per step without overwriting existing captures.

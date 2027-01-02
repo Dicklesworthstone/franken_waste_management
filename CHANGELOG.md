@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-028 · BD-008 · [Reserve required scenario names](README.md#check-a-registered-step-sequence) | Withhold execution and passing credit when a required integration command lacks a reviewed inventory. Keep failed attempts available to the history reader. |
 | Unreleased | 2027-01-01 UTC | BD-205 · [Repeat the synthetic handoff](README.md#repeat-the-installed-demonstration) | Exercise the installed pilot, quote, receipt export and gate inventory on clean and retained imports under two Linux locales. Check the original outputs offline and report the remaining approval gaps. |
 | Unreleased | 2027-01-01 UTC | BD-039 · BD-205 · [Recover missing pilot inputs](README.md#try-the-installed-cli-from-any-directory) | Distinguish absent network and survey files from failed verification on five route and market commands and two airspace reads. |
 | Unreleased | 2027-01-01 UTC | BD-023 · BD-205 · [Check private step captures](README.md#inspect-saved-steps-offline) | Expose the ordered scenario check in the installed verifier. Allow a separate log digest for envelope diagnostics and report which checks ran. |

@@ -282,7 +282,7 @@ pub fn check_selection(
     steps: &[ExpectedStep],
 ) -> Result<(), String> {
     let Some(spec) = by_command(command) else {
-        return Ok(());
+        return crate::plan::scenarios::require_inventory(command);
     };
     let script = format!("tests/e2e/{}/run.sh", spec.task.to_ascii_lowercase());
     let launch = match spec.task {

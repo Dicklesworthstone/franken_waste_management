@@ -585,7 +585,15 @@ pub fn verify_registered(
     trust: &Trust,
 ) -> Result<RecordReport, VerifyError> {
     let report = verify_record(dir, gate, checkout, trust)?;
-    let findings = register_findings(&report.body);
+    let mut findings = register_findings(&report.body);
+    // A signature from an older runner still authenticates the attempt.
+    // Never count a private subset in place of a required integration run.
+    // Keep failures and pending outcomes available to the history reader.
+    if report.counts
+        && let Err(why) = crate::plan::scenarios::require_inventory(report.field("command"))
+    {
+        findings.push(why);
+    }
     if findings.is_empty() {
         return Ok(report);
     }

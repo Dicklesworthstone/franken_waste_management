@@ -144,6 +144,33 @@ fn the_plan_passes_its_own_check() {
     }
     let unmatched = res["scenarios_without_steps"].as_array().unwrap();
     assert_eq!(unmatched.len(), 36);
+    for task in unmatched {
+        let id = commands[task.as_str().unwrap()].as_str().unwrap();
+        let why = fwaste_verify::e2e::scenarios::check_selection(
+            id,
+            "GATE-VERIFY-01",
+            "M0",
+            &[],
+            &[],
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            why.contains(id) && why.contains("No reviewed step inventory"),
+            "{why}"
+        );
+        assert_eq!(
+            fwaste_verify::e2e::scenarios::check_selection(
+                &format!("{id}-diagnostic"),
+                "GATE-VERIFY-01",
+                "M0",
+                &[],
+                &[],
+                &[]
+            ),
+            Ok(())
+        );
+    }
     assert!(!unmatched.contains(&json!("BD-038")));
     assert!(!unmatched.contains(&json!("BD-037")));
     assert!(!unmatched.contains(&json!("BD-039")));

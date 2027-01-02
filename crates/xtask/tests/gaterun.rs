@@ -1022,8 +1022,19 @@ fn a_runner_attests_only_the_complete_selected_script() {
     let mut borrowed = expected("two");
     borrowed["bead"] = json!("BD-027");
     let correct = json!([expected("one"), expected("two")]);
+    let required_refusal = json!({"bead":"BD-028","step":"two","verb":"site.show",
+            "command":"fwaste site show lmop:24 --point","exit_code":3,
+            "refusal_codes":["FWASTE-REF-230"],
+            "next_actions":[{"kind":"human","argv":[],"why":"Read the interval."}]});
     let cases = [
         ("complete", both.clone(), correct.clone()),
+        // A zero exit and the right line count can still conceal the
+        // required negative case. The repeated success is an actual step.
+        (
+            "duplicate-instead-of-refusal",
+            format!("line=$({first}) && printf '%s\\n%s\\n' \"$line\" \"$line\""),
+            json!([expected("one"), required_refusal]),
+        ),
         ("abbreviated", first.clone(), correct.clone()),
         ("reordered", format!("{second} && {first}"), correct.clone()),
         ("borrowed", both.clone(), json!([expected("one"), borrowed])),
@@ -1076,6 +1087,13 @@ fn a_runner_attests_only_the_complete_selected_script() {
         );
         let report = verify_record(&out, GATE, &commit, &trust_for(&key, &[&id])).unwrap();
         assert_eq!(report.counts, *name == "complete", "{name}");
+        if *name == "duplicate-instead-of-refusal" {
+            let detail = report.body["result"]["detail"].as_str().unwrap();
+            assert!(
+                detail.contains("step 2") && detail.contains("order"),
+                "{detail}"
+            );
+        }
         assert_eq!(
             result.e2e.unwrap().1,
             if *name == "complete" || *name == "last-error" {

@@ -460,6 +460,82 @@ fn scenario_approval_binds_the_script_gate_inputs_and_each_registered_step() {
 }
 
 #[test]
+fn a_private_registration_cannot_supply_a_missing_integration_inventory() {
+    let room = scratch("reserved");
+    let repo = room.join("repo");
+    let home = room.join("home");
+    let commit = repo_with(&repo, &HARNESS_FILES);
+    let gate = "GATE-VERIFY-01";
+    let command = |name: &str| {
+        let mut registration = entry(
+            &format!("e2e:{name}"),
+            "exit",
+            "SC",
+            "M0",
+            &[
+                "python3",
+                "-I",
+                "-B",
+                "harness.py",
+                "step",
+                "--gate",
+                gate,
+                "--bead",
+                "BD-205",
+                "--step",
+                "version",
+                "--",
+                "python3",
+                "--version",
+            ],
+        );
+        registration["gate"] = json!(gate);
+        registration["steps"] = json!([{"bead":"BD-205","step":"version","verb":null,
+            "command":"python3 --version","exit_code":0,"refusal_codes":[],"next_actions":[]}]);
+        registration["inputs"] = json!(["harness.py", "step_log.py"]);
+        registration
+    };
+    home_with(&home, vec![command("bd-205"), command("version-only")]);
+    let call = |name: &str, extra: &[&str]| {
+        let mut args = vec![
+            "e2e",
+            name,
+            "--home",
+            home.to_str().unwrap(),
+            "--repo",
+            repo.to_str().unwrap(),
+            "--commit",
+            &commit,
+        ];
+        args.extend_from_slice(extra);
+        cli_run(&args)
+    };
+    let (plan, exit) = call("bd-205", &["--plan"]);
+    assert_eq!(exit, 0, "{plan}");
+    assert_eq!(plan["result"]["steps"], 1);
+    assert_eq!(plan["result"]["executed"], false);
+    let reason = plan["result"]["scenario_mismatch"].as_str().unwrap();
+    assert!(reason.contains("e2e:bd-205") && reason.contains("No reviewed step inventory"));
+    let pin = plan["plan_digest"].as_str().unwrap();
+    for flags in [&["--candidate", pin][..], &[][..]] {
+        let (denied, exit) = call("bd-205", flags);
+        assert_eq!(exit, 7, "{denied}");
+        assert_eq!(denied["refusals"][0]["code"], "FWASTE-REF-539");
+        assert!(denied["refusals"][0].to_string().contains("e2e:bd-205"));
+        assert!(!home.join("records").exists());
+    }
+    let (allowed, exit) = call("version-only", &["--plan"]);
+    assert_eq!(exit, 0);
+    assert!(allowed["result"].get("scenario_mismatch").is_none());
+    let (run, exit) = call(
+        "version-only",
+        &["--candidate", allowed["plan_digest"].as_str().unwrap()],
+    );
+    assert_eq!(exit, 0, "{run}");
+    assert_eq!(run["result"]["counts"], true);
+}
+
+#[test]
 fn a_task_name_cannot_be_assigned_another_tasks_entire_inventory() {
     let mut entry = proposal("tests/e2e/bd-027/check_trace.py");
     let parse = |entry: &Value| {
