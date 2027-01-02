@@ -74,5 +74,83 @@ class Review(unittest.TestCase):
         audit.check_copy(encoded(answer), answer)
 
 
+class PolicyReview(unittest.TestCase):
+    def test_narrow_trigger_uses_exact_bounds_and_strict_inequalities(self):
+        markets = admitted("NC")[2]["markets"]
+        report, _, details = audit.decisions(markets)
+        original = deepcopy(report)
+        for low, high, trigger in [
+            ("2/5", "1/5", False),
+            ("39999/100000", "1/5", True),
+            ("2/5", "20001/100000", True),
+            ("40001/100000", "19999/100000", False),
+        ]:
+            with self.subTest(low=low, high=high):
+                exact = dict(details["exact"], agreement_lb95=low, wrong_robust_ub95=high)
+                effects = audit.policy_effects(markets, report, exact)
+                outcome = effects["sensitivity_outcome"]
+                if trigger:
+                    self.assertEqual(outcome, original["gate_outcome"])
+                else:
+                    self.assertEqual(outcome, dict(outcome="failed_cap_no_kill",
+                                                   reasons=original["gate_outcome"]["reasons"]))
+                self.assertEqual(effects["supported_outputs"]["11"], ["catalogue", "state_one_method_sets"])
+                self.assertEqual(report, original)
+        report["gate_outcome"]["outcome"] = "failed_cap_no_kill"
+        with self.assertRaises(reg.Refusal):
+            audit.policy_effects(markets, report, details["exact"])
+
+    def test_registered_policy_controls_each_market_after_a_narrow_miss(self):
+        for state in ("NC", "MI"):
+            binding = admitted(state)[2]
+            report, _, details = audit.decisions(binding["markets"])
+            effects = audit.policy_effects(binding["markets"], report, details["exact"])
+            narrow = "passed" if state == "MI" else "failed_cap_no_kill"
+            self.assertEqual(effects["sensitivity_outcome"]["outcome"], narrow)
+            self.assertEqual(len(effects["supported_outputs"]), 20)
+            record = dict(format="fwaste.f3_policy_review.v1", report=report, binding=binding,
+                          decision_digest=data.token("unit-decision"), **effects)
+            pin = data.token("unit-review")
+            for i in range(1, 21):
+                market = f"{i:02}"
+                for output in audit.OUTPUTS:
+                    code = None
+                    if state == "NC" and output == "ghgrp_c_minus_w_scarcity_ranking":
+                        code = 901
+                    if state == "NC" and 11 <= i <= 14 and output == "scarcity_ranking":
+                        code = 907
+                    with self.subTest(state=state, market=market, output=output):
+                        if code:
+                            with self.assertRaises(reg.Refusal) as err:
+                                audit.query(record, market, output, pin)
+                            self.assertEqual((err.exception.code, err.exception.status), (code, 3))
+                            self.assertTrue(err.exception.remedy)
+                            continue
+                        answer = audit.query(record, market, output, pin)
+                        self.assertEqual((answer["market_id"], answer["output"]), (market, output))
+                        self.assertIs(answer["supported"], True)
+                        self.assertIs(answer["publication_authorized"], False)
+                        self.assertIs(answer["execution_authorized"], False)
+                        self.assertEqual(answer["review_sha256"], pin)
+                        self.assertEqual(answer["outcome"], report["gate_outcome"]["outcome"])
+                        self.assertEqual(answer["fallback_digest"] is None, state == "MI")
+            for market, output in [("1", "catalogue"), ("11 ", "scarcity_ranking"), ("03", "bogus")]:
+                with self.assertRaises(reg.Refusal) as err:
+                    audit.query(record, market, output, pin)
+                self.assertEqual((err.exception.code, err.exception.status), (531, 8))
+
+    def test_invalid_policy_evidence_cannot_use_pair_only_reader(self):
+        doc, request, binding = admitted("NC")
+        rows = binding["markets"]
+        altered = deepcopy(rows)
+        altered[10]["is_publishing_state"] = True
+        for submitted in (rows[:-1], altered, rows + [rows[0]], rows[::-1], [None] * 20):
+            with self.assertRaises(reg.Refusal) as err:
+                audit.review(doc, request, binding, b"{}", policy_markets=encoded(submitted))
+            self.assertEqual((err.exception.code, err.exception.status), (531, 8))
+            if submitted == altered:
+                self.assertIn("frozen join", str(err.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

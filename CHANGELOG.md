@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-233 · [Reopen a market decision](README.md#check-a-market-after-a-cap-miss) | Verify the actual mirror input and both cap outcomes against a witnessed roster and a dated state release. Recompute the 200 draws and output restrictions before checking an archived review by its external digest. Return a typed refusal for a withdrawn ranking. |
 | Unreleased | 2027-01-01 UTC | BD-047 · BD-233 · [Compare F3 triggers](README.md#compare-the-two-cap-policies) | Evaluate the same markets under the registered trigger and the narrower sensitivity. Require identical evidence apart from the outcome. Look up each market in the checked fallback before returning supported outputs. |
 | Unreleased | 2027-01-01 UTC | BD-231 · BD-232 · [Check the Texas choices](README.md#replay-the-texas-review) | Run the comparison and independent checker on the tracked join. Bind the source, the 19 replies and the prerequisite records. Reject missing reviews, skipped triples, a forged cover, stale stress choices and timeouts. |
 | Unreleased | 2027-01-01 UTC | BD-140a · [Review an isolated state release](README.md#run-the-isolated-state-check) | Select an approved Michigan transcription, rights and observation in the runner home. Check the table, reversed order, changed projection, early and stale cuts, and recovery through the installed mirror. Bind the observation before signing and on offline replay. Keep facility rows out of the record. |

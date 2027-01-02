@@ -3271,6 +3271,45 @@ thresholds retains the catalogue and state evidence. Rankings remain
 available only for publishing states. A successful protocol check alone
 provides no publication authority.
 
+#### Check a market after a cap miss
+
+Use a new private directory outside the checkout. Save the exact input sent to
+the mirror alongside the reply. The reviewer checks the submitted rows against
+the sealed join, replays all 200 draws and checks the two policy outcomes.
+Use the same external pins and cuts as in the join.
+
+```bash
+set -euo pipefail
+umask 077
+bundle=$(mktemp -d "${TMPDIR:-/tmp}/capacity.XXXXXXXX")
+reader=(python3 -I -B tools/decision_checks/f3_review.py)
+inputs=("$predictions" --receipt "$receipt" --receipt-pin "$receipt_pin"
+  --registered-by "$registered_by" --labels "$labels" --labels-pin "$labels_pin"
+  --as-of "$review_cut")
+"${reader[@]}" join "${inputs[@]}" | jq -ce '.result.result.markets' > "$bundle/markets"
+fwaste-mirror twin-f3-eval --markets "$bundle/markets" --compare-policies > "$bundle/report"
+evidence=("${inputs[@]}" --policy-markets "$bundle/markets" --report "$bundle/report")
+"${reader[@]}" review "${evidence[@]}" > "$bundle/review"
+```
+
+Archive all three files with the source records. Retain the review's SHA-256
+digest separately. To reopen it offline, supply that trusted `sha256:` value as
+`review_pin` and use the exact case-sensitive ID. This example queries the
+catalogue at market `11`.
+
+```bash
+"${reader[@]}" query "${evidence[@]}" --check-review "$bundle/review" \
+  --review-pin "$review_pin" --market 11 --output catalogue
+```
+
+A verified scientific miss is a valid review. The registered fallback keeps
+`catalogue` and `state_one_method_sets`. It refuses `scarcity_ranking` in
+non-publishing states (907) and `ghgrp_c_minus_w_scarcity_ranking` everywhere
+(901). Either restriction exits 3. A stale digest or changed decision exits 8.
+A supported query returns the decision and fallback digests without authorizing
+publication or execution. Changing the diagnostic trigger cannot restore a
+withdrawn output.
+
 #### Check the installed regional review
 
 This 27-step exercise uses only synthetic markets. Install the reviewed

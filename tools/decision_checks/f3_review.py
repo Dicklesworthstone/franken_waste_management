@@ -32,7 +32,18 @@ def run(args):
     )
     if args.operation == "join":
         return binding, args.as_of
-    return f3_audit.review(doc, request, binding, read(args.report)), args.as_of
+    markets = read(args.policy_markets) if args.policy_markets else None
+    checked = f3_audit.review(doc, request, binding, read(args.report), policy_markets=markets)
+    if args.check_review:
+        saved = read(args.check_review)
+        if args.operation == "query":
+            registration.require_pin(saved, args.review_pin, "Archived review")
+        expected = diagnostic.envelope(dict(case="f3-review", diagnostic_only=True,
+                                            claim_withheld=True, result=checked), as_of=args.as_of)
+        f3_audit.check_copy(saved, expected)
+    if args.operation == "query":
+        checked = f3_audit.query(checked, args.market, args.output, args.review_pin)
+    return checked, args.as_of
 
 
 def main():
@@ -42,7 +53,8 @@ def main():
     freeze.add_argument("predictions", type=Path)
     join = verbs.add_parser("join", help="verify the dated archive before opening ranks", allow_abbrev=False)
     review = verbs.add_parser("review", help="replay the complete regional decision", allow_abbrev=False)
-    for command in (join, review):
+    query = verbs.add_parser("query", help="verify output support for an exact market ID", allow_abbrev=False)
+    for command in (join, review, query):
         command.add_argument("predictions", type=Path)
         command.add_argument("--receipt", type=Path, help="original witnessed registration")
         command.add_argument("--receipt-pin", help="trusted sha256: digest from the earlier archive")
@@ -50,8 +62,15 @@ def main():
         command.add_argument("--labels", type=Path, required=True, help="separate dated state rank file")
         command.add_argument("--labels-pin", help="trusted sha256: digest of the state rank file")
         command.add_argument("--as-of", required=True, help="review cut in UTC")
-    review.add_argument("--report", required=True, type=Path, help="mirror reply from --compare-pairs")
-    review.add_argument("--check-review", type=Path, help="check an archived review against the original inputs")
+    for command in (review, query):
+        command.add_argument("--report", required=True, type=Path, help="original mirror comparison")
+        command.add_argument("--policy-markets", required=command is query, type=Path,
+                             help="actual --markets file for --compare-policies, omit for --compare-pairs")
+        command.add_argument("--check-review", required=command is query, type=Path,
+                             help="verify the entire archived review with the original inputs")
+    query.add_argument("--review-pin", required=True, help="independently retained sha256: digest of the review")
+    query.add_argument("--market", required=True, help="exact, case-sensitive market ID")
+    query.add_argument("--output", required=True, choices=f3_audit.OUTPUTS)
     args = parser.parse_args()
     if sum(value == Path("-") for value in vars(args).values()) > 1:
         parser.error("at most one file may be supplied on stdin")
@@ -64,8 +83,6 @@ def main():
         reply = diagnostic.envelope(dict(event, result=result), as_of=as_of)
         encoded = registration.canonical(reply) + b"\n"
         registration.check(len(encoded) <= wire.LIMIT, "Review exceeds the 2 MiB replay limit.", registration.REPLAY)
-        if args.operation == "review" and args.check_review:
-            f3_audit.check_copy(read(args.check_review), reply)
     except Refusal as exc:
         action = dict(kind="human", argv=[], why=exc.remedy)
         return diagnostic.wire_reply(event, exc.status, f"FWASTE-REF-{exc.code}", str(exc), action, as_of=as_of)
