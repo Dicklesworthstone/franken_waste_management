@@ -102,7 +102,7 @@ pub static VERBS: &[VerbDef] = &[
     VerbDef { id: "forecast.register", words: &["forecast", "register"], milestone: "M0", section: "11.3", args: &[], flags: &["--run <dir>", "--record <file>", "--occurrence <hex>"], required: &[] },
     VerbDef { id: "forecast.score", words: &["forecast", "score"], milestone: "M0", section: "11.3", args: &[], flags: &["--run <dir>", "--resolution <file>", "--occurrence <hex>"], required: &[] },
     VerbDef { id: "forecast.show", words: &["forecast", "show"], milestone: "M0", section: "11.3", args: &["run"], flags: &["--forecast <key>", "--as-known-at <t>"], required: &[] },
-    VerbDef { id: "gate.status", words: &["gate", "status"], milestone: "M0", section: "50.4", args: &[], flags: &["--milestone <m>", "--records <dir>", "--trust <file>"], required: &[] },
+    VerbDef { id: "gate.status", words: &["gate", "status"], milestone: "M0", section: "50.4", args: &[], flags: &["--milestone <m>", "--records <dir>", "--trust <file>", "--selected <jsonl>"], required: &[] },
     VerbDef { id: "geo.snapshot.list", words: &["geo", "snapshot", "list"], milestone: "M0", section: "10.5", args: &[], flags: &["--network <file>", "--pin <digest>"], required: &["--network", "--pin"] },
     VerbDef { id: "geo.snapshot.show", words: &["geo", "snapshot", "show"], milestone: "M0", section: "10.5", args: &["id"], flags: &["--network <file>", "--pin <digest>"], required: &["--network", "--pin"] },
     VerbDef { id: "geo.time", words: &["geo", "time"], milestone: "M0", section: "10.5", args: &[], flags: &["--network <file>", "--pin <digest>", "--from <cell>", "--to <node>"], required: &["--network", "--pin", "--from", "--to"] },

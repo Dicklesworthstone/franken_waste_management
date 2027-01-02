@@ -3575,6 +3575,25 @@ failure verifies and earns no credit. Without `--candidate` the verifier checks 
 checkout, registration in the trust file, signature and log without that extra comparison.
 Individual KA, e2e and monitor runs accept the same options. A KA matrix has multiple runs.
 
+### Check a milestone against your selection
+
+Keep the successful JSON replies from `fwaste-verify record --candidate` separately
+from the record directory. For every whole gate due at the milestone, including early
+exits, put exactly one reply on one line in `chosen.jsonl`. Keep the full record history,
+including failures, in `$records`. Run either reader with the same selection.
+
+```bash
+fwaste-verify gates --milestone M0 --records "$records" --trust "$trust_file" --selected chosen.jsonl
+fwaste gate status --milestone M0 --records "$records" --trust "$trust_file" --selected chosen.jsonl
+```
+
+The replies select runs. The verifier checks each record against the public policy
+and reconstructs the reply from the authenticated result. Even a repeat on the same
+build has its own record ID. Inspect `result.selection` and `result.closable`. Exit 8
+with `FWASTE-REF-536` keeps the diagnostic report when a selected pass is missing,
+stale, outside the milestone or incompatible with the other passes. A damaged history
+also prevents acceptance. The directory cannot reveal an omitted failure.
+
 ### Replay the day-one capture offline
 
 Keep the original `data/week1/week1-20261201` under the source repository passed to

@@ -1128,10 +1128,10 @@ fn forecast_result(
 
 /// `fwaste gate status [--milestone <m>] [--records <dir> --trust <file>]` (plan §50.4): the read-only view of the
 /// gate register and of the records that count for it ([`fwaste_verify::gates::gates_view`], BD-008). Without
-/// records it lists the register, or one milestone's rows; with them, every record is checked offline against the
-/// trust file and the register, and a milestone is `closable` when each of its exit rows has a record that counts.
+/// records it lists the register or one milestone's rows. With `--selected`, verify the exact approved replies
+/// against all supplied runs, including later failures.
 fn gate_status(call: &Call, as_of: &str) -> Envelope {
-    use fwaste_verify::gates::{Trust, gates_view};
+    use fwaste_verify::gates::{Trust, gates_envelope};
     let id = call.verb.id;
     let register = || {
         vec![NextAction::cmd(
@@ -1160,11 +1160,14 @@ fn gate_status(call: &Call, as_of: &str) -> Envelope {
             );
         }
     };
-    match gates_view(
+    match gates_envelope(
+        id,
+        as_of,
         call.flag("--milestone"),
         trust.as_ref().map(|(d, t)| (*d, t)),
+        call.flag("--selected").map(Path::new),
     ) {
-        Ok(v) => envelope(id, as_of, ExitCode::Ok, Some(v)),
+        Ok(env) => env,
         Err(VerifyError::Refused(r)) => r.envelope(id, as_of),
         Err(VerifyError::Usage(why)) => usage(id, as_of, why, register()),
     }

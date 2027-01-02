@@ -573,7 +573,7 @@ id = "gate.status"
 words = ["gate", "status"]
 milestone = "M0"
 section = "50.4"
-flags = ["--milestone <m>", "--records <dir>", "--trust <file>"]
+flags = ["--milestone <m>", "--records <dir>", "--trust <file>", "--selected <jsonl>"]
 
 [[verb]]
 id = "geo.snapshot.list"

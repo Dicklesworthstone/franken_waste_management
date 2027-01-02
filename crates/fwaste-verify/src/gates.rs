@@ -603,7 +603,8 @@ pub const GATES_VERB: &str = "verify.gates";
 
 mod candidate;
 mod scenario;
+mod selection;
 pub use candidate::{candidate_digest, verify_candidate};
 pub(crate) mod history;
 mod status;
-pub use status::gates_view;
+pub use status::{gates_envelope, gates_view};

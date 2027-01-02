@@ -894,7 +894,7 @@ pub const USAGE: &str = "usage: fwaste-verify bundle <path> [--as-of <t>] | fwas
                          [--as-of <t>] | fwaste-verify record <dir> --gate <id> --checkout <commit> --trust <file> \
                          [--candidate <digest>] [--as-of <t>] | fwaste-verify beads audit <issues.jsonl> [--root <dir>] \
                          [--records <dir> --trust <file> [--plans <file>]] [--as-of <t>] | fwaste-verify gates [--milestone <m>] \
-                         [--records <dir> --trust <file>] [--as-of <t>] | fwaste-verify plan check \
+                         [--records <dir> --trust <file> [--selected <jsonl>]] [--as-of <t>] | fwaste-verify plan check \
                          [--plan <file>] [--as-of <t>] | fwaste-verify envelope <file> [--as-of <t>] \
                          | fwaste-verify wording <file> [--as-of <t>]";
 
@@ -1067,7 +1067,7 @@ fn beads_audit(path: &str, flags: &BTreeMap<&str, &str>, as_of: &str) -> (Envelo
     envelope_with(beads::VERB, outcome.as_ref().cloned(), as_of)
 }
 
-/// `fwaste-verify gates [--milestone <m>] [--records <dir> --trust <file>] [--as-of <t>]` ([`gates::gates_view`]).
+/// Add `--selected` to check the saved candidate replies against the complete history.
 fn gates_cli(args: &[String]) -> (Envelope, i32) {
     let verb = gates::GATES_VERB;
     let usage = |why: String| envelope_with(verb, Err(&VerifyError::Usage(why)), &utc_now());
@@ -1076,7 +1076,15 @@ fn gates_cli(args: &[String]) -> (Envelope, i32) {
         let [flag, value] = pair else {
             return usage(format!("{} takes a value; {USAGE}", pair[0]));
         };
-        if !["--milestone", "--records", "--trust", "--as-of"].contains(&flag.as_str()) {
+        if ![
+            "--milestone",
+            "--records",
+            "--trust",
+            "--selected",
+            "--as-of",
+        ]
+        .contains(&flag.as_str())
+        {
             return usage(format!("unknown flag {flag}; {USAGE}"));
         }
         if flags.insert(flag.as_str(), value.as_str()).is_some() {
@@ -1101,11 +1109,19 @@ fn gates_cli(args: &[String]) -> (Envelope, i32) {
         },
         _ => return usage(format!("--records and --trust go together; {USAGE}")),
     };
-    let outcome = gates::gates_view(
+    match gates::gates_envelope(
+        verb,
+        &as_of,
         flags.get("--milestone").copied(),
         trust.as_ref().map(|(d, t)| (*d, t)),
-    );
-    envelope_with(verb, outcome.as_ref().cloned(), &as_of)
+        flags.get("--selected").map(Path::new),
+    ) {
+        Ok(env) => {
+            let code = i32::from(env.exit.code());
+            (env, code)
+        }
+        Err(error) => envelope_with(verb, Err(&error), &as_of),
+    }
 }
 
 /// `fwaste-verify plan check [--plan <file>] [--as-of <t>]` (BD-008; §60.3, GATE-REG-01): the plan's own registries,
