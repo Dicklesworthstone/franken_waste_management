@@ -241,6 +241,7 @@ mod tests {
             description: "GATE-SURF-01".into(),
             close_reason: String::new(),
             parent: None,
+            blockers: BTreeSet::new(),
         };
         requirements(&bead, true)
             .unwrap()

@@ -22,7 +22,8 @@
 //!   runner's latest record of a check the bead closes on is not a pass.
 //! - Anything else is unsupported.
 //!
-//! A closed epic stands when it has children and every one is closed. The audit exits 0 when every closure stands and 8 with
+//! A closed epic needs at least one child and evidence for every child. Each declared blocking dependency
+//! needs its own supported closure in the export. The audit exits 0 when every closure stands and 8 with
 //! FWASTE-REF-537 otherwise, naming each unsupported closure and why. It changes nothing: reopening a listed bead is
 //! the tracker's job (`br reopen <id>`).
 //!
@@ -41,6 +42,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 mod bootstrap;
+mod links;
 mod plans;
 mod records;
 pub use bootstrap::check_bundle;
@@ -74,7 +76,7 @@ pub enum Standing {
         files: usize,
         revision: Option<String>,
     },
-    /// A closed epic whose children are all closed.
+    /// A closed epic with supported child closures.
     Epic { children: usize },
     /// A verified record whose result is `pass_self_verified`: recorded, never counted.
     PassSelfVerified { record: String },
@@ -183,6 +185,7 @@ struct Bead {
     description: String,
     close_reason: String,
     parent: Option<String>,
+    blockers: BTreeSet<String>,
 }
 
 fn text(o: &Value, key: &str) -> String {
@@ -195,11 +198,12 @@ fn parse(issues: &Path) -> Result<Vec<Bead>, VerifyError> {
     let body = String::from_utf8(bytes)
         .map_err(|_| VerifyError::Usage(format!("{} is not UTF-8", issues.display())))?;
     let mut out = Vec::new();
+    let mut ids = BTreeSet::new();
     for (n, line) in body.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
-        let o: Value = serde_json::from_str(line).map_err(|e| {
+        let o: Value = fwaste_wire::canonical::from_strict_json(line.as_bytes()).map_err(|e| {
             VerifyError::Usage(format!("{}:{}: not a bead: {e}", issues.display(), n + 1))
         })?;
         let id = text(&o, "id");
@@ -211,13 +215,14 @@ fn parse(issues: &Path) -> Result<Vec<Bead>, VerifyError> {
                 n + 1
             )));
         }
-        let parent = o
-            .get("dependencies")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .find(|d| d.get("type").and_then(Value::as_str) == Some("parent-child"))
-            .map(|d| text(d, "depends_on_id"));
+        if !ids.insert(id.clone()) {
+            return Err(VerifyError::Usage(format!(
+                "{}:{}: duplicate bead id {id}",
+                issues.display(),
+                n + 1
+            )));
+        }
+        let (parent, blockers) = links::read(&o, &id)?;
         out.push(Bead {
             id,
             title: text(&o, "title"),
@@ -226,6 +231,7 @@ fn parse(issues: &Path) -> Result<Vec<Bead>, VerifyError> {
             description: text(&o, "description"),
             close_reason: text(&o, "close_reason"),
             parent,
+            blockers,
         });
     }
     Ok(out)
@@ -571,6 +577,7 @@ pub(crate) fn audit_with_plans(
         plans::require_one_build(&mut closed);
         plans::require_prerequisites(&mut closed);
     }
+    links::require(&beads, &mut closed, selected.is_some());
     Ok(Audit {
         beads: beads.len(),
         closed,

@@ -24,6 +24,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 mod bootstrap;
 #[path = "beads_audit/history.rs"]
 mod history;
+#[path = "beads_audit/links.rs"]
+mod links;
 #[path = "beads_audit/scenarios.rs"]
 mod scenarios;
 #[path = "beads_audit/selection.rs"]

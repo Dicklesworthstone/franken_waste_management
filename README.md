@@ -3696,6 +3696,12 @@ citation for that command, arm and build. A non-pass at the same second withhold
 The result lists the matched records, checkout, dependency lock and toolchain. Check
 `plans_checked` to distinguish a selected run from a historical audit.
 
+Include every blocking prerequisite in the export. A closed task loses credit when
+a blocker is absent, open, unsupported or part of an unresolved cycle. An epic also
+depends on its listed children. A related issue alone has no effect. Trace each
+unsupported task back to the first missing check. Selected audits also enforce
+the prerequisites of reviewed scenarios if a tracker link goes missing.
+
 With `--plans`, a bootstrap bundle cannot substitute for a record. A missing check or
 different build gives REF-537. An invalid plan file exits 2. Selection cannot recover an
 omitted failure. For tasks that still depend on prose, it can miss an omitted requirement. Try the signed test

@@ -341,6 +341,42 @@ fn a_named_gate_and_a_shorter_description_cannot_replace_the_plan() {
 }
 
 #[test]
+fn a_withdrawal_crosses_from_a_tracker_link_to_an_implicit_review_requirement() {
+    let c = Case::new("tests/e2e/bd-239/replay.py");
+    let log = c.log(&c.steps);
+    let mut deps = c.prerequisites.clone();
+    let core = deps.iter_mut().find(|b| b["id"] == "BD-012").unwrap();
+    core["dependencies"] = json!([{"type":"blocks","depends_on_id":"unavailable"}]);
+    for reverse in [false, true] {
+        let (exit, env) =
+            c.run_ordered(&format!("withdrawn-{reverse}"), &log, &deps, true, reverse);
+        assert_eq!(exit, 8, "{env:?}");
+        let r = &env.refusals[0];
+        assert_eq!(r.code, "FWASTE-REF-537");
+        assert_eq!(r.evidence.len(), 2);
+        assert!(
+            r.evidence
+                .iter()
+                .any(|e| e.starts_with("BD-012 ") && e.contains("unavailable"))
+        );
+        assert!(
+            r.evidence
+                .iter()
+                .any(|e| e.starts_with("BD-239 ") && e.contains("BD-012"))
+        );
+    }
+    // The selected script still needs its own input even when the only
+    // tracker edge points in the opposite direction.
+    let mut cycle = c.prerequisites.clone();
+    let core = cycle.iter_mut().find(|b| b["id"] == "BD-012").unwrap();
+    core["dependencies"] = json!([{"type":"blocks","depends_on_id":"BD-239"}]);
+    refused(c.run("mixed-cycle", &log, &cycle, true), "cyclic");
+    let (exit, env) = c.run("dependencies-restored", &log, &c.prerequisites, true);
+    assert_eq!(exit, 0, "{env:?}");
+    assert_eq!(env.result.unwrap()["standing"], 3);
+}
+
+#[test]
 fn selected_scenarios_require_their_own_signed_run_and_verified_prerequisites() {
     for script in [
         "tests/e2e/bd-001/registered.py",

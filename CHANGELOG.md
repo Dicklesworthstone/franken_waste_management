@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2027-01-01 UTC | BD-022 · [Follow reopened prerequisites](README.md#check-the-approved-runs-for-a-set-of-tasks) | Propagate a missing, open, cyclic or unsupported dependency through the closed tasks and their epics. Retain the independent checks for reviewed commands. |
 | Unreleased | 2027-01-01 UTC | BD-201 · BD-022 · [Select milestone exit records](README.md#check-a-milestone-against-your-selection) | Check one saved candidate reply per due gate against the signed history. Show missing, extra, superseded and mixed-build results on both command surfaces. |
 | Unreleased | 2027-01-01 UTC | BD-204 · BD-038 · [Local export replay](docs/state-records.md#replay-both-state-decisions) | Verify private previews, redacted bytes, refusals, unchanged notes and stale retries under two local simulation grants. Keep the export check opt-in. |
 | Unreleased | 2027-01-01 UTC | BD-204 · [Paired site replay](docs/state-records.md#replay-both-state-decisions) | Follow the installed commands for both states and compare their answers to the original releases. Check each admission boundary, omitted record and shared allocation. |
