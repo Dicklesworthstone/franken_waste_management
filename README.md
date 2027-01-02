@@ -1503,6 +1503,42 @@ separately from milestone admission. The offline verifier checks both retained r
 pins and the two capacity reports before accepting a local recovery transcript.
 These are acceptance requirements. A task or test plan alone supplies no evidence of delivery.
 
+### Repeat the installed demonstration
+
+Use the matching checkout and installed `fwaste` and `fwaste-verify` programs in
+an isolated Linux environment with only loopback. You need Bash, GNU timeout,
+Python 3.11 or later and both `C` and `C.UTF-8` locales. Set `bin` to the installation’s
+bin directory and `work` to a new private directory name. Both must be outside the
+checkout. Use a nonpersonal description of the machine in `machine`. Run from the
+source revision used to build the installation.
+
+```bash
+bash tests/e2e/bd-205/run.sh --installed "$bin" --work "$work" \
+  --machine-class "$machine" --source-revision "$(git rev-parse HEAD)"
+```
+
+The demonstration uses synthetic inputs. It follows the printed commands before
+and after import, changes evidence and checks recovery. Each locale gets a fresh
+import and a second read with the same application directories. The run records
+elapsed times separately. It does not control the operating system cache or
+qualify latency. The source revision is a caller declaration. The program hashes
+the installed binaries, input files and original replies.
+
+Keep the final summary from stderr. Send `run_id` and `handoff_pin` separately
+from the private copy of `handoff.json`, `steps.jsonl` and `captures/`. On another
+machine, use the matching scripts and an independently trusted installation.
+Set `copy` to the directory holding those three items and run
+
+```bash
+bash tests/e2e/bd-205/run.sh --installed "$bin" --replay "$copy" \
+  --run-id "$run_id" --handoff-pin "$handoff_pin"
+```
+
+Replay checks the original outputs against the expected decisions and invokes
+`fwaste-verify steps`. The two gate views compare inventory only. This exercise
+has no runner signature, verifies no milestone exit record and leaves MCP
+qualification unresolved. It cannot close BD-205.
+
 ### Read a facility from the public capture
 
 With the [BD-000](evidence/bootstrap/BD-000/WARC.sha256) EPA rows archive on disk, extract
