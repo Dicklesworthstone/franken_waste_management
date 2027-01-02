@@ -23,6 +23,7 @@ why it changed and where the evidence lives.
 
 | Version | Date | Kind | Summary |
 |---|---|---|---|
+| Unreleased | 2026-12-30 UTC | BD-028 · [Select a gate run in advance](README.md#select-a-gate-run-in-advance) | Inspect the dependency lock for each workspace in the plan. Refuse a missing lock or a run that changes tracked source, the index, or any of those locks. |
 | Unreleased | 2026-12-30 UTC | BD-018 · [Replay a calibration at a historical cut](README.md#replay-a-calibration-at-a-historical-cut) | Bind the journal, forecast view and admitted revisions to one cut. Reject backdating and windows that share an observation. Check the full ledger and CLI exercise, including triage follow-ups. Report the bounds with their units, evidence and knowledge state. |
 | Unreleased | 2026-12-30 UTC | BD-202 · [Replay a lost acknowledgement and a later correction](README.md#compare-forecasts-across-releases) | Race two retries on a real Sim journal. Verify the original claim, both release cuts, live authorization and the evidence for a matched or withheld comparison. Require distinct occurrences throughout. |
 | Unreleased | 2026-12-30 UTC | BD-202 · [Recover a committed forecast after a lost reply](README.md#register-and-check-a-sample-forecast) | Use the committed journal prefix to recover an exact registration or resolution without replacing the active writer. Check retained data, preserve the first witness and withhold the original digest on a conflict. |

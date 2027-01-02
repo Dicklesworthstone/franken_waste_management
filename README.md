@@ -161,10 +161,10 @@ gaps and how to build and verify the current edition.
 >   creates a private runner home (0700) holding an Ed25519 key (0600) and the registered commands; `key` prints the
 >   trust-file row. `fwaste-gaterun gate <id>` clones the repository at a pinned commit into a fresh checkout, so
 >   uncommitted edits never reach it. It runs only the command the home registers for that gate, with a timeout. It
->   then signs a `GateRecord` over the result, log digest, `Cargo.lock` digest and toolchain, and
+>   then signs a `GateRecord` over the result, log digest, [dependency locks](#select-a-gate-run-in-advance) and toolchain, and
 >   `fwaste-verify record` accepts that record. `ka run <id>`, `ka run --matrix <milestone>`, `e2e <name>` and
 >   `monitor <name>` run their own registered kinds the same way. A record binds its registered inputs, hashed
->   from the clean checkout. Before signing it rechecks the checkout, lockfile, input paths and digests,
+>   from the clean checkout. Before signing it rechecks tracked files, the index, dependency locks, input paths and digests,
 >   and the runner's command file. A change leaves a log without a record. Rerun into a new output.
 >   An `e2e` script must supply the [complete registered sequence](#check-a-registered-step-sequence).
 >   For an individual run, [select the checkout, command and inputs in advance](#select-a-gate-run-in-advance).
@@ -3197,7 +3197,21 @@ commit=$(git rev-parse HEAD)
 fwaste-gaterun gate "$gate" --home "$runner_home" --commit "$commit" --plan
 ```
 
-Check `result.candidate` against the intended dependency lock and toolchain. Review each
+Check the toolchain and `result.dependency_locks` before approving the candidate. The runner
+always reads `Cargo.lock`. It also reads the Cargo locks for `ingest/`, `mcp/` and `oracle/`,
+the qualification matrix `franken-stack.lock` and the site's `web/bun.lock` when present.
+Each workspace manifest needs its lock, including `web/package.json`. The runner checks
+all of them even when the selected command uses only one workspace. A change to tracked
+source or a staged edit during the run also stops publication. Untracked build output
+can remain in the scratch checkout.
+
+For each lock, hash its exact bytes with the prefix `fwaste\0<kind>\0v1\0`. Use `cargo_lock`
+for every Cargo lock, `stack_lock` for the qualification matrix and `bun_lock` for Bun.
+For a checkout with just the root lock, `result.candidate.closure` keeps that digest.
+Otherwise it hashes the canonical JSON object in `result.dependency_locks` with kind
+`gate_dependency_locks`. Two identical locks at different paths count separately.
+
+Review each
 path and digest in `result.input_files`. Compare `result.key` with the trusted public key
 and `result.registration` with the reviewed command file's digest. For that digest, prefix
 the file's exact bytes with `fwaste\0gate_commands\0v1\0` (each `\0` is one NUL), then

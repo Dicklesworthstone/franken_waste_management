@@ -70,6 +70,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+mod locks;
 mod matrix;
 mod steps;
 
@@ -643,6 +644,7 @@ fn with_checkout<T>(
 struct Candidate {
     body: serde_json::Map<String, Value>,
     signer: String,
+    dependency_locks: locks::Locks,
     input_files: Value,
     preamble: String,
 }
@@ -660,11 +662,7 @@ fn candidate(
     commit: &str,
     bound: bool,
 ) -> Result<Candidate, RunError> {
-    let lock = read_input(work, "Cargo.lock").map_err(|e| {
-        RunError::Missing(format!(
-            "the checkout at {commit} has no Cargo.lock, so its dependency closure is unknown: {e}"
-        ))
-    })?;
+    let (closure, dependency_locks) = locks::closure(work)?;
     let policy = read_input(&home.dir, COMMANDS).map_err(RunError::Missing)?;
     if digest("gate_commands", &policy) != home.registration {
         return Err(RunError::Missing(
@@ -694,7 +692,7 @@ fn candidate(
         inputs.insert(named);
     }
     let body = json!({
-        "checkout": commit, "class": cmd.class, "closure": digest("cargo_lock", &lock),
+        "checkout": commit, "class": cmd.class, "closure": closure,
         "command": cmd.id, "format": gates::RECORD_FORMAT, "gate": cmd.gate,
         "inputs": inputs, "milestone": cmd.milestone, "rung": cmd.rung,
         "runner": home.runner, "toolchain": toolchain(work)?,
@@ -705,6 +703,7 @@ fn candidate(
     Ok(Candidate {
         body,
         signer: hex(&home.public_key()),
+        dependency_locks,
         input_files: json!(manifest),
         preamble,
     })
@@ -783,6 +782,7 @@ fn run_selected(
         // Never attest a moving candidate. Keep the attempted log for diagnosis and leave the
         // record absent, so a new run can use a fresh output without replacing evidence.
         if git(work, &["rev-parse", "HEAD"]).as_deref() != Ok(commit.as_str())
+            || git(work, &["status", "--porcelain=v1", "--untracked-files=no"]).as_deref() != Ok("")
             || !log.starts_with(preamble.as_bytes())
             || candidate(home, cmd, work, &commit, expected.is_some())? != selected
         {
@@ -867,23 +867,31 @@ fn input_manifest<'a>(
         .collect()
 }
 
-/// A registered input's bytes from the checkout. No component may be a symbolic link, so an input never leaves it.
-fn read_input(work: &Path, rel: &str) -> Result<Vec<u8>, String> {
-    let mut p = work.to_path_buf();
-    for c in rel.split('/') {
+/// Inspect every component, including the last. Only a genuinely missing
+/// path can be absent from the lock set. Never follow a dangling link.
+fn checked_file(root: &Path, rel: &str) -> Result<Option<PathBuf>, String> {
+    let mut p = root.to_path_buf();
+    let mut components = rel.split('/').peekable();
+    while let Some(c) = components.next() {
         p.push(c);
-        let m = std::fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+        let m = match std::fs::symlink_metadata(&p) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
         if m.file_type().is_symlink() {
             return Err(format!("{c} is a symbolic link"));
         }
+        if components.peek().is_none() && !m.is_file() {
+            return Err("not a regular file".into());
+        }
     }
-    if !std::fs::symlink_metadata(&p)
-        .map_err(|e| e.to_string())?
-        .is_file()
-    {
-        return Err("not a regular file".into());
-    }
-    std::fs::read(&p).map_err(|e| e.to_string())
+    Ok(Some(p))
+}
+
+fn read_input(work: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let p = checked_file(work, rel)?.ok_or_else(|| format!("{rel} is missing"))?;
+    std::fs::read(p).map_err(|e| e.to_string())
 }
 
 /// ADR-VER-04's log schema lives in the verifier, one definition for the runner and every reader of a log.
@@ -1169,6 +1177,7 @@ fn run_cli(
         let mut result = json!({
             "kind":"report", "report":"gate_plan", "candidate":selection.body,
             "key":selection.signer, "registration":home.registration, "input_files":selection.input_files,
+            "dependency_locks":selection.dependency_locks,
             "steps":cmd.steps.len(), "executed":false
         });
         if cmd.kind == Kind::E2e {

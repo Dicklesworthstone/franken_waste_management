@@ -15,6 +15,8 @@ use xtask::gaterun::{
     run_gate, run_registered,
 };
 
+#[path = "gaterun/locks.rs"]
+mod locks;
 #[path = "gaterun/registrations.rs"]
 mod registrations;
 
@@ -1106,6 +1108,10 @@ fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
         &[
             ("capture.manifest", "original"),
             ("other.manifest", "second"),
+            ("ingest/Cargo.toml", "[workspace]"),
+            ("ingest/Cargo.lock", "version = 4"),
+            ("web/bun.lock", "a dependency"),
+            ("src/lib.rs", "pub fn run() {}"),
         ],
     );
     let mut cmds = Vec::new();
@@ -1116,6 +1122,11 @@ fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
             "printf second > capture.manifest; printf original > other.manifest",
         ),
         ("lock", "echo changed >> Cargo.lock"),
+        ("ingest", "echo changed >> ingest/Cargo.lock"),
+        ("web", "echo changed >> web/bun.lock"),
+        ("added", "mkdir oracle && echo added > oracle/Cargo.lock"),
+        ("unlisted", "echo changed >> src/lib.rs"),
+        ("staged", "echo changed >> src/lib.rs && git add src/lib.rs"),
         ("steady", "cat capture.manifest"),
         ("policy", "printf '\\n' >> ../../commands.json"),
     ] {
@@ -1131,7 +1142,9 @@ fn changed_inputs_stop_publication_and_leave_the_next_run_possible() {
     }
     let key = home_with(&d.join("home"), cmds);
     let h = open_home(&d.join("home")).unwrap();
-    for name in ["input", "swapped", "lock", "policy"] {
+    for name in [
+        "input", "swapped", "lock", "ingest", "web", "added", "unlisted", "staged", "policy",
+    ] {
         let out = d.join(name);
         let err = run_registered(
             &h,
